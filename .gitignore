@@ -1,0 +1,20 @@
+# Logs e evidências ainda não revisados
+logs/
+evidencias/
+
+# Arquivos temporários do Python
+__pycache__/
+*.pyc
+.venv/
+
+# Credenciais e informações sensíveis
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Arquivos temporários
+*.tmp
+*.swp
+.DS_Store
