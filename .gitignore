@@ -1,6 +1,7 @@
 # Logs e evidências ainda não revisados
 logs/
 evidencias/
+dados/
 
 # Arquivos temporários do Python
 __pycache__/
