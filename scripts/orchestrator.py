@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
-"""Teste BASICO do Sysbench com Docker Desktop (Linux) - versao 0.2.
+"""Teste BASICO do Sysbench com Docker Desktop (Linux) - versao 0.3.
 
 Execute dentro de ~/docker-vmm/scripts:
     python3 orchestrator.py
 
-Novidade da v0.2: o programa confere QUAL backend esta ligado (Docker VMM ou
-QEMU) e PARA se nao for o declarado em AMBIENTE. Se algum container falhar,
-o programa termina com codigo de saida 1.
+v0.2: confere QUAL backend esta ligado (Docker VMM ou QEMU) e PARA se nao for
+      o declarado em AMBIENTE. Se algum container falhar, sai com codigo 1.
+v0.3: INICIO SINCRONIZADO. Os N containers sao criados e ficam esperando numa
+      "porta trancada"; quando todos chegaram, a porta abre para todos ao mesmo
+      tempo. Cada container anota a hora em que comecou (T_START), e o programa
+      mostra a diferenca entre o primeiro e o ultimo inicio.
 
-Este programa NAO sincroniza o inicio dos containers e NAO monitora CPU/RAM.
+Como funciona a porta (barreira):
+  - Um container "guarda" tranca o arquivo /sync/lock (flock -x) e fica parado.
+  - Cada container de teste avisa "cheguei" (cria /sync/ready/<id>) e tenta
+    pegar o mesmo arquivo (flock -s): como esta trancado, ele espera sem gastar CPU.
+  - Quando todos chegaram, o programa mata o guarda (docker kill). A trava some
+    e o sistema acorda todos os containers juntos.
+
+Este programa NAO monitora CPU/RAM do notebook.
 Seus resultados servem apenas para validar a automacao, NAO para o artigo.
 """
 
@@ -18,18 +28,19 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-VERSAO = "0.2"
+VERSAO = "0.3"
 
 
 # ====== CONFIGURACOES: ALTERE SOMENTE ESTA PARTE ======
 AMBIENTE = "L-DVMM"        # "L-DVMM" (Linux + Docker VMM) ou "L-QEMU" (Linux + QEMU)
 IMAGEM = "dockervmm-benchmark:1.0"
-NIVEIS = [1]               # Depois do primeiro teste: [1, 2, 4]
-REPETICOES = 1             # Por enquanto, apenas testes curtos
+NIVEIS = [2, 4]               # Depois do primeiro teste: [1, 2, 4]
+REPETICOES = 3           # Por enquanto, apenas testes curtos
 DURACAO = 15              # Segundos de Sysbench por container
 THREADS = 1               # Threads dentro de cada container
 LIMITE_PRIMOS = 10000
@@ -40,10 +51,17 @@ VCPUS_ESPERADAS = 4
 MEMORIA_QEMU_MIB = 4084    # valor do "-m" do processo QEMU
 AMBIENTES_VALIDOS = ("L-DVMM", "L-QEMU")
 
+# Tempos de espera da barreira (segundos). Se estourar, o programa para com erro claro.
+LIMITE_GUARDA_S = 30       # esperar o guarda trancar a porta
+LIMITE_PRONTOS_BASE_S = 60  # esperar os containers chegarem (soma 2 s por container)
+# Programas que a imagem precisa ter para a barreira funcionar.
+FERRAMENTAS_IMAGEM = ("flock", "sysbench", "date", "sleep", "touch", "ls", "wc", "test")
+
 RAIZ = Path(__file__).resolve().parent.parent
 COLUNAS = ["rodada", "containers_na_rodada", "repeticao", "container",
            "status", "codigo_saida", "eventos_por_segundo_diagnostico",
-           "total_eventos", "tempo_sysbench_s", "quantidade_relatorios"]
+           "total_eventos", "tempo_sysbench_s", "quantidade_relatorios",
+           "t_inicio_vm_epoch"]
 
 
 def executar_docker(*argumentos, limite=60, verificar=True):
@@ -68,7 +86,34 @@ def extrair_resultados(saida):
         "tempo_sysbench_s": numero(r"total time:\s*([\d.]+)s", float),
         "quantidade_relatorios": len(re.findall(
             r"^\[\s*\d+s\s*\]", saida, re.MULTILINE)),
+        # Hora (segundos desde 1970, relogio da VM) em que o container comecou.
+        "t_inicio_vm_epoch": numero(r"^T_START\s+(\d+\.\d+)", float),
     }
+
+
+def esperar_ate(condicao, limite_s, descricao, intervalo_s=0.5):
+    """Repete condicao() ate dar verdadeiro. Se passar de limite_s, para com erro."""
+    fim = time.monotonic() + limite_s
+    while True:
+        if condicao():
+            return
+        if time.monotonic() >= fim:
+            raise RuntimeError(f"Tempo esgotado ({limite_s} s) esperando {descricao}.")
+        time.sleep(intervalo_s)
+
+
+def script_do_container():
+    """Texto que cada container de teste executa (numa unica linha de shell).
+
+    1) cria /sync/ready/<id>  -> "cheguei na porta"
+    2) flock -s /sync/lock    -> espera a porta abrir (sem gastar CPU)
+    3) anota T_START          -> hora em que realmente comecou
+    4) exec sysbench          -> o Sysbench passa a ser o proprio processo do container
+    """
+    sysbench = (f"exec sysbench cpu --threads={THREADS} --cpu-max-prime={LIMITE_PRIMOS} "
+                f"--time={DURACAO} --events=0 --report-interval=1 run")
+    return ("mkdir -p /sync/ready && : > /sync/ready/$CID && "
+            "flock -s /sync/lock true && echo T_START $(date +%s.%N) && " + sysbench)
 
 
 def listar_processos_kvm(pasta_proc=Path("/proc")):
@@ -164,6 +209,15 @@ def conferir_ambiente():
     imagem_id = executar_docker("image", "inspect", "--format", "{{.Id}}",
                                  IMAGEM).stdout.strip()
 
+    # A barreira precisa de alguns programas dentro da imagem (principalmente o flock).
+    faltando = executar_docker(
+        "run", "--rm", "--network", "none", "--entrypoint", "sh", IMAGEM, "-c",
+        "for b in " + " ".join(FERRAMENTAS_IMAGEM) +
+        "; do command -v $b >/dev/null || echo FALTA:$b; done", limite=120).stdout.split()
+    if faltando:
+        raise RuntimeError("A imagem nao tem programas necessarios para a barreira: "
+                           + ", ".join(item.replace("FALTA:", "") for item in faltando))
+
     # O docker ja respondeu, entao a VM esta acordada: agora vemos quem a roda.
     processos_kvm = listar_processos_kvm()
     backend_ok, backend_mensagem = avaliar_backend(processos_kvm, AMBIENTE)
@@ -174,34 +228,89 @@ def conferir_ambiente():
     return {"contexto": contexto, "sistema_docker": info.get("OperatingSystem"),
             "kernel_vm": info.get("KernelVersion"), "cpus_vm": info["NCPU"],
             "memoria_vm_bytes": info.get("MemTotal"), "imagem_id": imagem_id,
+            "ferramentas_na_imagem": "ok: " + " ".join(FERRAMENTAS_IMAGEM),
             "backend_declarado": AMBIENTE, "backend_conferido": backend_mensagem,
             "processos_kvm": processos_kvm}
 
 
-def testar_rodada(n, repeticao, pasta, escritor):
-    """Inicia N containers, espera cada um, salva logs e remove somente os criados.
+def salvar_logs_de_diagnostico(criados, pasta_rodada):
+    """Se a barreira falhar, guarda o log de cada container para ver o que houve."""
+    for indice, container_id in criados:
+        logs = executar_docker("logs", container_id, verificar=False)
+        (pasta_rodada / f"erro_barreira_{indice:03d}.log").write_text(
+            logs.stdout + logs.stderr, encoding="utf-8")
 
+
+def testar_rodada(n, repeticao, pasta, escritor):
+    """Cria N containers, segura todos na barreira, solta juntos, salva logs e limpa.
+
+    Remove SO o que esta rodada criou (containers, guarda e volume).
     Devolve quantos containers falharam (0 = todos ok_tecnico).
     """
     id_rodada = f"N{n}_rep{repeticao}"
     pasta_rodada = pasta / id_rodada
     pasta_rodada.mkdir()
-    criados = []
+
+    uid = uuid4().hex[:8]                       # identifica SO esta rodada
+    rotulo = f"dvmm.rodada={uid}"
+    volume = f"dvmm_basico_sync_{uid}"          # pasta compartilhada /sync (dentro da VM)
+    nome_guarda = f"dvmm_basico_guarda_{uid}"   # container que tranca a porta
+    criados = []                                # (indice, container_id) dos containers de teste
+    guarda_criado = False
+    volume_criado = False
     falhas = 0
 
     try:
-        # Inicios proximos, mas NAO sincronizados: isto e apenas um teste funcional.
+        executar_docker("volume", "create", "--label", rotulo, volume)
+        volume_criado = True
+
+        # 1) O guarda tranca /sync/lock e avisa criando /sync/locked.
+        executar_docker("run", "-d", "--name", nome_guarda, "--label", rotulo,
+                        "--network", "none", "-v", f"{volume}:/sync",
+                        "--entrypoint", "flock", IMAGEM, "-F", "-x", "/sync/lock",
+                        "sh", "-c", "touch /sync/locked; exec sleep 86400", limite=120)
+        guarda_criado = True
+        esperar_ate(lambda: executar_docker(
+            "exec", nome_guarda, "test", "-e", "/sync/locked",
+            verificar=False).returncode == 0,
+            LIMITE_GUARDA_S, "o guarda trancar a porta")
+
+        # 2) Cria os N containers de teste. Eles param na porta e esperam.
         for indice in range(1, n + 1):
             nome = f"dvmm_basico_{uuid4().hex[:12]}"
-            argumentos = ["run", "-d", "--name", nome, "--network", "none",
-                          IMAGEM, "cpu", f"--threads={THREADS}",
-                          f"--cpu-max-prime={LIMITE_PRIMOS}",
-                          f"--time={DURACAO}", "--events=0",
-                          "--report-interval=1", "run"]
-            container_id = executar_docker(*argumentos, limite=120).stdout.strip()
+            container_id = executar_docker(
+                "run", "-d", "--name", nome, "--label", rotulo, "--network", "none",
+                "-e", f"CID=c{indice:03d}", "-v", f"{volume}:/sync",
+                "--entrypoint", "sh", IMAGEM, "-c", script_do_container(),
+                limite=120).stdout.strip()
             criados.append((indice, container_id))
             print(f"  Container {indice}/{n} criado: {container_id[:12]}", flush=True)
 
+        # 3) Espera TODOS chegarem na porta (ou algum morrer, ou estourar o tempo).
+        def todos_na_porta():
+            morreu = executar_docker("ps", "-a", "-q", "--filter", f"label={rotulo}",
+                                     "--filter", "status=exited", verificar=False)
+            if morreu.stdout.split():
+                raise RuntimeError("Um container terminou ANTES da barreira abrir "
+                                   "(veja os arquivos erro_barreira_*.log na pasta da rodada).")
+            prontos = executar_docker("exec", nome_guarda, "sh", "-c",
+                                      "ls /sync/ready 2>/dev/null | wc -l", verificar=False)
+            return prontos.returncode == 0 and prontos.stdout.strip() == str(n)
+
+        try:
+            esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
+                        f"os {n} container(s) chegarem na barreira")
+        except RuntimeError:
+            salvar_logs_de_diagnostico(criados, pasta_rodada)
+            raise
+        print(f"  Todos os {n} na barreira. Soltando...", flush=True)
+
+        # 4) Mata o guarda: a trava some e todos acordam juntos.
+        t_antes = time.time()
+        executar_docker("kill", nome_guarda)
+        t_depois = time.time()
+
+        inicios = []
         for indice, container_id in criados:
             # docker wait devolve o codigo de saida do processo dentro do container.
             espera = executar_docker("wait", container_id,
@@ -219,7 +328,10 @@ def testar_rodada(n, repeticao, pasta, escritor):
 
             valores = extrair_resultados(logs.stdout)
             sucesso = (codigo == 0 and logs.returncode == 0 and
-                       valores["eventos_por_segundo_diagnostico"] is not None)
+                       valores["eventos_por_segundo_diagnostico"] is not None and
+                       valores["t_inicio_vm_epoch"] is not None)
+            if valores["t_inicio_vm_epoch"] is not None:
+                inicios.append(valores["t_inicio_vm_epoch"])
             escritor.writerow({
                 "rodada": id_rodada, "containers_na_rodada": n,
                 "repeticao": repeticao, "container": indice,
@@ -233,10 +345,31 @@ def testar_rodada(n, repeticao, pasta, escritor):
                     encoding="utf-8")
             print(f"  Container {indice}: {'OK' if sucesso else 'FALHA'}; "
                   f"log: {arquivo.name}", flush=True)
+
+        # 5) Mede quao juntos eles comecaram (todos usam o MESMO relogio, o da VM).
+        diferenca_ms = (max(inicios) - min(inicios)) * 1000 if inicios else None
+        resumo = {"rodada": id_rodada, "containers": n,
+                  "soltura_antes_epoch_host": t_antes, "soltura_depois_epoch_host": t_depois,
+                  "docker_kill_ms": round((t_depois - t_antes) * 1000, 1),
+                  "inicios_vm_epoch": inicios,
+                  "diferenca_primeiro_ultimo_inicio_ms":
+                      None if diferenca_ms is None else round(diferenca_ms, 1)}
+        (pasta_rodada / "sincronizacao.json").write_text(
+            json.dumps(resumo, indent=2) + "\n", encoding="utf-8")
+        if diferenca_ms is None:
+            print("  Sincronizacao: nao foi possivel medir (nenhum T_START nos logs).")
+        else:
+            print(f"  Sincronizacao: primeiro e ultimo comecaram com {diferenca_ms:.0f} ms "
+                  f"de diferenca (docker kill levou {1000 * (t_depois - t_antes):.0f} ms).",
+                  flush=True)
     finally:
         # NUNCA remove containers de outras execucoes nem de outros projetos.
         for _, container_id in criados:
             executar_docker("rm", "-f", container_id, verificar=False)
+        if guarda_criado:
+            executar_docker("rm", "-f", nome_guarda, verificar=False)
+        if volume_criado:
+            executar_docker("volume", "rm", "-f", volume, verificar=False)
     return falhas
 
 
@@ -254,6 +387,7 @@ def main():
                   "imagem": IMAGEM, "niveis": NIVEIS, "repeticoes": REPETICOES,
                   "duracao_s": DURACAO, "threads": THREADS,
                   "limite_primos": LIMITE_PRIMOS,
+                  "sincronizacao": "barreira com flock: guarda tranca, containers esperam, docker kill solta",
                   "data_utc": datetime.now(timezone.utc).isoformat(),
                   "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO"}
     try:
@@ -277,7 +411,7 @@ def main():
     if total_falhas:
         print(f"ATENCAO: {total_falhas} container(s) com FALHA. "
               "Veja a coluna 'status' do resultados.csv e os arquivos erro_*.txt.")
-    print("ATENCAO: dados SEM sincronizacao ou monitoramento, fora do artigo.")
+    print("ATENCAO: dados SEM monitoramento do notebook, fora do artigo.")
     return total_falhas
 
 
