@@ -1,105 +1,345 @@
-"""Testes sem Docker real: execute python3 -m unittest discover -s tests -v."""
+"""Testes sem Docker real: python3 -B -m unittest discover -s tests -v."""
 import csv
 import io
+import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from itertools import count
 from pathlib import Path
-from unittest.mock import patch
 from subprocess import CompletedProcess
+from unittest.mock import patch
+from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import orchestrator as o
 
 
+def saida_sysbench(worker=1, *, ausente=None, duplicado=None, threads_erradas=None):
+    """Gera EPS distintos por segundo e por worker para conferir a soma."""
+    linhas = [
+        f"T_START 1000.{worker:03d}",
+        "CPU speed:",
+        "    events per second: 999.00",
+        "    total time: 72.0000s",
+        "    total number of events: 71928",
+    ]
+    for segundo in range(1, 73):
+        if segundo == ausente:
+            continue
+        threads = 2 if segundo == threads_erradas else 1
+        linha = f"[ {segundo}s ] thds: {threads} eps: {100 * worker + segundo}.00 lat (ms,95%): 0.56"
+        linhas.append(linha)
+        if segundo == duplicado:
+            linhas.append(linha)
+    return "\n".join(linhas) + "\n"
+
+
+def ler_csv(caminho):
+    with caminho.open(newline="", encoding="utf-8") as arquivo:
+        return list(csv.DictReader(arquivo))
+
+
 class TesteLeitor(unittest.TestCase):
-    AMOSTRA = """[ 1s ] thds: 1 eps: 1830.65 lat (ms,95%): 0.56
-[ 2s ] thds: 1 eps: 1861.37 lat (ms,95%): 0.55
-CPU speed:
-    events per second:  1857.04
-General statistics:
-    total time:                          15.0028s
-    total number of events:              27864
-"""
+    def test_janela_fixa_e_resumo_global(self):
+        dados = o.extrair_resultados(saida_sysbench())
+        self.assertTrue(dados["janela_valida"])
+        self.assertEqual(dados["relatorios_janela"], 60)
+        self.assertEqual(dados["quantidade_relatorios"], 72)
+        self.assertEqual(dados["eps_por_segundo"], {t: 100 + t for t in range(11, 71)})
+        self.assertEqual(dados["eps_medio_janela"], 140.5)
+        self.assertEqual(dados["eventos_por_segundo_diagnostico"], 999.0)
+        self.assertEqual(dados["total_eventos"], 71928)
+        self.assertEqual(dados["tempo_sysbench_s"], 72.0)
+        self.assertEqual(dados["t_inicio_vm_epoch"], 1000.001)
 
-    def test_saida_real_de_15_segundos(self):
-        dados = o.extrair_resultados(self.AMOSTRA)
-        self.assertEqual(dados["eventos_por_segundo_diagnostico"], 1857.04)
-        self.assertEqual(dados["total_eventos"], 27864)
-        self.assertEqual(dados["tempo_sysbench_s"], 15.0028)
-        self.assertEqual(dados["quantidade_relatorios"], 2)
+    def test_indice_ausente(self):
+        dados = o.extrair_resultados(saida_sysbench(ausente=11))
+        self.assertEqual(dados["intervalos_ausentes"], "11")
+        self.assertEqual(dados["relatorios_janela"], 59)
+        self.verificar_janela_invalida(dados)
 
-    def test_saida_incompleta(self):
+    def test_indice_duplicado(self):
+        dados = o.extrair_resultados(saida_sysbench(duplicado=70))
+        self.assertEqual(dados["intervalos_duplicados"], "70")
+        self.assertEqual(dados["relatorios_janela"], 60)
+        self.verificar_janela_invalida(dados)
+
+    def test_threads_incorretas(self):
+        dados = o.extrair_resultados(saida_sysbench(threads_erradas=35))
+        self.assertEqual(dados["threads_incorretas"], [35])
+        self.verificar_janela_invalida(dados)
+
+    def test_saida_sem_relatorios(self):
         dados = o.extrair_resultados("erro do sysbench")
         self.assertIsNone(dados["eventos_por_segundo_diagnostico"])
         self.assertEqual(dados["quantidade_relatorios"], 0)
+        self.verificar_janela_invalida(dados)
 
+    def verificar_janela_invalida(self, dados):
+        self.assertFalse(dados["janela_valida"])
+        self.assertEqual(dados["eps_por_segundo"], {})
+        self.assertIsNone(dados["eps_medio_janela"])
+
+
+class TesteComandoDocker(unittest.TestCase):
     @patch.object(o.subprocess, "run")
-    def test_comando_docker(self, simulado):
+    def test_executa_com_argumentos_e_captura_saida(self, simulado):
         simulado.return_value = CompletedProcess(["docker", "ps"], 0, "ok\n", "")
-        resposta = o.executar_docker("ps")
-        self.assertEqual(resposta.stdout.strip(), "ok")
-        simulado.assert_called_once()
-        self.assertEqual(simulado.call_args.args[0], ["docker", "ps"])
+        self.assertEqual(o.executar_docker("ps", limite=20).stdout, "ok\n")
+        simulado.assert_called_once_with(
+            ["docker", "ps"], capture_output=True, text=True, timeout=20
+        )
 
     @patch.object(o.subprocess, "run")
-    def test_comando_docker_falha(self, simulado):
+    def test_falha_com_e_sem_verificacao(self, simulado):
         simulado.return_value = CompletedProcess(["docker", "info"], 1, "", "daemon indisponivel")
         with self.assertRaisesRegex(RuntimeError, "daemon indisponivel"):
             o.executar_docker("info")
+        self.assertEqual(o.executar_docker("info", verificar=False).returncode, 1)
 
-    def test_rodada_quatro_containers_e_limpeza(self):
-        comandos = []
-        total_criados = 0
 
-        def docker_simulado(*args, **kwargs):
-            nonlocal total_criados
-            comandos.append(args)
-            if args[0] == "run":
-                total_criados += 1
-                return CompletedProcess(args, 0, f"container{total_criados}\n", "")
-            if args[0] == "wait":
-                return CompletedProcess(args, 0, "0\n", "")
-            if args[0] == "logs":
-                return CompletedProcess(args, 0, self.AMOSTRA, "")
-            if args[:2] == ("rm", "-f"):
-                return CompletedProcess(args, 0, "", "")
-            raise AssertionError(args)
+class TesteSessao(unittest.TestCase):
+    ROTULO = "dvmm.rodada=12345678"
+    FILTRO = f"label={ROTULO}"
+    GUARDA = "dvmm_basico_guarda_12345678"
+    VOLUME = "dvmm_basico_sync_12345678"
+    CRIAR_VOLUME = ("volume", "create", "--label", ROTULO, VOLUME)
+    PRONTIDAO = ("exec", GUARDA, "sh", "-c", "ls /sync/ready 2>/dev/null | wc -l")
+    LISTAR_PARA_LIMPEZA = ("ps", "-a", "--format", "{{.ID}} {{.Names}}", "--filter", FILTRO)
 
-        with tempfile.TemporaryDirectory() as d, patch.object(o, "executar_docker", side_effect=docker_simulado):
-            destino = Path(d)
-            arquivo = io.StringIO()
-            escritor = csv.DictWriter(arquivo, fieldnames=o.COLUNAS)
-            escritor.writeheader()
-            o.testar_rodada(4, 1, destino, escritor)
-            linhas = list(csv.DictReader(io.StringIO(arquivo.getvalue())))
-            self.assertEqual(len(linhas), 4)
-            self.assertTrue(all(linha["status"] == "ok_tecnico" for linha in linhas))
-            self.assertEqual(len(list((destino / "N4_rep1").glob("container_*.log"))), 4)
-        self.assertEqual(sum(args[0] == "run" for args in comandos), 4)
-        self.assertEqual(sum(args[0] == "rm" for args in comandos), 4)
+    def setUp(self):
+        pasta = self.enterContext(tempfile.TemporaryDirectory())
+        self.raiz = Path(pasta)
+        self.n = 1
+        self.comandos = []
+        self.respostas = {}
+        self.logs = {}
+        self.sondagens = 0
 
-    def test_erro_de_container_nao_vira_sucesso(self):
-        def docker_simulado(*args, **kwargs):
-            if args[0] == "run":
-                return CompletedProcess(args, 0, "id-teste\n", "")
-            if args[0] == "wait":
-                return CompletedProcess(args, 0, "2\n", "")
-            if args[0] == "logs":
-                return CompletedProcess(args, 0, self.AMOSTRA, "")
-            if args[0] == "rm":
-                return CompletedProcess(args, 0, "", "")
-            raise AssertionError(args)
+        # Substitui o subprocesso. O tratamento de returncode em executar_docker continua real.
+        self.enterContext(patch.object(o.subprocess, "run", side_effect=self.docker_simulado))
+        self.preflight = self.enterContext(patch.object(o, "conferir_ambiente", return_value={}))
+        self.enterContext(patch.object(o, "RAIZ", self.raiz))
+        ids = (UUID(int=i << 80) for i in count(0x123456780000))
+        self.enterContext(patch.object(o, "uuid4", side_effect=ids))
+        self.enterContext(patch.object(o.time, "sleep"))
+        self.terminal = self.enterContext(redirect_stdout(io.StringIO()))
 
-        with tempfile.TemporaryDirectory() as d, patch.object(o, "executar_docker", side_effect=docker_simulado):
-            arquivo = io.StringIO()
-            escritor = csv.DictWriter(arquivo, fieldnames=o.COLUNAS)
-            escritor.writeheader()
-            o.testar_rodada(1, 1, Path(d), escritor)
-            linha = list(csv.DictReader(io.StringIO(arquivo.getvalue())))[0]
-            self.assertEqual(linha["status"], "falha")
-            self.assertEqual(linha["codigo_saida"], "2")
-            self.assertTrue((Path(d) / "N1_rep1" / "erro_001.txt").exists())
+    def docker_simulado(self, comando, **kwargs):
+        self.assertEqual(comando[0], "docker")
+        args = tuple(comando[1:])
+        self.comandos.append(args)
+        if args in self.respostas:
+            resposta = self.respostas[args]
+            if isinstance(resposta, BaseException):
+                raise resposta
+            codigo, stdout, stderr = resposta
+            return CompletedProcess(comando, codigo, stdout, stderr)
+
+        stdout = ""
+        if args == self.CRIAR_VOLUME:
+            stdout = self.VOLUME + "\n"
+        elif args[:2] == ("run", "-d"):
+            if "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "flock":
+                stdout = "guarda\n"
+            else:
+                cid = args[args.index("-e") + 1]
+                stdout = cid.removeprefix("CID=") + "\n"
+        elif args == self.PRONTIDAO:
+            self.sondagens += 1
+            # A primeira leitura ainda encontra um worker por chegar.
+            stdout = f"{self.n - 1 if self.sondagens == 1 else self.n}\n"
+        elif args[:1] == ("wait",):
+            stdout = "0\n"
+        elif args[:1] == ("logs",):
+            worker = int(args[1][1:])
+            stdout = self.logs.get(worker, saida_sysbench(worker))
+        elif args == ("volume", "inspect", self.VOLUME):
+            return CompletedProcess(comando, 1, "", "volume inexistente")
+        elif args not in (
+            ("exec", self.GUARDA, "test", "-e", "/sync/locked"),
+            ("ps", "-a", "-q", "--filter", self.FILTRO, "--filter", "status=exited"),
+            ("kill", self.GUARDA),
+            self.LISTAR_PARA_LIMPEZA,
+            ("ps", "-aq", "--filter", self.FILTRO),
+            ("volume", "rm", self.VOLUME),
+        ) and args[:2] != ("rm", "-f"):
+            self.fail(f"Comando Docker sem resposta simulada: {args!r}")
+        return CompletedProcess(comando, 0, stdout, "")
+
+    def executar_sessao(self, n=1):
+        self.n = n
+        with patch.multiple(o, NIVEIS=[n], REPETICOES=1, DURACAO=72, THREADS=1,
+                            AQUECIMENTO=10, FIM_JANELA=70):
+            codigo = o.principal()
+        sessoes = list((self.raiz / "dados" / "testes_basicos").iterdir())
+        self.assertEqual(len(sessoes), 1)
+        self.sessao = sessoes[0]
+        self.rodada = self.sessao / f"N{n}_rep1"
+        return codigo
+
+    def verificar_limpeza(self, workers=(), recuperado=None):
+        remocoes = []
+        if workers:
+            remocoes.append(("rm", "-f", *workers))
+        if recuperado:
+            remocoes.append(("rm", "-f", recuperado))
+        remocoes.extend([("rm", "-f", self.GUARDA), ("volume", "rm", self.VOLUME)])
+        self.assertEqual(
+            [cmd for cmd in self.comandos if cmd[0] == "rm" or cmd[:2] == ("volume", "rm")],
+            remocoes,
+        )
+        self.assertEqual(self.comandos[-2:], [
+            ("ps", "-aq", "--filter", self.FILTRO), ("volume", "inspect", self.VOLUME),
+        ])
+        self.assertIn(self.LISTAR_PARA_LIMPEZA, self.comandos)
+
+    def verificar_agregado(self, n, base, media):
+        self.assertEqual(self.executar_sessao(n), 0)
+        resultados = ler_csv(self.sessao / "resultados.csv")
+        self.assertEqual(len(resultados), n)
+        for indice, registro in enumerate(resultados, 1):
+            self.assertEqual(registro["status"], "ok_tecnico")
+            self.assertEqual(registro["codigo_saida"], "0")
+            self.assertEqual(registro["relatorios_janela"], "60")
+            self.assertEqual(
+                (self.rodada / f"container_{indice:03d}.log").read_text(), saida_sysbench(indice)
+            )
+        linhas = ler_csv(self.rodada / "throughput_janela.csv")
+        self.assertEqual([int(linha["segundo"]) for linha in linhas], list(range(11, 71)))
+        self.assertEqual([float(linha["eps_agregado"]) for linha in linhas],
+                         [base + n * t for t in range(11, 71)])
+        self.assertEqual({linha["containers_validos"] for linha in linhas}, {str(n)})
+        resumo = json.loads((self.rodada / "sincronizacao.json").read_text())
+        self.assertEqual(resumo["status"], "ok_tecnico")
+        self.assertEqual(resumo["janela"], [11, 70])
+        self.assertEqual(resumo["eps_agregado_medio_diagnostico"], media)
+        self.assertEqual(resumo["diferenca_primeiro_ultimo_inicio_ms"], n - 1)
+        self.verificar_limpeza(tuple(f"c{i:03d}" for i in range(1, n + 1)))
+
+    def test_agregado_n1(self):
+        self.verificar_agregado(1, 100, 140.5)
+
+    def test_agregado_n2(self):
+        self.verificar_agregado(2, 300, 381.0)
+
+    def test_agregado_n4_e_ordem_da_barreira(self):
+        self.verificar_agregado(4, 1000, 1162.0)
+        comandos = self.comandos
+        self.assertEqual(comandos[0], self.CRIAR_VOLUME)
+        guarda = comandos[1]
+        self.assertIn(self.GUARDA, guarda)
+        self.assertIn(self.ROTULO, guarda)
+        self.assertIn(f"{self.VOLUME}:/sync", guarda)
+        self.assertEqual(guarda[-8:], (
+            "flock", o.IMAGEM, "-F", "-x", "/sync/lock", "sh", "-c",
+            "touch /sync/locked; exec sleep 86400",
+        ))
+        self.assertEqual(comandos[2], ("exec", self.GUARDA, "test", "-e", "/sync/locked"))
+        for i, worker in enumerate(comandos[3:7], 1):
+            self.assertEqual(worker[:2], ("run", "-d"))
+            self.assertIn(f"CID=c{i:03d}", worker)
+            self.assertIn(self.ROTULO, worker)
+            self.assertIn(f"{self.VOLUME}:/sync", worker)
+            script = worker[-1]
+            etapas = ["/sync/ready/$CID", "flock -s /sync/lock", "echo T_START", "exec sysbench"]
+            posicoes = [script.index(etapa) for etapa in etapas]
+            self.assertEqual(posicoes, sorted(posicoes))
+            self.assertIn("--time=72 --events=0 --report-interval=1", script)
+        encerrados = ("ps", "-a", "-q", "--filter", self.FILTRO, "--filter", "status=exited")
+        self.assertEqual(comandos[7:13], [
+            encerrados, self.PRONTIDAO, encerrados, self.PRONTIDAO,
+            ("kill", self.GUARDA), ("wait", "c001"),
+        ])
+
+    def verificar_rodada_incompleta(self, codigo_worker, diagnostico):
+        self.assertEqual(self.executar_sessao(2), 1)
+        primeiro, segundo = ler_csv(self.sessao / "resultados.csv")
+        self.assertEqual(primeiro["status"], "ok_tecnico")
+        self.assertEqual(segundo["status"], "incompleto")
+        self.assertEqual(segundo["codigo_saida"], codigo_worker)
+        self.assertIn(diagnostico, (self.rodada / "erro_002.txt").read_text())
+        resumo = json.loads((self.rodada / "sincronizacao.json").read_text())
+        self.assertEqual(resumo["status"], "incompleto")
+        self.assertIsNone(resumo["eps_agregado_medio_diagnostico"])
+        janela = ler_csv(self.rodada / "throughput_janela.csv")
+        self.assertEqual(len(janela), 60)
+        self.assertEqual({linha["eps_agregado"] for linha in janela}, {""})
+        self.assertEqual({linha["containers_validos"] for linha in janela}, {"1"})
+        self.verificar_limpeza(("c001", "c002"))
+
+    def test_worker_com_codigo_nao_zero(self):
+        self.respostas["wait", "c002"] = (0, "2\n", "")
+        self.verificar_rodada_incompleta("2", "codigo=2")
+        self.assertEqual((self.rodada / "container_002.log").read_text(), saida_sysbench(2))
+
+    def test_falha_na_coleta_de_log(self):
+        self.respostas["logs", "c002"] = (1, "", "log indisponivel")
+        self.verificar_rodada_incompleta("0", "docker logs: log indisponivel")
+        self.assertEqual((self.rodada / "container_002.log").read_text(), "log indisponivel")
+
+    def test_janela_incompleta_impede_soma(self):
+        self.logs[2] = saida_sysbench(2, ausente=11)
+        self.verificar_rodada_incompleta("0", "ausentes=11")
+
+    def test_interrupcao_registra_sessao_e_limpa_rodada(self):
+        self.respostas["wait", "c001"] = KeyboardInterrupt()
+        self.assertEqual(self.executar_sessao(), 130)
+        self.assertIn("Ctrl+C", (self.sessao / "SESSAO_INTERROMPIDA.txt").read_text())
+        self.assertIn("Ctrl+C", (self.rodada / "estado_rodada.txt").read_text())
+        self.assertEqual((self.rodada / "parcial_001.log").read_text(), saida_sysbench())
+        self.assertLess(self.comandos.index(("logs", "c001")),
+                        self.comandos.index(("rm", "-f", "c001")))
+        self.verificar_limpeza(("c001",))
+
+    def test_falha_ao_criar_volume(self):
+        self.respostas[self.CRIAR_VOLUME] = (1, "", "falha ao criar volume")
+        self.assertEqual(self.executar_sessao(), 1)
+        self.assertIn("falha ao criar volume", (self.rodada / "estado_rodada.txt").read_text())
+        self.assertFalse(any(cmd[0] == "run" for cmd in self.comandos))
+        self.verificar_limpeza()
+
+    def test_worker_encerra_antes_da_liberacao(self):
+        consulta = ("ps", "-a", "-q", "--filter", self.FILTRO, "--filter", "status=exited")
+        self.respostas[consulta] = (0, "c001\n", "")
+        self.assertEqual(self.executar_sessao(), 1)
+        self.assertNotIn(self.PRONTIDAO, self.comandos)
+        self.assertNotIn(("kill", self.GUARDA), self.comandos)
+        self.assertIn("encerrou antes da liberacao", (self.rodada / "estado_rodada.txt").read_text())
+        self.assertEqual((self.rodada / "parcial_001.log").read_text(), saida_sysbench())
+        self.verificar_limpeza(("c001",))
+
+    def test_falha_ao_criar_worker_recupera_id_pelo_rotulo(self):
+        # Simula um worker criado pelo daemon sem ID devolvido ao orquestrador.
+        simular = self.docker_simulado
+
+        def falhar_segundo_worker(comando, **kwargs):
+            if comando[1:3] == ["run", "-d"] and "CID=c002" in comando:
+                self.respostas[tuple(comando[1:])] = (1, "", "falha ao criar worker")
+            return simular(comando, **kwargs)
+
+        self.respostas[self.LISTAR_PARA_LIMPEZA] = (0, f"c002 worker-2\ng00 {self.GUARDA}\n", "")
+        with patch.object(o.subprocess, "run", side_effect=falhar_segundo_worker):
+            self.assertEqual(self.executar_sessao(2), 1)
+        self.assertIn("falha ao criar worker", (self.rodada / "estado_rodada.txt").read_text())
+        self.assertEqual((self.rodada / "parcial_001.log").read_text(), saida_sysbench())
+        self.assertNotIn(("kill", self.GUARDA), self.comandos)
+        self.verificar_limpeza(("c001",), recuperado="c002")
+
+    def test_volume_remanescente_gera_diagnostico(self):
+        self.respostas["volume", "rm", self.VOLUME] = (1, "", "volume em uso")
+        self.respostas["volume", "inspect", self.VOLUME] = (0, "[]", "")
+        self.assertEqual(self.executar_sessao(), 1)
+        self.assertIn(self.VOLUME, (self.rodada / "limpeza_pendente.txt").read_text())
+        self.verificar_limpeza(("c001",))
+
+    def test_falha_de_preflight_registra_erro_sem_criar_recursos(self):
+        self.preflight.side_effect = RuntimeError("backend divergente")
+        self.assertEqual(self.executar_sessao(), 1)
+        self.assertEqual((self.sessao / "erro_preflight.txt").read_text(), "backend divergente")
+        self.assertEqual(self.comandos, [])
 
 
 if __name__ == "__main__":

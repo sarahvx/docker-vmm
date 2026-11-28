@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Teste BASICO do Sysbench com Docker Desktop (Linux) - versao 0.3.
+"""Teste BASICO do Sysbench com Docker Desktop (Linux) - versao 0.4.
 
 Execute dentro de ~/docker-vmm/scripts:
     python3 orchestrator.py
@@ -18,6 +18,9 @@ Como funciona a porta (barreira):
   - Quando todos chegaram, o programa mata o guarda (docker kill). A trava some
     e o sistema acorda todos os containers juntos.
 
+v0.4: verifica os relatorios 11..70 e salva throughput agregado diagnostico.
+      Registra interrupcao por Ctrl+C e limpa os recursos da rodada.
+
 Este programa NAO monitora CPU/RAM do notebook.
 Seus resultados servem apenas para validar a automacao, NAO para o artigo.
 """
@@ -33,17 +36,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-VERSAO = "0.3"
+VERSAO = "0.4"
 
 
 # ====== CONFIGURACOES: ALTERE SOMENTE ESTA PARTE ======
 AMBIENTE = "L-DVMM"        # "L-DVMM" (Linux + Docker VMM) ou "L-QEMU" (Linux + QEMU)
 IMAGEM = "dockervmm-benchmark:1.0"
-NIVEIS = [2, 4]               # Depois do primeiro teste: [1, 2, 4]
-REPETICOES = 3           # Por enquanto, apenas testes curtos
-DURACAO = 15              # Segundos de Sysbench por container
+NIVEIS = [2]               # Depois do primeiro teste: [1, 2, 4]
+REPETICOES = 1             # Por enquanto, apenas testes curtos
+DURACAO = 72              # 10 s de aquecimento + relatorios 11..70 + folga
 THREADS = 1               # Threads dentro de cada container
 LIMITE_PRIMOS = 10000
+AQUECIMENTO = 10           # Descarta os relatorios [1s] a [10s]
+FIM_JANELA = 70           # Ultimo relatorio analisado (60 intervalos)
 # ======================================================
 
 # Configuracao de referencia validada nos 4 ambientes (nao mude sem avisar o grupo).
@@ -61,7 +66,8 @@ RAIZ = Path(__file__).resolve().parent.parent
 COLUNAS = ["rodada", "containers_na_rodada", "repeticao", "container",
            "status", "codigo_saida", "eventos_por_segundo_diagnostico",
            "total_eventos", "tempo_sysbench_s", "quantidade_relatorios",
-           "t_inicio_vm_epoch"]
+           "t_inicio_vm_epoch", "relatorios_janela", "eps_medio_janela",
+           "intervalos_ausentes", "intervalos_duplicados"]
 
 
 def executar_docker(*argumentos, limite=60, verificar=True):
@@ -73,21 +79,55 @@ def executar_docker(*argumentos, limite=60, verificar=True):
     return resultado
 
 
+# Cada linha tem um indice em segundos e as metricas daquele intervalo.
+RE_RELATORIO = re.compile(
+    r"^\[\s*(\d+)s\s*\]\s+thds:\s*(\d+)\s+eps:\s*([0-9.]+)\s+lat \(ms,95%\):\s*([0-9.]+)",
+    re.MULTILINE,
+)
+
+
 def extrair_resultados(saida):
-    """Extrai apenas diagnosticos, SEM calcular uma medida cientifica."""
+    """Le os relatorios por indice, sem presumir se existe a linha [72s].
+
+    A metrica da janela so existe quando TODOS os 60 indices estao presentes
+    exatamente uma vez, com a quantidade esperada de threads.
+    """
     def numero(padrao, conversor):
         encontrado = re.search(padrao, saida, re.MULTILINE)
         return conversor(encontrado.group(1)) if encontrado else None
+
+    por_segundo = {}
+    duplicados = set()
+    for m in RE_RELATORIO.finditer(saida):
+        segundo, threads, eps = int(m.group(1)), int(m.group(2)), float(m.group(3))
+        if segundo in por_segundo:
+            duplicados.add(segundo)
+        por_segundo[segundo] = {"threads": threads, "eps": eps}
+
+    janela = range(AQUECIMENTO + 1, FIM_JANELA + 1)
+    ausentes = [t for t in janela if t not in por_segundo]
+    repetidos = sorted(t for t in duplicados if t in janela)
+    threads_erradas = [t for t in janela if t in por_segundo
+                      and por_segundo[t]["threads"] != THREADS]
+    valida = not (ausentes or repetidos or threads_erradas)
+    eps_janela = ({t: por_segundo[t]["eps"] for t in janela}
+                  if valida else {})
+    media = sum(eps_janela.values()) / len(janela) if valida else None
 
     return {
         "eventos_por_segundo_diagnostico": numero(
             r"^\s*events per second:\s*([\d.]+)", float),
         "total_eventos": numero(r"total number of events:\s*(\d+)", int),
         "tempo_sysbench_s": numero(r"total time:\s*([\d.]+)s", float),
-        "quantidade_relatorios": len(re.findall(
-            r"^\[\s*\d+s\s*\]", saida, re.MULTILINE)),
-        # Hora (segundos desde 1970, relogio da VM) em que o container comecou.
+        "quantidade_relatorios": len(list(RE_RELATORIO.finditer(saida))),
         "t_inicio_vm_epoch": numero(r"^T_START\s+(\d+\.\d+)", float),
+        "relatorios_janela": sum(t in por_segundo for t in janela),
+        "eps_medio_janela": round(media, 3) if media is not None else None,
+        "intervalos_ausentes": ",".join(map(str, ausentes)),
+        "intervalos_duplicados": ",".join(map(str, repetidos)),
+        "threads_incorretas": threads_erradas,
+        "eps_por_segundo": eps_janela,
+        "janela_valida": valida,
     }
 
 
@@ -241,135 +281,210 @@ def salvar_logs_de_diagnostico(criados, pasta_rodada):
             logs.stdout + logs.stderr, encoding="utf-8")
 
 
-def testar_rodada(n, repeticao, pasta, escritor):
-    """Cria N containers, segura todos na barreira, solta juntos, salva logs e limpa.
+def salvar_erro_parcial(pasta_rodada, motivo, criados):
+    """Preserva diagnosticos antes de remover os containers da rodada."""
+    (pasta_rodada / "estado_rodada.txt").write_text(
+        f"{datetime.now(timezone.utc).isoformat()} | {motivo}\n", encoding="utf-8")
+    for indice, cid in criados:
+        try:
+            logs = executar_docker("logs", cid, verificar=False, limite=15)
+            (pasta_rodada / f"parcial_{indice:03d}.log").write_text(
+                logs.stdout + logs.stderr, encoding="utf-8")
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
-    Remove SO o que esta rodada criou (containers, guarda e volume).
-    Devolve quantos containers falharam (0 = todos ok_tecnico).
-    """
+
+def limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada):
+    """Limpa SOMENTE recursos identificados pelo nome/rotulo desta rodada."""
+    erros = []
+
+    def remover(*args, opcional=False):
+        try:
+            p = executar_docker(*args, limite=45, verificar=False)
+            if p.returncode != 0 and not opcional:
+                erros.append(f"docker {' '.join(args)}: {p.stderr.strip()}")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            erros.append(f"docker {' '.join(args)}: {exc}")
+
+    # Remover trabalhadores PRIMEIRO evita libera-los acidentalmente da barreira.
+    if criados:
+        remover("rm", "-f", *(cid for _, cid in criados))
+
+    # Se um docker run foi interrompido antes de devolver o ID, ele tera o rotulo.
+    try:
+        p = executar_docker("ps", "-a", "--format", "{{.ID}} {{.Names}}",
+                            "--filter", f"label={rotulo}", limite=20,
+                            verificar=False)
+        if p.returncode == 0:
+            desconhecidos = [linha.split()[0] for linha in p.stdout.splitlines()
+                            if linha.split() and linha.split()[-1] != nome_guarda]
+            if desconhecidos:
+                remover("rm", "-f", *desconhecidos)
+        else:
+            erros.append("nao foi possivel listar containers por rotulo")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        erros.append(f"falha na consulta por rotulo: {exc}")
+
+    remover("rm", "-f", nome_guarda, opcional=True)
+    remover("volume", "rm", volume, opcional=True)  # Confere depois se restou.
+
+    # Conferencia final obrigatoria para NAO ocultar recursos remanescentes.
+    try:
+        p = executar_docker("ps", "-aq", "--filter", f"label={rotulo}",
+                            limite=20, verificar=False)
+        if p.returncode != 0 or p.stdout.strip():
+            erros.append("containers com rotulo ainda presentes ou consulta falhou")
+        p = executar_docker("volume", "inspect", volume, limite=20, verificar=False)
+        if p.returncode == 0:
+            erros.append(f"volume {volume} ainda existe")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        erros.append(f"nao foi possivel conferir limpeza: {exc}")
+    if erros:
+        (pasta_rodada / "limpeza_pendente.txt").write_text(
+            "\n".join(erros) + "\n", encoding="utf-8")
+        print("  AVISO: limpeza incompleta; confira limpeza_pendente.txt", flush=True)
+    return not erros
+
+
+def testar_rodada(n, repeticao, pasta, escritor):
+    """Sincroniza N workers, valida janela 11..70, guarda logs e limpa."""
     id_rodada = f"N{n}_rep{repeticao}"
     pasta_rodada = pasta / id_rodada
     pasta_rodada.mkdir()
-
-    uid = uuid4().hex[:8]                       # identifica SO esta rodada
+    uid = uuid4().hex[:8]
     rotulo = f"dvmm.rodada={uid}"
-    volume = f"dvmm_basico_sync_{uid}"          # pasta compartilhada /sync (dentro da VM)
-    nome_guarda = f"dvmm_basico_guarda_{uid}"   # container que tranca a porta
-    criados = []                                # (indice, container_id) dos containers de teste
-    guarda_criado = False
-    volume_criado = False
+    volume = f"dvmm_basico_sync_{uid}"
+    nome_guarda = f"dvmm_basico_guarda_{uid}"
+    criados = []
     falhas = 0
 
     try:
         executar_docker("volume", "create", "--label", rotulo, volume)
-        volume_criado = True
-
-        # 1) O guarda tranca /sync/lock e avisa criando /sync/locked.
+        # -F: flock nao cria processo supervisor separado.
         executar_docker("run", "-d", "--name", nome_guarda, "--label", rotulo,
                         "--network", "none", "-v", f"{volume}:/sync",
                         "--entrypoint", "flock", IMAGEM, "-F", "-x", "/sync/lock",
                         "sh", "-c", "touch /sync/locked; exec sleep 86400", limite=120)
-        guarda_criado = True
         esperar_ate(lambda: executar_docker(
             "exec", nome_guarda, "test", "-e", "/sync/locked",
             verificar=False).returncode == 0,
             LIMITE_GUARDA_S, "o guarda trancar a porta")
 
-        # 2) Cria os N containers de teste. Eles param na porta e esperam.
         for indice in range(1, n + 1):
             nome = f"dvmm_basico_{uuid4().hex[:12]}"
-            container_id = executar_docker(
-                "run", "-d", "--name", nome, "--label", rotulo, "--network", "none",
-                "-e", f"CID=c{indice:03d}", "-v", f"{volume}:/sync",
-                "--entrypoint", "sh", IMAGEM, "-c", script_do_container(),
-                limite=120).stdout.strip()
-            criados.append((indice, container_id))
-            print(f"  Container {indice}/{n} criado: {container_id[:12]}", flush=True)
+            cid = executar_docker("run", "-d", "--name", nome,
+                                  "--label", rotulo, "--network", "none",
+                                  "-e", f"CID=c{indice:03d}",
+                                  "-v", f"{volume}:/sync", "--entrypoint", "sh",
+                                  IMAGEM, "-c", script_do_container(),
+                                  limite=120).stdout.strip()
+            criados.append((indice, cid))
+            print(f"  Container {indice}/{n} criado: {cid[:12]}", flush=True)
 
-        # 3) Espera TODOS chegarem na porta (ou algum morrer, ou estourar o tempo).
         def todos_na_porta():
             morreu = executar_docker("ps", "-a", "-q", "--filter", f"label={rotulo}",
                                      "--filter", "status=exited", verificar=False)
             if morreu.stdout.split():
-                raise RuntimeError("Um container terminou ANTES da barreira abrir "
-                                   "(veja os arquivos erro_barreira_*.log na pasta da rodada).")
+                raise RuntimeError("Um container encerrou antes da liberacao")
             prontos = executar_docker("exec", nome_guarda, "sh", "-c",
                                       "ls /sync/ready 2>/dev/null | wc -l", verificar=False)
             return prontos.returncode == 0 and prontos.stdout.strip() == str(n)
 
-        try:
-            esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
-                        f"os {n} container(s) chegarem na barreira")
-        except RuntimeError:
-            salvar_logs_de_diagnostico(criados, pasta_rodada)
-            raise
+        esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
+                    f"os {n} containers chegarem na barreira")
         print(f"  Todos os {n} na barreira. Soltando...", flush=True)
-
-        # 4) Mata o guarda: a trava some e todos acordam juntos.
         t_antes = time.time()
         executar_docker("kill", nome_guarda)
         t_depois = time.time()
 
-        inicios = []
-        for indice, container_id in criados:
-            # docker wait devolve o codigo de saida do processo dentro do container.
-            espera = executar_docker("wait", container_id,
-                                     limite=DURACAO + 120, verificar=False)
-            logs = executar_docker("logs", container_id, verificar=False)
-            arquivo = pasta_rodada / f"container_{indice:03d}.log"
-            arquivo.write_text(logs.stdout + logs.stderr, encoding="utf-8")
-
+        inicios, parsed = [], []
+        for indice, cid in criados:
+            espera = executar_docker("wait", cid, limite=DURACAO + 120,
+                                     verificar=False)
+            logs = executar_docker("logs", cid, verificar=False)
+            (pasta_rodada / f"container_{indice:03d}.log").write_text(
+                logs.stdout + logs.stderr, encoding="utf-8")
             codigo = None
             if espera.returncode == 0:
                 try:
                     codigo = int(espera.stdout.strip())
                 except ValueError:
                     pass
-
-            valores = extrair_resultados(logs.stdout)
-            sucesso = (codigo == 0 and logs.returncode == 0 and
-                       valores["eventos_por_segundo_diagnostico"] is not None and
-                       valores["t_inicio_vm_epoch"] is not None)
-            if valores["t_inicio_vm_epoch"] is not None:
-                inicios.append(valores["t_inicio_vm_epoch"])
+            dados = extrair_resultados(logs.stdout)
+            ok_base = (codigo == 0 and logs.returncode == 0
+                       and dados["eventos_por_segundo_diagnostico"] is not None
+                       and dados["t_inicio_vm_epoch"] is not None)
+            ok = ok_base and dados["janela_valida"]
+            if dados["t_inicio_vm_epoch"] is not None:
+                inicios.append(dados["t_inicio_vm_epoch"])
+            if not ok:
+                falhas += 1
+                (pasta_rodada / f"erro_{indice:03d}.txt").write_text(
+                    f"codigo={codigo} | janela_valida={dados['janela_valida']} "
+                    f"| ausentes={dados['intervalos_ausentes']} "
+                    f"| duplicados={dados['intervalos_duplicados']} "
+                    f"| threads_incorretas={dados['threads_incorretas']}\n"
+                    f"docker wait: {espera.stderr}\ndocker logs: {logs.stderr}\n",
+                    encoding="utf-8")
             escritor.writerow({
                 "rodada": id_rodada, "containers_na_rodada": n,
                 "repeticao": repeticao, "container": indice,
-                "status": "ok_tecnico" if sucesso else "falha",
-                "codigo_saida": codigo, **valores,
+                "status": "ok_tecnico" if ok else "incompleto",
+                "codigo_saida": codigo,
+                **{k: dados[k] for k in COLUNAS if k in dados},
             })
-            if not sucesso:
-                falhas += 1
-                (pasta_rodada / f"erro_{indice:03d}.txt").write_text(
-                    f"docker wait: {espera.stderr}\ndocker logs: {logs.stderr}\n",
-                    encoding="utf-8")
-            print(f"  Container {indice}: {'OK' if sucesso else 'FALHA'}; "
-                  f"log: {arquivo.name}", flush=True)
+            parsed.append(dados if ok else None)
+            print(f"  Container {indice}: {'OK' if ok else 'INCOMPLETO'}; "
+                  f"janela={dados['relatorios_janela']}/60", flush=True)
 
-        # 5) Mede quao juntos eles comecaram (todos usam o MESMO relogio, o da VM).
-        diferenca_ms = (max(inicios) - min(inicios)) * 1000 if inicios else None
-        resumo = {"rodada": id_rodada, "containers": n,
-                  "soltura_antes_epoch_host": t_antes, "soltura_depois_epoch_host": t_depois,
-                  "docker_kill_ms": round((t_depois - t_antes) * 1000, 1),
-                  "inicios_vm_epoch": inicios,
-                  "diferenca_primeiro_ultimo_inicio_ms":
-                      None if diferenca_ms is None else round(diferenca_ms, 1)}
+        skew_ms = ((max(inicios) - min(inicios)) * 1000
+                   if len(inicios) == n else None)
+        # Nao agregar N-1 workers como se fossem N. Uma rodada = uma amostra.
+        janela_completa = len(parsed) == n and all(p is not None for p in parsed)
+        agg = []
+        with (pasta_rodada / "throughput_janela.csv").open("w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["segundo", "eps_agregado", "containers_validos"])
+            for t in range(AQUECIMENTO + 1, FIM_JANELA + 1):
+                if janela_completa:
+                    soma = sum(p["eps_por_segundo"][t] for p in parsed)
+                    agg.append(soma)
+                    w.writerow([t, round(soma, 3), n])
+                else:
+                    w.writerow([t, "", sum(p is not None for p in parsed)])
+        eps_agregado = sum(agg) / len(agg) if agg else None
+        resumo = {
+            "rodada": id_rodada, "containers": n,
+            "status": "ok_tecnico" if janela_completa else "incompleto",
+            "janela": [AQUECIMENTO + 1, FIM_JANELA],
+            "relatorios_esperados_por_container": FIM_JANELA - AQUECIMENTO,
+            "eps_agregado_medio_diagnostico": (round(eps_agregado, 3)
+                                                 if eps_agregado is not None else None),
+            "soltura_antes_epoch_host": t_antes,
+            "soltura_depois_epoch_host": t_depois,
+            "docker_kill_ms": round((t_depois - t_antes) * 1000, 1),
+            "inicios_vm_epoch": inicios,
+            "diferenca_primeiro_ultimo_inicio_ms": (
+                round(skew_ms, 3) if skew_ms is not None else None),
+            "observacao": "T_START antecede sysbench; intervalos por indice, nao por relogio global",
+        }
         (pasta_rodada / "sincronizacao.json").write_text(
             json.dumps(resumo, indent=2) + "\n", encoding="utf-8")
-        if diferenca_ms is None:
-            print("  Sincronizacao: nao foi possivel medir (nenhum T_START nos logs).")
-        else:
-            print(f"  Sincronizacao: primeiro e ultimo comecaram com {diferenca_ms:.0f} ms "
-                  f"de diferenca (docker kill levou {1000 * (t_depois - t_antes):.0f} ms).",
-                  flush=True)
+        if skew_ms is not None:
+            print(f"  Sincronizacao: {skew_ms:.2f} ms entre o primeiro e ultimo T_START")
+        print("  Janela 11..70:", "COMPLETA" if janela_completa else "INCOMPLETA",
+              f"| eps agregado (diagnostico) = {resumo['eps_agregado_medio_diagnostico']}")
+    except KeyboardInterrupt:
+        salvar_erro_parcial(pasta_rodada, "interrompida pelo usuario (Ctrl+C)", criados)
+        raise
+    except Exception as exc:
+        salvar_erro_parcial(pasta_rodada, f"falha: {type(exc).__name__}: {exc}", criados)
+        raise
     finally:
-        # NUNCA remove containers de outras execucoes nem de outros projetos.
-        for _, container_id in criados:
-            executar_docker("rm", "-f", container_id, verificar=False)
-        if guarda_criado:
-            executar_docker("rm", "-f", nome_guarda, verificar=False)
-        if volume_criado:
-            executar_docker("volume", "rm", "-f", volume, verificar=False)
+        # Executa inclusive apos Ctrl+C. SIGKILL e falha de energia sao excecoes.
+        limpeza_ok = limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada)
+    if not limpeza_ok:
+        raise RuntimeError(f"Recursos remanescentes na rodada {id_rodada}: veja limpeza_pendente.txt")
     return falhas
 
 
@@ -377,15 +492,18 @@ def main():
     """Roda todas as rodadas. Devolve o total de containers com falha."""
     # Guardas propositalmente conservadoras: esta nao e a campanha final.
     if (not NIVEIS or min(NIVEIS) < 1 or max(NIVEIS) > 4 or
-            not 1 <= REPETICOES <= 3 or not 1 <= DURACAO <= 120):
-        raise ValueError("Teste basico: N entre 1 e 4, 1 a 3 repeticoes, 1 a 120 s.")
+            not 1 <= REPETICOES <= 3 or DURACAO < FIM_JANELA + 1
+            or DURACAO > 120 or AQUECIMENTO >= FIM_JANELA):
+        raise ValueError("Teste v0.4: N=1..4, reps=1..3 e DURACAO >=71, ate 120 s.")
 
     pasta = RAIZ / "dados" / "testes_basicos" / (
         datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6])
     pasta.mkdir(parents=True)
     parametros = {"versao_orquestrador": VERSAO, "ambiente_declarado": AMBIENTE,
                   "imagem": IMAGEM, "niveis": NIVEIS, "repeticoes": REPETICOES,
-                  "duracao_s": DURACAO, "threads": THREADS,
+                  "duracao_s": DURACAO, "aquecimento_s": AQUECIMENTO,
+                  "janela_relatorios": [AQUECIMENTO + 1, FIM_JANELA],
+                  "threads": THREADS,
                   "limite_primos": LIMITE_PRIMOS,
                   "sincronizacao": "barreira com flock: guarda tranca, containers esperam, docker kill solta",
                   "data_utc": datetime.now(timezone.utc).isoformat(),
@@ -402,11 +520,17 @@ def main():
     with (pasta / "resultados.csv").open("w", newline="", encoding="utf-8") as f:
         escritor = csv.DictWriter(f, fieldnames=COLUNAS)
         escritor.writeheader()
-        for n in NIVEIS:
-            for repeticao in range(1, REPETICOES + 1):
-                print(f"Rodada N={n}, repeticao={repeticao}", flush=True)
-                total_falhas += testar_rodada(n, repeticao, pasta, escritor)
-                f.flush()
+        try:
+            for n in NIVEIS:
+                for repeticao in range(1, REPETICOES + 1):
+                    print(f"Rodada N={n}, repeticao={repeticao}", flush=True)
+                    total_falhas += testar_rodada(n, repeticao, pasta, escritor)
+                    f.flush()
+        except KeyboardInterrupt:
+            (pasta / "SESSAO_INTERROMPIDA.txt").write_text(
+                f"Ctrl+C em {datetime.now(timezone.utc).isoformat()}\n",
+                encoding="utf-8")
+            raise
     print(f"\nTeste funcional encerrado. Arquivos em: {pasta}")
     if total_falhas:
         print(f"ATENCAO: {total_falhas} container(s) com FALHA. "
@@ -419,6 +543,10 @@ def principal():
     """Chama main() e traduz o resultado em codigo de saida (0 = tudo ok, 1 = problema)."""
     try:
         falhas_totais = main()
+    except KeyboardInterrupt:
+        print("\nINTERROMPIDO: Ctrl+C. A limpeza da rodada foi solicitada. "
+              "Confira a listagem de containers e volumes.")
+        return 130
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as erro:
         print(f"ERRO: {erro}")
         return 1
