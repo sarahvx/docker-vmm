@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Teste BASICO do Sysbench com Docker Desktop (Linux) - versao 0.4.
+"""Teste BASICO do Sysbench com Docker Desktop (Linux) - versao 0.5a.
 
 Execute dentro de ~/docker-vmm/scripts:
     python3 orchestrator.py
@@ -21,7 +21,7 @@ Como funciona a porta (barreira):
 v0.4: verifica os relatorios 11..70 e salva throughput agregado diagnostico.
       Registra interrupcao por Ctrl+C e limpa os recursos da rodada.
 
-Este programa NAO monitora CPU/RAM do notebook.
+v0.5a: registra CPU, RAM e swap do hospedeiro em uma serie separada.
 Seus resultados servem apenas para validar a automacao, NAO para o artigo.
 """
 
@@ -29,6 +29,7 @@ import csv
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -36,13 +37,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-VERSAO = "0.4"
+if __package__:
+    from .host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
+else:
+    from host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
+
+VERSAO = "0.5a"
 
 
 # ====== CONFIGURACOES: ALTERE SOMENTE ESTA PARTE ======
 AMBIENTE = "L-DVMM"        # "L-DVMM" (Linux + Docker VMM) ou "L-QEMU" (Linux + QEMU)
 IMAGEM = "dockervmm-benchmark:1.0"
-NIVEIS = [2]               # Depois do primeiro teste: [1, 2, 4]
+NIVEIS = [1]               # Depois do primeiro teste: [1, 2, 4]
 REPETICOES = 1             # Por enquanto, apenas testes curtos
 DURACAO = 72              # 10 s de aquecimento + relatorios 11..70 + folga
 THREADS = 1               # Threads dentro de cada container
@@ -337,6 +343,10 @@ def limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada):
         p = executar_docker("volume", "inspect", volume, limite=20, verificar=False)
         if p.returncode == 0:
             erros.append(f"volume {volume} ainda existe")
+        # O CLI usa código não zero tanto para ausência quanto para falhas de consulta.
+        elif p.stderr.strip() != f"Error response from daemon: get {volume}: no such volume":
+            detalhe = p.stderr.strip() or f"código {p.returncode}"
+            erros.append(f"não foi possível confirmar a ausência do volume {volume}: {detalhe}")
     except (OSError, subprocess.TimeoutExpired) as exc:
         erros.append(f"nao foi possivel conferir limpeza: {exc}")
     if erros:
@@ -357,8 +367,12 @@ def testar_rodada(n, repeticao, pasta, escritor):
     nome_guarda = f"dvmm_basico_guarda_{uid}"
     criados = []
     falhas = 0
+    coletor = ColetorHost(pasta_rodada, id_rodada)
 
     try:
+        coletor.iniciar()
+        time.sleep(PRE_RODADA_S)
+        coletor.registrar("inicio_criacao_recursos", detalhe=f"{rotulo} {nome_guarda} {volume}")
         executar_docker("volume", "create", "--label", rotulo, volume)
         # -F: flock nao cria processo supervisor separado.
         executar_docker("run", "-d", "--name", nome_guarda, "--label", rotulo,
@@ -393,23 +407,29 @@ def testar_rodada(n, repeticao, pasta, escritor):
         esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
                     f"os {n} containers chegarem na barreira")
         print(f"  Todos os {n} na barreira. Soltando...", flush=True)
-        t_antes = time.time()
-        executar_docker("kill", nome_guarda)
-        t_depois = time.time()
+        antes = (time.time_ns(), time.monotonic_ns())
+        try:
+            executar_docker("kill", nome_guarda)
+        finally:
+            depois = (time.time_ns(), time.monotonic_ns())
+            coletor.registrar("inicio_liberacao_barreira", timestamp=antes)
+            coletor.registrar("fim_comando_liberacao_barreira", timestamp=depois)
 
         inicios, parsed = [], []
         for indice, cid in criados:
             espera = executar_docker("wait", cid, limite=DURACAO + 120,
                                      verificar=False)
-            logs = executar_docker("logs", cid, verificar=False)
-            (pasta_rodada / f"container_{indice:03d}.log").write_text(
-                logs.stdout + logs.stderr, encoding="utf-8")
             codigo = None
             if espera.returncode == 0:
                 try:
                     codigo = int(espera.stdout.strip())
                 except ValueError:
                     pass
+            evento = "worker_encerramento_observado" if codigo is not None else "worker_wait_falhou"
+            coletor.registrar(evento, worker=indice, detalhe=f"codigo={codigo}")
+            logs = executar_docker("logs", cid, verificar=False)
+            (pasta_rodada / f"container_{indice:03d}.log").write_text(
+                logs.stdout + logs.stderr, encoding="utf-8")
             dados = extrair_resultados(logs.stdout)
             ok_base = (codigo == 0 and logs.returncode == 0
                        and dados["eventos_por_segundo_diagnostico"] is not None
@@ -460,9 +480,9 @@ def testar_rodada(n, repeticao, pasta, escritor):
             "relatorios_esperados_por_container": FIM_JANELA - AQUECIMENTO,
             "eps_agregado_medio_diagnostico": (round(eps_agregado, 3)
                                                  if eps_agregado is not None else None),
-            "soltura_antes_epoch_host": t_antes,
-            "soltura_depois_epoch_host": t_depois,
-            "docker_kill_ms": round((t_depois - t_antes) * 1000, 1),
+            "soltura_antes_epoch_host": antes[0] / 1e9,
+            "soltura_depois_epoch_host": depois[0] / 1e9,
+            "docker_kill_ms": round((depois[1] - antes[1]) / 1e6, 1),
             "inicios_vm_epoch": inicios,
             "diferenca_primeiro_ultimo_inicio_ms": (
                 round(skew_ms, 3) if skew_ms is not None else None),
@@ -474,17 +494,41 @@ def testar_rodada(n, repeticao, pasta, escritor):
             print(f"  Sincronizacao: {skew_ms:.2f} ms entre o primeiro e ultimo T_START")
         print("  Janela 11..70:", "COMPLETA" if janela_completa else "INCOMPLETA",
               f"| eps agregado (diagnostico) = {resumo['eps_agregado_medio_diagnostico']}")
-    except KeyboardInterrupt:
-        salvar_erro_parcial(pasta_rodada, "interrompida pelo usuario (Ctrl+C)", criados)
+    except KeyboardInterrupt as erro:
+        motivo = "SIGTERM" if isinstance(erro, TerminoSolicitado) else "Ctrl+C"
+        try:
+            salvar_erro_parcial(pasta_rodada, f"interrompida ({motivo})", criados)
+        except Exception as exc:
+            print(f"  AVISO: falha ao salvar diagnóstico da interrupção: {exc}", flush=True)
         raise
     except Exception as exc:
         salvar_erro_parcial(pasta_rodada, f"falha: {type(exc).__name__}: {exc}", criados)
         raise
     finally:
-        # Executa inclusive apos Ctrl+C. SIGKILL e falha de energia sao excecoes.
-        limpeza_ok = limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada)
+        # Erros secundários são reportados sem substituir uma interrupção em curso.
+        interrupcao_em_curso = isinstance(sys.exc_info()[1], KeyboardInterrupt)
+        try:
+            codigo_coletor = coletor.parar()
+            if codigo_coletor != 0:
+                (pasta_rodada / "falha_coletor.txt").write_text(
+                    f"Coletor encerrou com código {codigo_coletor}. Consulte estado_coletor.json.\n",
+                    encoding="utf-8")
+        except Exception as exc:
+            if not interrupcao_em_curso:
+                raise
+            print(f"  AVISO: falha ao parar o coletor após interrupção: {exc}", flush=True)
+        finally:
+            interrompeu_coletor = isinstance(sys.exc_info()[1], KeyboardInterrupt)
+            try:
+                limpeza_ok = limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada)
+            except Exception as exc:
+                if not (interrupcao_em_curso or interrompeu_coletor):
+                    raise
+                print(f"  AVISO: falha na limpeza Docker após interrupção: {exc}", flush=True)
     if not limpeza_ok:
-        raise RuntimeError(f"Recursos remanescentes na rodada {id_rodada}: veja limpeza_pendente.txt")
+        raise RuntimeError(f"Limpeza não confirmada na rodada {id_rodada}: veja limpeza_pendente.txt")
+    if codigo_coletor != 0:
+        raise RuntimeError(f"Coleta do host incompleta na rodada {id_rodada}.")
     return falhas
 
 
@@ -494,7 +538,7 @@ def main():
     if (not NIVEIS or min(NIVEIS) < 1 or max(NIVEIS) > 4 or
             not 1 <= REPETICOES <= 3 or DURACAO < FIM_JANELA + 1
             or DURACAO > 120 or AQUECIMENTO >= FIM_JANELA):
-        raise ValueError("Teste v0.4: N=1..4, reps=1..3 e DURACAO >=71, ate 120 s.")
+        raise ValueError("Teste funcional: N=1..4, reps=1..3 e DURACAO >=71, ate 120 s.")
 
     pasta = RAIZ / "dados" / "testes_basicos" / (
         datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6])
@@ -510,6 +554,10 @@ def main():
                   "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO"}
     try:
         parametros["ambiente"] = conferir_ambiente()
+        parametros["monitoramento_host"] = configuracao_host()
+    except KeyboardInterrupt as erro:
+        registrar_interrupcao(pasta, erro)
+        raise
     except Exception as erro:
         (pasta / "erro_preflight.txt").write_text(str(erro), encoding="utf-8")
         raise
@@ -526,30 +574,49 @@ def main():
                     print(f"Rodada N={n}, repeticao={repeticao}", flush=True)
                     total_falhas += testar_rodada(n, repeticao, pasta, escritor)
                     f.flush()
-        except KeyboardInterrupt:
-            (pasta / "SESSAO_INTERROMPIDA.txt").write_text(
-                f"Ctrl+C em {datetime.now(timezone.utc).isoformat()}\n",
-                encoding="utf-8")
+        except KeyboardInterrupt as erro:
+            registrar_interrupcao(pasta, erro)
             raise
     print(f"\nTeste funcional encerrado. Arquivos em: {pasta}")
     if total_falhas:
         print(f"ATENCAO: {total_falhas} container(s) com FALHA. "
               "Veja a coluna 'status' do resultados.csv e os arquivos erro_*.txt.")
-    print("ATENCAO: dados SEM monitoramento do notebook, fora do artigo.")
+    print("ATENCAO: dados diagnósticos, fora do artigo.")
     return total_falhas
+
+
+class TerminoSolicitado(KeyboardInterrupt):
+    """Permite ao SIGTERM seguir o mesmo caminho de limpeza do Ctrl+C."""
+
+
+def registrar_interrupcao(pasta, erro):
+    motivo = "SIGTERM" if isinstance(erro, TerminoSolicitado) else "Ctrl+C"
+    try:
+        (pasta / "SESSAO_INTERROMPIDA.txt").write_text(
+            f"{motivo} em {datetime.now(timezone.utc).isoformat()}\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"  AVISO: falha ao registrar interrupção da sessão: {exc}", flush=True)
 
 
 def principal():
     """Chama main() e traduz o resultado em codigo de saida (0 = tudo ok, 1 = problema)."""
+    def interromper(numero, _):
+        raise TerminoSolicitado() if numero == signal.SIGTERM else KeyboardInterrupt()
+
+    sinais = (signal.SIGTERM, signal.SIGINT)
+    anteriores = {s: signal.signal(s, interromper) for s in sinais}
     try:
         falhas_totais = main()
-    except KeyboardInterrupt:
-        print("\nINTERROMPIDO: Ctrl+C. A limpeza da rodada foi solicitada. "
-              "Confira a listagem de containers e volumes.")
-        return 130
+    except KeyboardInterrupt as erro:
+        term = isinstance(erro, TerminoSolicitado)
+        print(f"\nINTERROMPIDO: {'SIGTERM' if term else 'Ctrl+C'}. Confira containers e volumes.")
+        return 143 if term else 130
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as erro:
         print(f"ERRO: {erro}")
         return 1
+    finally:
+        for s, anterior in anteriores.items():
+            signal.signal(s, anterior)
     return 1 if falhas_totais else 0
 
 

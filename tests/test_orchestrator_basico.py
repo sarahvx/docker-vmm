@@ -2,7 +2,7 @@
 import csv
 import io
 import json
-import sys
+import signal
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -12,8 +12,7 @@ from subprocess import CompletedProcess
 from unittest.mock import patch
 from uuid import UUID
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import orchestrator as o
+from scripts import orchestrator as o
 
 
 def saida_sysbench(worker=1, *, ausente=None, duplicado=None, threads_erradas=None):
@@ -106,6 +105,7 @@ class TesteSessao(unittest.TestCase):
     GUARDA = "dvmm_basico_guarda_12345678"
     VOLUME = "dvmm_basico_sync_12345678"
     CRIAR_VOLUME = ("volume", "create", "--label", ROTULO, VOLUME)
+    INSPECIONAR_VOLUME = ("volume", "inspect", VOLUME)
     PRONTIDAO = ("exec", GUARDA, "sh", "-c", "ls /sync/ready 2>/dev/null | wc -l")
     LISTAR_PARA_LIMPEZA = ("ps", "-a", "--format", "{{.ID}} {{.Names}}", "--filter", FILTRO)
 
@@ -121,6 +121,9 @@ class TesteSessao(unittest.TestCase):
         # Substitui o subprocesso. O tratamento de returncode em executar_docker continua real.
         self.enterContext(patch.object(o.subprocess, "run", side_effect=self.docker_simulado))
         self.preflight = self.enterContext(patch.object(o, "conferir_ambiente", return_value={}))
+        self.enterContext(patch.object(o, "configuracao_host", return_value={}))
+        self.coletor = self.enterContext(patch.object(o, "ColetorHost")).return_value
+        self.coletor.parar.return_value = 0
         self.enterContext(patch.object(o, "RAIZ", self.raiz))
         ids = (UUID(int=i << 80) for i in count(0x123456780000))
         self.enterContext(patch.object(o, "uuid4", side_effect=ids))
@@ -156,8 +159,10 @@ class TesteSessao(unittest.TestCase):
         elif args[:1] == ("logs",):
             worker = int(args[1][1:])
             stdout = self.logs.get(worker, saida_sysbench(worker))
-        elif args == ("volume", "inspect", self.VOLUME):
-            return CompletedProcess(comando, 1, "", "volume inexistente")
+        elif args == self.INSPECIONAR_VOLUME:
+            return CompletedProcess(
+                comando, 1, "[]\n", f"Error response from daemon: get {self.VOLUME}: no such volume\n"
+            )
         elif args not in (
             ("exec", self.GUARDA, "test", "-e", "/sync/locked"),
             ("ps", "-a", "-q", "--filter", self.FILTRO, "--filter", "status=exited"),
@@ -192,7 +197,7 @@ class TesteSessao(unittest.TestCase):
             remocoes,
         )
         self.assertEqual(self.comandos[-2:], [
-            ("ps", "-aq", "--filter", self.FILTRO), ("volume", "inspect", self.VOLUME),
+            ("ps", "-aq", "--filter", self.FILTRO), self.INSPECIONAR_VOLUME,
         ])
         self.assertIn(self.LISTAR_PARA_LIMPEZA, self.comandos)
 
@@ -253,6 +258,12 @@ class TesteSessao(unittest.TestCase):
             encerrados, self.PRONTIDAO, encerrados, self.PRONTIDAO,
             ("kill", self.GUARDA), ("wait", "c001"),
         ])
+        self.assertEqual([chamada.args[0] for chamada in self.coletor.registrar.call_args_list], [
+            "inicio_criacao_recursos", "inicio_liberacao_barreira",
+            "fim_comando_liberacao_barreira", *["worker_encerramento_observado"] * 4,
+        ])
+        self.coletor.iniciar.assert_called_once_with()
+        self.coletor.parar.assert_called_once_with()
 
     def verificar_rodada_incompleta(self, codigo_worker, diagnostico):
         self.assertEqual(self.executar_sessao(2), 1)
@@ -293,6 +304,64 @@ class TesteSessao(unittest.TestCase):
         self.assertLess(self.comandos.index(("logs", "c001")),
                         self.comandos.index(("rm", "-f", "c001")))
         self.verificar_limpeza(("c001",))
+        self.coletor.parar.assert_called_once_with()
+
+    def test_ctrl_c_preservado_quando_coletor_e_consulta_docker_falham(self):
+        self.respostas["wait", "c001"] = KeyboardInterrupt()
+        self.coletor.parar.side_effect = OSError("falha no pipe do coletor")
+        self.respostas[self.INSPECIONAR_VOLUME] = (1, "", "daemon indisponível")
+        self.assertEqual(self.executar_sessao(), 130)
+        self.assertIn("Ctrl+C", (self.sessao / "SESSAO_INTERROMPIDA.txt").read_text())
+        self.assertIn("daemon indisponível", (self.rodada / "limpeza_pendente.txt").read_text())
+        self.assertIn("falha no pipe do coletor", self.terminal.getvalue())
+        self.verificar_limpeza(("c001",))
+
+    def test_ctrl_c_durante_parada_do_coletor_preservado_quando_limpeza_lanca_erro(self):
+        self.coletor.parar.side_effect = KeyboardInterrupt()
+        with patch.object(o, "limpar_rodada", side_effect=OSError("falha ao gravar limpeza")) as limpar:
+            self.assertEqual(self.executar_sessao(), 130)
+        self.assertIn("Ctrl+C", (self.sessao / "SESSAO_INTERROMPIDA.txt").read_text())
+        self.assertIn("falha ao gravar limpeza", self.terminal.getvalue())
+        limpar.assert_called_once()
+
+    def test_ctrl_c_preservado_se_registros_da_limpeza_e_sessao_falham(self):
+        self.respostas["wait", "c001"] = KeyboardInterrupt()
+        self.respostas[self.INSPECIONAR_VOLUME] = (1, "", "daemon indisponível")
+        escrever = Path.write_text
+
+        def simular_falha_ao_gravar(caminho, *args, **kwargs):
+            if caminho.name in {"limpeza_pendente.txt", "SESSAO_INTERROMPIDA.txt"}:
+                raise OSError(f"falha ao gravar {caminho.name}")
+            return escrever(caminho, *args, **kwargs)
+
+        with patch.object(Path, "write_text", simular_falha_ao_gravar):
+            self.assertEqual(self.executar_sessao(), 130)
+        self.assertIn("falha ao gravar limpeza_pendente.txt", self.terminal.getvalue())
+        self.assertIn("falha ao gravar SESSAO_INTERROMPIDA.txt", self.terminal.getvalue())
+        self.verificar_limpeza(("c001",))
+
+    def test_sigterm_registra_interrupcao_e_limpa_rodada(self):
+        simular = self.docker_simulado
+
+        def sinal_durante_espera(comando, **kwargs):
+            if comando == ["docker", "wait", "c001"]:
+                signal.raise_signal(signal.SIGTERM)
+            return simular(comando, **kwargs)
+
+        with patch.object(o.subprocess, "run", side_effect=sinal_durante_espera):
+            self.assertEqual(self.executar_sessao(), 143)
+        self.assertIn("SIGTERM", (self.sessao / "SESSAO_INTERROMPIDA.txt").read_text())
+        self.assertIn("SIGTERM", (self.rodada / "estado_rodada.txt").read_text())
+        self.coletor.parar.assert_called_once_with()
+        self.verificar_limpeza(("c001",))
+
+    def test_falha_do_coletor_preserva_saida_sysbench(self):
+        self.coletor.parar.return_value = 1
+        self.assertEqual(self.executar_sessao(), 1)
+        self.assertTrue((self.rodada / "falha_coletor.txt").is_file())
+        self.assertEqual(ler_csv(self.sessao / "resultados.csv")[0]["status"], "ok_tecnico")
+        self.assertEqual((self.rodada / "container_001.log").read_text(), saida_sysbench())
+        self.verificar_limpeza(("c001",))
 
     def test_falha_ao_criar_volume(self):
         self.respostas[self.CRIAR_VOLUME] = (1, "", "falha ao criar volume")
@@ -330,9 +399,24 @@ class TesteSessao(unittest.TestCase):
 
     def test_volume_remanescente_gera_diagnostico(self):
         self.respostas["volume", "rm", self.VOLUME] = (1, "", "volume em uso")
-        self.respostas["volume", "inspect", self.VOLUME] = (0, "[]", "")
+        self.respostas[self.INSPECIONAR_VOLUME] = (0, '[{"Name": "%s"}]' % self.VOLUME, "")
         self.assertEqual(self.executar_sessao(), 1)
         self.assertIn(self.VOLUME, (self.rodada / "limpeza_pendente.txt").read_text())
+        self.verificar_limpeza(("c001",))
+
+    def test_volume_ausente_confirmado_pelo_daemon(self):
+        self.respostas["volume", "rm", self.VOLUME] = (1, "", "volume já removido")
+        self.assertEqual(self.executar_sessao(), 0)
+        self.assertFalse((self.rodada / "limpeza_pendente.txt").exists())
+        self.verificar_limpeza(("c001",))
+
+    def test_falha_do_inspect_nao_confirma_ausencia_do_volume(self):
+        self.respostas[self.INSPECIONAR_VOLUME] = (1, "[]\n", "daemon indisponível")
+        self.assertEqual(self.executar_sessao(), 1)
+        diagnostico = (self.rodada / "limpeza_pendente.txt").read_text()
+        self.assertIn(f"confirmar a ausência do volume {self.VOLUME}", diagnostico)
+        self.assertIn("daemon indisponível", diagnostico)
+        self.assertNotIn("ainda existe", diagnostico)
         self.verificar_limpeza(("c001",))
 
     def test_falha_de_preflight_registra_erro_sem_criar_recursos(self):
