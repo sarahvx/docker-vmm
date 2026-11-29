@@ -1,0 +1,20 @@
+# Use um contexto dedicado com o pacote Bookworm amd64 publicado pela Redis.
+FROM debian:bookworm-20261123-slim@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f
+
+LABEL org.opencontainers.image.version="2.5.1" \
+      dvmm.redis.memtier.deb.sha256="00bfa6781605f479a5cc804d29319edd73d8d9d0bcf863636b63c9fc0a271bb1"
+
+COPY memtier-benchmark_2.5.1~bookworm_amd64.deb /tmp/memtier.deb
+
+RUN test "$(dpkg --print-architecture)" = amd64 \
+    && printf '%s  %s\n' '00bfa6781605f479a5cc804d29319edd73d8d9d0bcf863636b63c9fc0a271bb1' /tmp/memtier.deb | sha256sum -c - \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends /tmp/memtier.deb python3 redis-tools \
+    && test "$(dpkg-query -W -f='${Version}' memtier-benchmark)" = '2.5.1~bookworm' \
+    && memtier_benchmark --version \
+    && python3 --version \
+    && redis-cli --version \
+    && rm -f /tmp/memtier.deb \
+    && rm -rf /var/lib/apt/lists/*
+
+CMD ["memtier_benchmark", "--version"]

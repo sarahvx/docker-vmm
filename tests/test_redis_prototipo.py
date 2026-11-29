@@ -1,0 +1,250 @@
+import json
+import signal
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import redis_prototipo as redis
+
+
+def info_redis(hits, misses=0, erros=0):
+    return (
+        f"keyspace_hits:{hits}\nkeyspace_misses:{misses}\ntotal_error_replies:{erros}\n"
+        f"cmdstat_get:calls={hits + misses},usec=0,rejected_calls=0,failed_calls=0\n"
+    )
+
+
+def json_memtier(inicio, segundos, ops):
+    taxa = ops / segundos
+    return {
+        "run information": {"Format version": 2, "Seconds": segundos},
+        "ALL STATS": {
+            "Runtime": {"Time unit": "MILLISECONDS", "Interrupted": "false", "Start time": inicio,
+                        "Finish time": inicio + segundos * 1000, "Total duration": segundos * 1000},
+            "Totals": {"Count": ops, "Connection Errors": 0},
+            "Gets": {"Count": ops, "Ops/sec": taxa, "Hits/sec": taxa, "Misses/sec": 0,
+                     "Percentile Latencies": {"p50.000": 0.1, "p95.000": 0.2, "p99.000": 0.4}},
+        },
+    }
+
+
+class DockerSimulado:
+    def __init__(self, problema=None):
+        self.problema = problema
+        self.recursos = {"container": {}, "network": {}, "volume": {}}
+        self.chamadas = []
+        self.contadores = {}
+        self.alvos = {"aquecimento": 10 * 10**9, "medicao": 24 * 10**9}
+
+    def __call__(self, *args, entrada=None, **kwargs):
+        self.chamadas.append(args)
+        tipo, verbo, *parametros = args
+        stdout = ""
+        if verbo == "create":
+            nome = parametros[parametros.index("--name") + 1] if tipo == "container" else parametros[-1]
+            identificador = nome + "-id" if tipo != "volume" else nome
+            papel = "cliente" if "--entrypoint" in parametros else "servidor"
+            self.recursos[tipo][identificador] = {"nome": nome, "papel": papel, "status": "created"}
+            if self.problema == "resposta_perdida" and tipo == "container":
+                raise subprocess.TimeoutExpired(args, timeout=20)
+            stdout = identificador
+        elif verbo == "ls":
+            if self.problema == "consulta_limpeza_falha":
+                raise RuntimeError("daemon indisponível")
+            stdout = "\n".join(self.recursos[tipo])
+        elif verbo == "start":
+            self.recursos[tipo][parametros[0]]["status"] = "running"
+        elif verbo == "exec":
+            if "--pipe" in parametros:
+                if self.problema == "pre_carga":
+                    return subprocess.CompletedProcess(args, 1, "errors: 1, replies: 10000\n", "")
+                if entrada.count("SET\r\n") != 10_000:
+                    raise AssertionError("Pré-carga incorreta.")
+                stdout = "errors: 0, replies: 10000\n"
+            elif "PING" in parametros:
+                stdout = "PONG\n"
+            elif "DBSIZE" in parametros:
+                stdout = "10000\n"
+            elif "server" in parametros:
+                stdout = "redis_version:8.2.11\n"
+            elif "commandstats" in parametros:
+                servidor = parametros[0]
+                passo = self.contadores.get(servidor, 0)
+                idx = int(self.recursos["container"][servidor]["nome"].split("-")[-1])
+                self.contadores[servidor] = passo + 1
+                stdout = info_redis((0, 100 * idx, 700 * idx)[passo],
+                                    misses=int(self.problema == "miss" and passo == 2))
+            elif redis.PUBLICAR_LIBERACAO in parametros:
+                stdout = str(self.alvos[parametros[-2]])
+            elif redis.CONSULTAR_ESTADOS in parametros:
+                caminhos = parametros[parametros.index(redis.CONSULTAR_ESTADOS) + 1:]
+                estados = [{"codigo": 0} for _ in caminhos]
+                if self.problema == "aquecimento" and caminhos[0].endswith("aquecimento-estado.json"):
+                    estados[-1] = {"codigo": 1, "erro": "falha de aquecimento simulada"}
+                stdout = json.dumps(estados)
+            else:
+                raise AssertionError(args)
+        elif verbo == "wait":
+            if self.problema in ("sigterm", "ctrl_c"):
+                sinal = signal.SIGTERM if self.problema == "sigterm" else signal.SIGINT
+                self.problema = "consulta_limpeza_falha"
+                raise redis.Interrupcao(sinal)
+            self.recursos[tipo][parametros[0]]["status"] = "exited"
+            stdout = "0\n"
+        elif verbo == "inspect":
+            estado = self.recursos[tipo][parametros[-1]]["status"]
+            stdout = json.dumps({"Status": estado, "Running": estado == "running",
+                                 "ExitCode": 0, "OOMKilled": False})
+        elif verbo == "stop":
+            self.recursos[tipo][parametros[-1]]["status"] = "exited"
+        elif verbo == "logs":
+            stdout = "log simulado\n"
+        elif verbo == "cp":
+            if ":/tmp/redis-resultados/." in parametros[0]:
+                self.copiar_cliente(*parametros)
+        elif verbo == "rm":
+            self.recursos[tipo].pop(parametros[-1])
+        else:
+            raise AssertionError(args)
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    def copiar_cliente(self, origem, destino):
+        cliente = self.recursos["container"][origem.split(":")[0]]
+        nome = cliente["nome"]
+        idx = int(nome.split("-")[-1])
+        pasta = Path(destino)
+        if len(self.contadores) == 0:
+            return
+        redis.salvar_json(pasta / "pronto.json", {
+            "par": idx, "servidor": nome.replace("-memtier-", "-redis-"),
+            "versao_memtier": redis.VERSAO_MEMTIER, "pronto": True,
+        })
+        offset = 1_795_000_000_000_000_000
+        for fase, duracao in redis.FASES.items():
+            alvo = self.alvos[fase]
+            inicio = alvo + idx * 10**7
+            if self.problema == "desalinhado" and idx == 2 and fase == "medicao":
+                inicio += 10**9
+            fim = inicio + (duracao * 1000 + 10) * 10**6
+            redis.salvar_json(pasta / f"{fase}-estado.json", {
+                "codigo": 0, "alvo_monotonic_ns": alvo,
+                "inicio_monotonic_ns": inicio, "fim_monotonic_ns": fim,
+                "inicio_epoch_ns": offset + inicio, "fim_epoch_ns": offset + fim,
+            })
+            redis.salvar_json(pasta / f"{fase}.json",
+                             json_memtier((offset + inicio) // 10**6, duracao, duracao * idx * 10))
+            (pasta / f"{fase}-falhas.csv").write_text("timestamp,command,key,status,retries\n")
+            (pasta / f"{fase}-latencia_GET_command_run_1.hgrm").touch()
+
+
+class TestRedisPrototipo(unittest.TestCase):
+    def executar_simulado(self, problema=None, n=2):
+        fake = DockerSimulado(problema)
+        imagens = {"redis": {"id": "sha256:redis"}, "memtier": {"id": "sha256:memtier"}}
+
+        def pre_voo(rodada):
+            rodada.configuracao["imagens"] = imagens
+
+        with tempfile.TemporaryDirectory() as raiz, (
+            patch.object(redis, "RAIZ", Path(raiz))
+        ), patch.object(redis, "ColetorHost") as coletor, patch.object(redis, "docker", fake), (
+            patch.object(redis.RodadaRedis, "pre_voo", pre_voo)
+        ), patch.object(redis.time, "sleep"):
+            coletor.return_value.parar.return_value = 0
+            codigo = redis.principal(["--ambiente", "L-DVMM", "--n", str(n)])
+            pasta, = (Path(raiz) / "dados" / "prototipo_redis").iterdir()
+            dados = {str(f.relative_to(pasta)): json.loads(f.read_text())
+                     for f in pasta.rglob("*.json")}
+        return codigo, dados, fake
+
+    def test_pre_carga_resp_exata_com_chaves_unicas_e_256_bytes(self):
+        campos = redis.carga_inicial().split("\r\n")
+        self.assertEqual(len(campos), 7 * redis.CHAVES + 1)
+        for numero, i in enumerate(range(0, len(campos) - 1, 7), 1):
+            chave = f"piloto:{numero}"
+            self.assertEqual(campos[i:i + 6], ["*3", "$3", "SET", f"${len(chave)}", chave, "$256"])
+            self.assertEqual(len(campos[i + 6]), 256)
+
+    def test_deltas_rejeitam_miss_resposta_erro_e_get_divergente(self):
+        antes = redis.contadores_redis(info_redis(0).split("cmdstat_get:")[0])
+        self.assertEqual(redis.validar_get(antes, redis.contadores_redis(info_redis(3)),
+                                           {"ops_get": 3})["keyspace_hits"], 3)
+        for texto in (info_redis(3, misses=1), info_redis(3, erros=1), info_redis(2)):
+            with self.subTest(texto=texto), self.assertRaises(ValueError):
+                redis.validar_get(antes, redis.contadores_redis(texto), {"ops_get": 3})
+
+    def test_dois_pares_validados_em_bridge_e_limpos(self):
+        codigo, dados, fake = self.executar_simulado()
+        self.assertEqual(codigo, 0)
+        resumo = dados["resultado.json"]
+        self.assertEqual(resumo["get_bem_sucedidos_s_agregado"], 30)
+        self.assertIsNone(resumo["percentis_agregados"])
+        self.assertAlmostEqual(resumo["janela_vm"]["sobreposicao_ms"], 59_990)
+        self.assertAlmostEqual(resumo["janela_vm"]["dispersao_inicio_ms"], 10)
+        self.assertEqual(resumo["janela_vm"]["intervalos_entre_processos_ms"], [3990, 3990])
+        self.assertEqual(dados["par-2/metricas.json"]["fases"]["medicao"]["get_bem_sucedidos"], 1200)
+        self.assertEqual(dados["par-2/metricas.json"]["fases"]["medicao"]["p99_ms"], 0.4)
+        self.assertEqual(dados["limpeza.json"]["depois"], {"containers": [], "redes": [], "volumes": []})
+        configuracao = dados["configuracao_usada.json"]
+        self.assertEqual(configuracao["containers_carga"], 4)
+        criacoes = [c for c in fake.chamadas if c[:2] == ("container", "create")]
+        self.assertEqual(len(criacoes), 4)
+        for args in criacoes:
+            self.assertIn("--network", args)
+            self.assertIn("never", args)
+            self.assertIn(configuracao["rotulo"], args)
+            self.assertFalse({"--publish", "-p", "--publish-all", "-P"}.intersection(args))
+        rede, = [c for c in fake.chamadas if c[:2] == ("network", "create")]
+        self.assertIn("bridge", rede)
+        self.assertIn("--internal", rede)
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_um_par_valido_tem_dois_containers_e_vazao_do_par(self):
+        codigo, dados, fake = self.executar_simulado(n=1)
+        self.assertEqual(codigo, 0)
+        self.assertEqual(dados["configuracao_usada.json"]["containers_carga"], 2)
+        self.assertEqual(dados["resultado.json"]["get_bem_sucedidos_s_agregado"], 10)
+        self.assertEqual(dados["resultado.json"]["janela_vm"]["sobreposicao_ms"], 60_000)
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_aquecimento_com_falha_nao_libera_medicao(self):
+        codigo, dados, fake = self.executar_simulado("aquecimento")
+        self.assertEqual(codigo, 1)
+        self.assertIn("falha de aquecimento", dados["resultado.json"]["erro_execucao"])
+        self.assertNotIn("get_bem_sucedidos_s_agregado", dados["resultado.json"])
+        liberacoes = [c for c in fake.chamadas if redis.PUBLICAR_LIBERACAO in c]
+        self.assertEqual([c[-2] for c in liberacoes], ["aquecimento"])
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_miss_e_desalinhamento_impedem_agregado(self):
+        for problema in ("miss", "desalinhado"):
+            with self.subTest(problema=problema):
+                codigo, dados, fake = self.executar_simulado(problema)
+                self.assertEqual(codigo, 1)
+                self.assertNotIn("get_bem_sucedidos_s_agregado", dados["resultado.json"])
+                self.assertIn("erro_validacao", dados["resultado.json"])
+                self.assertFalse(any(fake.recursos.values()))
+
+    def test_captura_falha_na_pre_carga_e_recurso_de_criacao_sem_resposta(self):
+        for problema in ("pre_carga", "resposta_perdida"):
+            with self.subTest(problema=problema):
+                codigo, dados, fake = self.executar_simulado(problema)
+                self.assertEqual(codigo, 1)
+                self.assertIn("erro_execucao", dados["resultado.json"])
+                self.assertFalse(any(fake.recursos.values()))
+                self.assertFalse(any(dados["limpeza.json"]["depois"].values()))
+
+    def test_interrupcao_preservada_quando_consulta_de_limpeza_falha(self):
+        for problema, sinal in (("sigterm", signal.SIGTERM), ("ctrl_c", signal.SIGINT)):
+            with self.subTest(sinal=sinal):
+                codigo, dados, _ = self.executar_simulado(problema)
+                self.assertEqual(codigo, 128 + sinal)
+                self.assertEqual(dados["resultado.json"]["interrupcao"], sinal.name)
+                self.assertTrue(dados["resultado.json"]["erros_limpeza"])
+                self.assertIsNone(dados["limpeza.json"]["depois"])
+
+
+if __name__ == "__main__":
+    unittest.main()
