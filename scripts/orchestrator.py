@@ -49,6 +49,7 @@ if __package__:
         capturar_processos,
         identidade_codigo,
         pasta_categoria,
+        validar_metadados_sessao,
     )
     from .host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
 else:
@@ -62,6 +63,7 @@ else:
         capturar_processos,
         identidade_codigo,
         pasta_categoria,
+        validar_metadados_sessao,
     )
     from host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
 
@@ -105,6 +107,10 @@ def salvar_json(caminho, dados):
     Path(caminho).write_text(
         json.dumps(dados, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+
+
+class FalhaInstrumentacaoRodada(Exception):
+    """Interrompe uma rodada quando o baseline oficial impede a carga."""
 
 
 def executar_docker(*argumentos, limite=60, verificar=True):
@@ -387,7 +393,7 @@ def limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada):
     return not erros
 
 
-def testar_rodada(n, repeticao, pasta, escritor):
+def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto"):
     """Sincroniza N workers, valida janela 11..70, guarda logs e limpa."""
     id_rodada = f"N{n}_rep{repeticao}"
     pasta_rodada = pasta / id_rodada
@@ -400,9 +406,24 @@ def testar_rodada(n, repeticao, pasta, escritor):
     falhas = 0
     coletor = ColetorHost(pasta_rodada, id_rodada)
     coletor_iniciado = False
+    carga_iniciada = False
+    janela_completa = False
+    erro_recuperacao = None
+    interrupcao_recuperacao = False
     baseline_host = {
         "baseline_rodada": None,
         "recuperacao": None,
+    }
+    falhas_instrumentacao = []
+    resultado_rodada = {
+        "rodada": id_rodada,
+        "categoria": categoria,
+        "containers": n,
+        "repeticao": repeticao,
+        "status": "em_andamento",
+        "valida": False,
+        "dados_preservados": True,
+        "falhas_instrumentacao": falhas_instrumentacao,
     }
 
     try:
@@ -412,6 +433,17 @@ def testar_rodada(n, repeticao, pasta, escritor):
             coletor, pasta_rodada, "baseline_rodada", DURACAO_BASELINE_RODADA_S
         )
         salvar_json(pasta_rodada / "baseline_host.json", baseline_host)
+        suficiencia_baseline = baseline_host["baseline_rodada"]["suficiencia"]
+        if suficiencia_baseline["estado"] is not True:
+            falhas_instrumentacao.append({
+                "etapa": "baseline_rodada",
+                "estado": suficiencia_baseline["estado"],
+                "motivos": suficiencia_baseline.get("motivos", []),
+            })
+            if categoria == "oficial":
+                raise FalhaInstrumentacaoRodada(
+                    "Baseline por rodada insuficiente; carga oficial não iniciada."
+                )
         time.sleep(PRE_RODADA_S)
         coletor.registrar("inicio_criacao_recursos", detalhe=f"{rotulo} {nome_guarda} {volume}")
         executar_docker("volume", "create", "--label", rotulo, volume)
@@ -448,6 +480,7 @@ def testar_rodada(n, repeticao, pasta, escritor):
         esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
                     f"os {n} containers chegarem na barreira")
         print(f"  Todos os {n} na barreira. Soltando...", flush=True)
+        carga_iniciada = True
         coletor.registrar("janela_carga_inicio")
         antes = (time.time_ns(), time.monotonic_ns())
         try:
@@ -547,7 +580,15 @@ def testar_rodada(n, repeticao, pasta, escritor):
             print(f"  Sincronizacao: {skew_ms:.2f} ms entre o primeiro e ultimo T_START")
         print("  Janela 11..70:", "COMPLETA" if janela_completa else "INCOMPLETA",
               f"| eps agregado (diagnostico) = {resumo['eps_agregado_medio_diagnostico']}")
+    except FalhaInstrumentacaoRodada as erro:
+        resultado_rodada["status"] = "falha_instrumentacao"
+        resultado_rodada["motivo"] = str(erro)
     except KeyboardInterrupt as erro:
+        falhas_instrumentacao.append({
+            "etapa": "rodada",
+            "estado": "interrompida",
+            "motivo": "SIGTERM" if isinstance(erro, TerminoSolicitado) else "Ctrl+C",
+        })
         motivo = "SIGTERM" if isinstance(erro, TerminoSolicitado) else "Ctrl+C"
         try:
             salvar_erro_parcial(pasta_rodada, f"interrompida ({motivo})", criados)
@@ -555,6 +596,8 @@ def testar_rodada(n, repeticao, pasta, escritor):
             print(f"  AVISO: falha ao salvar diagnóstico da interrupção: {exc}", flush=True)
         raise
     except Exception as exc:
+        resultado_rodada["status"] = "falha_execucao"
+        resultado_rodada["erro_execucao"] = f"{type(exc).__name__}: {exc}"
         salvar_erro_parcial(pasta_rodada, f"falha: {type(exc).__name__}: {exc}", criados)
         raise
     finally:
@@ -562,7 +605,6 @@ def testar_rodada(n, repeticao, pasta, escritor):
         limpeza_ok = False
         codigo_coletor = None
         erro_limpeza = None
-        erro_recuperacao = None
         erro_coletor = None
         try:
             try:
@@ -571,13 +613,39 @@ def testar_rodada(n, repeticao, pasta, escritor):
                 erro_limpeza = exc
                 if interrupcao_em_curso:
                     print(f"  AVISO: falha na limpeza Docker após interrupção: {exc}", flush=True)
-            if not interrupcao_em_curso and limpeza_ok and coletor_iniciado:
+            if not interrupcao_em_curso and limpeza_ok and coletor_iniciado and carga_iniciada:
                 try:
                     baseline_host["recuperacao"] = capturar_janela(
                         coletor, pasta_rodada, "recuperacao", DURACAO_RECUPERACAO_S
                     )
+                except KeyboardInterrupt as exc:
+                    erro_recuperacao = exc
+                    interrupcao_recuperacao = True
+                    interrupcao_em_curso = True
+                    resultado_rodada["interrupcao"] = (
+                        "SIGTERM" if isinstance(exc, TerminoSolicitado) else "Ctrl+C"
+                    )
+                    baseline_host["recuperacao"] = {
+                        "estado": "interrompida",
+                        "interrupcao": resultado_rodada["interrupcao"],
+                    }
+                    falhas_instrumentacao.append({
+                        "etapa": "recuperacao",
+                        "estado": "interrompida",
+                        "motivo": resultado_rodada["interrupcao"],
+                    })
                 except Exception as exc:
                     erro_recuperacao = exc
+            elif carga_iniciada:
+                baseline_host["recuperacao"] = {
+                    "estado": "nao_avaliavel",
+                    "motivos": ["limpeza não confirmada ou sessão interrompida"],
+                }
+            else:
+                baseline_host["recuperacao"] = {
+                    "estado": "nao_avaliavel",
+                    "motivos": ["carga não foi iniciada"],
+                }
         finally:
             try:
                 codigo_coletor = coletor.parar()
@@ -590,6 +658,18 @@ def testar_rodada(n, repeticao, pasta, escritor):
                 erro_coletor = exc
                 if interrupcao_em_curso:
                     print(f"  AVISO: falha ao parar o coletor após interrupção: {exc}", flush=True)
+            if erro_limpeza:
+                falhas_instrumentacao.append({
+                    "etapa": "limpeza",
+                    "estado": "falha",
+                    "motivo": str(erro_limpeza),
+                })
+            if erro_coletor or (coletor_iniciado and codigo_coletor != 0):
+                falhas_instrumentacao.append({
+                    "etapa": "coletor",
+                    "estado": "falha",
+                    "motivo": str(erro_coletor or f"código {codigo_coletor}"),
+                })
             if codigo_coletor not in (None, 0):
                 (pasta_rodada / "falha_coletor.txt").write_text(
                     f"Coletor encerrou com código {codigo_coletor}. Consulte estado_coletor.json.\n",
@@ -602,6 +682,43 @@ def testar_rodada(n, repeticao, pasta, escritor):
                     "motivos": ["coletor não iniciado"],
                     "amostras": 0,
                 }
+                if (
+                    carga_iniciada
+                    and baseline_host["suficiencia_amostral_host"]["estado"] is not True
+                ):
+                    falhas_instrumentacao.append({
+                        "etapa": "janela_carga_host",
+                        "estado": baseline_host["suficiencia_amostral_host"]["estado"],
+                        "motivos": baseline_host["suficiencia_amostral_host"].get("motivos", []),
+                    })
+                if not limpeza_ok:
+                    falhas_instrumentacao.append({
+                        "etapa": "limpeza",
+                        "estado": "não_confirmada",
+                        "motivo": f"consulte limpeza_pendente.txt em {pasta_rodada}",
+                    })
+                if erro_recuperacao is not None and not interrupcao_recuperacao:
+                    baseline_host["recuperacao"] = {
+                        "estado": "falha_instrumentacao",
+                        "erro": f"{type(erro_recuperacao).__name__}: {erro_recuperacao}",
+                    }
+                    falhas_instrumentacao.append({
+                        "etapa": "recuperacao",
+                        "estado": "falha",
+                        "erro": f"{type(erro_recuperacao).__name__}: {erro_recuperacao}",
+                    })
+                recuperacao = baseline_host["recuperacao"]
+                if (
+                    recuperacao is not None
+                    and "suficiencia" in recuperacao
+                    and recuperacao["suficiencia"]["estado"] is not True
+                ):
+                    suf_recuperacao = recuperacao["suficiencia"]
+                    falhas_instrumentacao.append({
+                        "etapa": "recuperacao",
+                        "estado": suf_recuperacao["estado"],
+                        "motivos": suf_recuperacao.get("motivos", []),
+                    })
                 salvar_json(pasta_rodada / "baseline_host.json", baseline_host)
                 sincronizacao = pasta_rodada / "sincronizacao.json"
                 if sincronizacao.exists():
@@ -616,22 +733,36 @@ def testar_rodada(n, repeticao, pasta, escritor):
                           flush=True)
                 else:
                     raise
-        if not interrupcao_em_curso:
-            if erro_limpeza:
-                raise erro_limpeza
-            if erro_recuperacao:
-                raise erro_recuperacao
-            if erro_coletor:
-                raise erro_coletor
-    if not limpeza_ok:
-        raise RuntimeError(f"Limpeza não confirmada na rodada {id_rodada}: veja limpeza_pendente.txt")
-    if codigo_coletor != 0:
-        raise RuntimeError(f"Coleta do host incompleta na rodada {id_rodada}.")
-    return falhas
+        resultado_rodada["falhas_instrumentacao"] = falhas_instrumentacao
+        if falhas_instrumentacao:
+            resultado_rodada["status"] = "falha_instrumentacao"
+        elif resultado_rodada["status"] != "falha_execucao":
+            resultado_rodada["status"] = "ok_tecnico" if janela_completa else "incompleta"
+        resultado_rodada["valida"] = (
+            not falhas_instrumentacao and janela_completa and limpeza_ok
+            and codigo_coletor == 0
+        )
+        try:
+            salvar_json(pasta_rodada / "resultado_rodada.json", resultado_rodada)
+        except OSError as exc:
+            if not interrupcao_em_curso:
+                raise
+            print(f"  AVISO: falha ao salvar resultado da rodada interrompida: {exc}", flush=True)
+    if interrupcao_recuperacao:
+        raise erro_recuperacao
+    return {
+        "falhas_clientes": falhas,
+        "falhas_instrumentacao": len(falhas_instrumentacao),
+        "status": resultado_rodada["status"],
+        "valida": resultado_rodada["valida"],
+    }
 
 
-def main(categoria="piloto", estado_resource_saver="desconhecido"):
+def main(categoria="piloto", estado_resource_saver="desconhecido", metadados_sessao=None):
     """Roda todas as rodadas. Devolve o total de containers com falha."""
+    metadados_sessao = validar_metadados_sessao(
+        categoria, **(metadados_sessao or {})
+    )
     # Guardas propositalmente conservadoras: esta nao e a campanha final.
     if (not NIVEIS or min(NIVEIS) < 1 or max(NIVEIS) > 4 or
             not 1 <= REPETICOES <= 3 or DURACAO < FIM_JANELA + 1
@@ -642,8 +773,15 @@ def main(categoria="piloto", estado_resource_saver="desconhecido"):
     pasta = raiz_dados / (
         datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6])
     pasta.mkdir(parents=True)
+    if metadados_sessao["sessao_id"] is None:
+        metadados_sessao["sessao_id"] = pasta.name
+    codigo = identidade_codigo(
+        REPO_RAIZ,
+        ("scripts/orchestrator.py", "scripts/host_monitor.py", "scripts/baseline.py"),
+    )
     parametros = {"versao_orquestrador": VERSAO, "ambiente_declarado": AMBIENTE,
                   "categoria": categoria,
+                  "sessao": metadados_sessao,
                   "resource_saver": {
                       "estado": estado_resource_saver, "origem": "declaracao_operador",
                   },
@@ -655,11 +793,19 @@ def main(categoria="piloto", estado_resource_saver="desconhecido"):
                   "sincronizacao": "barreira com flock: guarda tranca, containers esperam, docker kill solta",
                   "data_utc": datetime.now(timezone.utc).isoformat(),
                   "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO",
-                  "codigo": identidade_codigo(
-                      REPO_RAIZ,
-                      ("scripts/orchestrator.py", "scripts/host_monitor.py", "scripts/baseline.py"),
-                  )}
+                  "codigo": codigo}
     salvar_json(pasta / "configuracao_usada.json", parametros)
+    if categoria == "oficial" and not codigo["worktree_limpo"]:
+        motivo = "Modo oficial recusado: existem alterações rastreadas ou arquivos não rastreados."
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "bloqueado_worktree_sujo",
+            "categoria": categoria,
+            "motivo": motivo,
+            "worktree_status_porcelain": codigo["worktree_status_porcelain"],
+        })
+        print(motivo)
+        return 1
     coletor_sessao = ColetorHost(pasta, "baseline_sessao")
     processos = {}
     try:
@@ -669,6 +815,15 @@ def main(categoria="piloto", estado_resource_saver="desconhecido"):
             coletor_sessao, pasta, "baseline_sessao", DURACAO_BASELINE_SESSAO_S
         )
         processos["fim"] = capturar_processos()
+    except KeyboardInterrupt as erro:
+        registrar_interrupcao(pasta, erro)
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 143 if isinstance(erro, TerminoSolicitado) else 130,
+            "status": "interrompida",
+            "categoria": categoria,
+            "etapa": "baseline_sessao",
+        })
+        raise
     except Exception as erro:
         (pasta / "erro_baseline.txt").write_text(
             f"{type(erro).__name__}: {erro}\n", encoding="utf-8"
@@ -717,24 +872,80 @@ def main(categoria="piloto", estado_resource_saver="desconhecido"):
     salvar_json(pasta / "configuracao_usada.json", parametros)
 
     total_falhas = 0
+    total_falhas_instrumentacao = 0
+    estatisticas = {}
     with (pasta / "resultados.csv").open("w", newline="", encoding="utf-8") as f:
         escritor = csv.DictWriter(f, fieldnames=COLUNAS)
         escritor.writeheader()
         try:
             for n in NIVEIS:
                 for repeticao in range(1, REPETICOES + 1):
+                    celula = f"{AMBIENTE}|sysbench|N={n}"
+                    contagem = estatisticas.setdefault(celula, {
+                        "tentadas": 0, "validas": 0, "invalidas": 0,
+                        "falhas_instrumentacao": 0,
+                    })
+                    contagem["tentadas"] += 1
                     print(f"Rodada N={n}, repeticao={repeticao}", flush=True)
-                    total_falhas += testar_rodada(n, repeticao, pasta, escritor)
+                    try:
+                        resultado_rodada = testar_rodada(
+                            n, repeticao, pasta, escritor, categoria
+                        )
+                    except KeyboardInterrupt:
+                        contagem["invalidas"] += 1
+                        contagem["falhas_instrumentacao"] += 1
+                        total_falhas_instrumentacao += 1
+                        raise
+                    except Exception:
+                        contagem["invalidas"] += 1
+                        raise
+                    contagem["validas"] += int(resultado_rodada["valida"])
+                    contagem["invalidas"] += int(not resultado_rodada["valida"])
+                    contagem["falhas_instrumentacao"] += (
+                        resultado_rodada["falhas_instrumentacao"]
+                    )
+                    total_falhas += resultado_rodada["falhas_clientes"]
+                    total_falhas_instrumentacao += (
+                        resultado_rodada["falhas_instrumentacao"]
+                    )
                     f.flush()
         except KeyboardInterrupt as erro:
             registrar_interrupcao(pasta, erro)
+            salvar_json(pasta / "resultado_sessao.json", {
+                "codigo": 143 if isinstance(erro, TerminoSolicitado) else 130,
+                "status": "interrompida",
+                "categoria": categoria,
+                "falhas_instrumentacao": total_falhas_instrumentacao,
+                "por_celula": estatisticas,
+            })
+            raise
+        except Exception as erro:
+            salvar_json(pasta / "resultado_sessao.json", {
+                "codigo": 1,
+                "status": "falha_execucao",
+                "categoria": categoria,
+                "erro": f"{type(erro).__name__}: {erro}",
+                "por_celula": estatisticas,
+            })
             raise
     print(f"\nTeste funcional encerrado. Arquivos em: {pasta}")
-    if total_falhas:
-        print(f"ATENCAO: {total_falhas} container(s) com FALHA. "
+    if total_falhas or total_falhas_instrumentacao:
+        print(f"ATENCAO: {total_falhas} container(s) com FALHA; "
+              f"{total_falhas_instrumentacao} falha(s) de instrumentação. "
               "Veja a coluna 'status' do resultados.csv e os arquivos erro_*.txt.")
     print("ATENCAO: dados diagnósticos, fora do artigo.")
-    return total_falhas
+    codigo_saida = int(bool(total_falhas or total_falhas_instrumentacao))
+    salvar_json(pasta / "resultado_sessao.json", {
+        "codigo": codigo_saida,
+        "status": "concluida_com_falhas" if codigo_saida else "concluida",
+        "categoria": categoria,
+        "rodadas_tentadas": sum(c["tentadas"] for c in estatisticas.values()),
+        "rodadas_validas": sum(c["validas"] for c in estatisticas.values()),
+        "rodadas_invalidas": sum(c["invalidas"] for c in estatisticas.values()),
+        "falhas_instrumentacao": total_falhas_instrumentacao,
+        "por_celula": estatisticas,
+    })
+    return codigo_saida
 
 
 class TerminoSolicitado(KeyboardInterrupt):
@@ -760,6 +971,10 @@ def principal(argv=None):
         default="desconhecido",
         help="estado declarado pelo operador no início da sessão",
     )
+    parser.add_argument("--sessao-id")
+    parser.add_argument("--sequencia", help="ordem de sessões A/B definida para a campanha")
+    parser.add_argument("--posicao-sessao", type=int)
+    parser.add_argument("--origem-sorteio", help="método/registro da origem da sequência")
     args = parser.parse_args(argv or [])
 
     def interromper(numero, _):
@@ -768,7 +983,16 @@ def principal(argv=None):
     sinais = (signal.SIGTERM, signal.SIGINT)
     anteriores = {s: signal.signal(s, interromper) for s in sinais}
     try:
-        falhas_totais = main(args.categoria, args.resource_saver)
+        falhas_totais = main(
+            args.categoria,
+            args.resource_saver,
+            {
+                "sessao_id": args.sessao_id,
+                "sequencia": args.sequencia,
+                "posicao_sessao": args.posicao_sessao,
+                "origem_sorteio": args.origem_sorteio,
+            },
+        )
     except KeyboardInterrupt as erro:
         term = isinstance(erro, TerminoSolicitado)
         print(f"\nINTERROMPIDO: {'SIGTERM' if term else 'Ctrl+C'}. Confira containers e volumes.")

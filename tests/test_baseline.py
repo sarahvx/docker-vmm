@@ -160,6 +160,24 @@ class TestBaseline(unittest.TestCase):
         with self.assertRaises(ValueError):
             baseline.pasta_categoria(self.pasta, "campanha", "testes_basicos")
 
+    def test_metadados_de_sessao_oficial_exigem_sequencia_valida(self):
+        metadados = baseline.validar_metadados_sessao(
+            "oficial", "sessao-1", "ABBA", 3, "sorteio registrado antes da campanha"
+        )
+        self.assertEqual(metadados["sessao_id"], "sessao-1")
+        self.assertEqual(metadados["sequencia"], "ABBA")
+        self.assertEqual(metadados["posicao_sessao"], 3)
+        with self.assertRaisesRegex(ValueError, "exige"):
+            baseline.validar_metadados_sessao("oficial")
+        with self.assertRaisesRegex(ValueError, "(?i)posição"):
+            baseline.validar_metadados_sessao(
+                "piloto", sequencia="AB", posicao_sessao=3
+            )
+        with self.assertRaisesRegex(ValueError, "somente A e B"):
+            baseline.validar_metadados_sessao(
+                "piloto", sequencia="ABX", posicao_sessao=1
+            )
+
     def test_captura_de_janela_registra_marcadores_e_duracao(self):
         class ColetorFake:
             def __init__(self):

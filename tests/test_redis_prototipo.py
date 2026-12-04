@@ -171,6 +171,7 @@ class TestRedisPrototipo(unittest.TestCase):
                 pasta, "tentativa", "L-DVMM", 1, "redis", "memtier"
             )
             rodada.iniciou_coletor = True
+            rodada.carga_iniciada = True
             rodada.baseline_host["baseline_rodada"] = {"suficiencia": {"estado": True}}
             with (
                 patch.object(
@@ -188,9 +189,17 @@ class TestRedisPrototipo(unittest.TestCase):
         parar.assert_called_once()
         self.assertIn("baseline de recuperação: falha simulada de recuperação", erros)
 
-    def executar_simulado(self, problema=None, n=2):
+    def executar_simulado(
+        self, problema=None, n=2, *, args_extra=(), captura=None, gate_estado="nao_calibrado",
+        identidade=None,
+    ):
         fake = DockerSimulado(problema)
         imagens = {"redis": {"id": "sha256:redis"}, "memtier": {"id": "sha256:memtier"}}
+        identidade = identidade or {
+            "commit": "abc", "worktree_limpo": True,
+            "worktree_status_porcelain": [],
+            "arquivos_sha256": {"scripts/redis_prototipo.py": "hash"},
+        }
 
         def pre_voo(rodada):
             rodada.configuracao["imagens"] = imagens
@@ -201,24 +210,29 @@ class TestRedisPrototipo(unittest.TestCase):
             patch.object(redis.RodadaRedis, "pre_voo", pre_voo)
         ), patch.object(redis, "capturar_processos", return_value={}), (
             patch.object(
-                redis, "capturar_janela", side_effect=capturar_janela_simulada,
+                redis, "avaliar_suficiencia",
+            return_value={"estado": True, "motivos": [], "amostras": 60},
             )
         ), patch.object(
-            redis, "avaliar_suficiencia",
-            return_value={"estado": True, "motivos": [], "amostras": 60},
-        ), patch.object(
             redis, "avaliar_gate_sessao",
-            return_value={"estado": "nao_calibrado", "motivos": ["limiares não calibrados"]},
+            return_value={"estado": gate_estado, "motivos": []},
         ), patch.object(
             redis, "identidade_codigo",
-            return_value={
-                "commit": "abc", "worktree_limpo": True,
-                "arquivos_sha256": {"scripts/redis_prototipo.py": "hash"},
-            },
+            return_value=identidade,
         ), patch.object(redis.time, "sleep"):
             coletor.return_value.parar.return_value = 0
-            codigo = redis.principal(["--ambiente", "L-DVMM", "--n", str(n)])
-            pasta, = (Path(raiz) / "dados" / "piloto" / "prototipo_redis").iterdir()
+            with patch.object(
+                redis, "capturar_janela",
+                side_effect=captura or capturar_janela_simulada,
+            ):
+                codigo = redis.principal([
+                    "--ambiente", "L-DVMM", "--n", str(n), *args_extra,
+                ])
+            categoria = (
+                args_extra[args_extra.index("--categoria") + 1]
+                if "--categoria" in args_extra else "piloto"
+            )
+            pasta, = (Path(raiz) / "dados" / categoria / "prototipo_redis").iterdir()
             dados = {str(f.relative_to(pasta)): json.loads(f.read_text())
                      for f in pasta.rglob("*.json")}
         return codigo, dados, fake
@@ -230,6 +244,140 @@ class TestRedisPrototipo(unittest.TestCase):
             chave = f"piloto:{numero}"
             self.assertEqual(campos[i:i + 6], ["*3", "$3", "SET", f"${len(chave)}", chave, "$256"])
             self.assertEqual(len(campos[i + 6]), 256)
+
+    def test_oficial_exige_metadados_de_sessao_antes_de_criar_dados(self):
+        with tempfile.TemporaryDirectory() as raiz, patch.object(redis, "RAIZ", Path(raiz)):
+            with self.assertRaisesRegex(ValueError, "exige"):
+                redis.principal([
+                    "--ambiente", "L-DVMM", "--categoria", "oficial",
+                ])
+            self.assertFalse((Path(raiz) / "dados").exists())
+
+    def test_oficial_recusa_arvore_suja_antes_de_iniciar_coletor_ou_docker(self):
+        codigo, dados, fake = self.executar_simulado(
+            n=1,
+            args_extra=(
+                "--categoria", "oficial", "--sessao-id", "sessao-1",
+                "--sequencia", "AB", "--posicao-sessao", "1",
+                "--origem-sorteio", "sequência registrada",
+            ),
+            identidade={
+                "commit": "abc", "worktree_limpo": False,
+                "worktree_status_porcelain": [" M scripts/redis_prototipo.py"],
+                "arquivos_sha256": {},
+            },
+        )
+
+        self.assertEqual(codigo, 1)
+        self.assertEqual(fake.chamadas, [])
+        configuracao = dados["configuracao_usada.json"]
+        resultado = dados["resultado.json"]
+        self.assertEqual(configuracao["sessao"]["sessao_id"], "sessao-1")
+        self.assertFalse(configuracao["codigo"]["worktree_limpo"])
+        self.assertEqual(resultado["status"], "bloqueado_worktree_sujo")
+
+    def test_baseline_insuficiente_bloqueia_oficial_antes_de_criar_recursos(self):
+        def capturar(_coletor, _pasta, nome, duracao):
+            estado = nome != "baseline_rodada"
+            return {
+                "duracao_nominal_s": duracao,
+                "resumo": {},
+                "suficiencia": {
+                    "estado": estado,
+                    "motivos": [] if estado else ["cadência insuficiente"],
+                    "amostras": 60 if estado else 10,
+                },
+            }
+
+        codigo, dados, fake = self.executar_simulado(
+            n=1,
+            args_extra=(
+                "--categoria", "oficial", "--sessao-id", "sessao-1",
+                "--sequencia", "AB", "--posicao-sessao", "1",
+                "--origem-sorteio", "sequência registrada",
+            ),
+            captura=capturar,
+            gate_estado="aprovado",
+        )
+
+        self.assertEqual(codigo, 1)
+        self.assertFalse(any(c[:2] == ("network", "create") for c in fake.chamadas))
+        self.assertFalse(any(c[:2] == ("container", "create") for c in fake.chamadas))
+        resultado = dados["resultado.json"]
+        self.assertEqual(resultado["status"], "falha_instrumentacao")
+        self.assertFalse(resultado["rodadas_validas"])
+        self.assertTrue(any(
+            falha["etapa"] == "baseline_rodada"
+            for falha in resultado["falhas_instrumentacao"]
+        ))
+
+    def test_ctrl_c_durante_recuperacao_grava_resultado_antes_de_finalizar(self):
+        def capturar(coletor, pasta, nome, duracao):
+            if nome == "recuperacao":
+                raise redis.Interrupcao(signal.SIGINT)
+            return capturar_janela_simulada(coletor, pasta, nome, duracao)
+
+        mascara_original = redis.signal.pthread_sigmask
+
+        def verificar_antes_de_desbloquear(modo, mascara):
+            if modo == redis.signal.SIG_SETMASK:
+                resultados = list(
+                    (Path(redis.RAIZ) / "dados" / "piloto" / "prototipo_redis")
+                    .glob("*/resultado.json")
+                )
+                self.assertEqual(len(resultados), 1)
+                gravado = json.loads(resultados[0].read_text())
+                self.assertEqual(gravado["interrupcao"], "SIGINT")
+            return mascara_original(modo, mascara)
+
+        with patch.object(
+            redis.signal, "pthread_sigmask", side_effect=verificar_antes_de_desbloquear,
+        ):
+            codigo, dados, _ = self.executar_simulado(n=1, captura=capturar)
+
+        self.assertEqual(codigo, 130)
+        resultado = dados["resultado.json"]
+        self.assertEqual(resultado["status"], "interrompida")
+        self.assertEqual(resultado["interrupcao"], "SIGINT")
+        self.assertEqual(
+            dados["baseline_host.json"]["recuperacao"]["estado"], "interrompida"
+        )
+        self.assertTrue(any(
+            falha["etapa"] == "recuperacao" and falha["estado"] == "interrompida"
+            for falha in resultado["falhas_instrumentacao"]
+        ))
+
+    def test_falha_na_recuperacao_invalida_rodada_oficial_sem_repetir(self):
+        def capturar(coletor, pasta, nome, duracao):
+            if nome == "recuperacao":
+                raise RuntimeError("recuperação simulada falhou")
+            return capturar_janela_simulada(coletor, pasta, nome, duracao)
+
+        codigo, dados, _ = self.executar_simulado(
+            n=1,
+            args_extra=(
+                "--categoria", "oficial", "--sessao-id", "sessao-1",
+                "--sequencia", "AB", "--posicao-sessao", "1",
+                "--origem-sorteio", "sequência registrada",
+            ),
+            captura=capturar,
+            gate_estado="aprovado",
+        )
+
+        resultado = dados["resultado.json"]
+        self.assertEqual(codigo, 1)
+        self.assertEqual(resultado["rodadas_tentadas"], 1)
+        self.assertEqual(resultado["rodadas_validas"], 0)
+        self.assertEqual(resultado["rodadas_invalidas"], 1)
+        self.assertEqual(resultado["status"], "falha_instrumentacao")
+        self.assertEqual(
+            dados["baseline_host.json"]["recuperacao"]["estado"],
+            "falha_instrumentacao",
+        )
+        self.assertTrue(any(
+            falha["etapa"] == "recuperacao" and falha["estado"] == "falha"
+            for falha in resultado["falhas_instrumentacao"]
+        ))
 
     def test_deltas_rejeitam_miss_resposta_erro_e_get_divergente(self):
         antes = redis.contadores_redis(info_redis(0).split("cmdstat_get:")[0])
@@ -253,6 +401,7 @@ class TestRedisPrototipo(unittest.TestCase):
         self.assertEqual(dados["limpeza.json"]["depois"], {"containers": [], "redes": [], "volumes": []})
         configuracao = dados["configuracao_usada.json"]
         self.assertEqual(configuracao["categoria"], "piloto")
+        self.assertEqual(configuracao["sessao"]["sessao_id"], resumo["tentativa"])
         self.assertEqual(configuracao["codigo"]["commit"], "abc")
         self.assertIn("scripts/redis_prototipo.py", configuracao["codigo"]["arquivos_sha256"])
         self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
@@ -385,6 +534,8 @@ class TestRedisPrototipo(unittest.TestCase):
             coletor.return_value.parar.return_value = 0
             codigo = redis.principal([
                 "--ambiente", "L-DVMM", "--n", "1", "--categoria", "oficial",
+                "--sessao-id", "sessao-1", "--sequencia", "AB",
+                "--posicao-sessao", "1", "--origem-sorteio", "sequência registrada",
             ])
 
             pre_voo.assert_not_called()

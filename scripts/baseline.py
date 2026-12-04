@@ -27,6 +27,33 @@ def pasta_categoria(raiz, categoria, workload):
     return Path(raiz) / "dados" / categoria / workload
 
 
+def validar_metadados_sessao(
+    categoria, sessao_id=None, sequencia=None, posicao_sessao=None, origem_sorteio=None
+):
+    if categoria not in ("piloto", "oficial"):
+        raise ValueError(f"Categoria inválida: {categoria}")
+    if (sequencia is None) != (posicao_sessao is None):
+        raise ValueError("Sequência e posição da sessão devem ser informadas juntas.")
+    if sequencia is not None:
+        if not sequencia or any(simbolo not in "AB" for simbolo in sequencia):
+            raise ValueError("Sequência deve conter somente A e B.")
+        if not 1 <= posicao_sessao <= len(sequencia):
+            raise ValueError("Posição da sessão fora do tamanho da sequência.")
+    if categoria == "oficial" and not all(
+        valor is not None and str(valor).strip()
+        for valor in (sessao_id, sequencia, posicao_sessao, origem_sorteio)
+    ):
+        raise ValueError(
+            "Modo oficial exige --sessao-id, --sequencia, --posicao-sessao e --origem-sorteio."
+        )
+    return {
+        "sessao_id": sessao_id,
+        "sequencia": sequencia,
+        "posicao_sessao": posicao_sessao,
+        "origem_sorteio": origem_sorteio,
+    }
+
+
 def identidade_codigo(raiz, arquivos):
     raiz = Path(raiz)
     head = subprocess.run(

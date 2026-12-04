@@ -273,7 +273,11 @@ class TesteSessao(unittest.TestCase):
         self.verificar_limpeza(tuple(f"c{i:03d}" for i in range(1, n + 1)))
 
     def test_categoria_oficial_bloqueia_antes_do_preflight_sem_calibracao(self):
-        codigo = o.principal(["--categoria", "oficial"])
+        codigo = o.principal([
+            "--categoria", "oficial", "--sessao-id", "sessao-1",
+            "--sequencia", "AB", "--posicao-sessao", "1",
+            "--origem-sorteio", "sequência sorteada e registrada antes da coleta",
+        ])
 
         self.assertEqual(codigo, 1)
         self.preflight.assert_not_called()
@@ -281,8 +285,119 @@ class TesteSessao(unittest.TestCase):
         configuracao = json.loads((sessao / "configuracao_usada.json").read_text())
         resultado = json.loads((sessao / "resultado_sessao.json").read_text())
         self.assertEqual(configuracao["categoria"], "oficial")
+        self.assertEqual(configuracao["sessao"]["sessao_id"], "sessao-1")
+        self.assertEqual(configuracao["sessao"]["sequencia"], "AB")
+        self.assertEqual(configuracao["sessao"]["posicao_sessao"], 1)
         self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
         self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
+
+    def test_oficial_recusa_arvore_suja_antes_do_coletor_e_preflight(self):
+        codigo_sujo = {
+            "commit": "abc", "worktree_limpo": False,
+            "worktree_status_porcelain": [" M scripts/orchestrator.py"],
+            "arquivos_sha256": {},
+        }
+        with patch.object(o, "identidade_codigo", return_value=codigo_sujo):
+            codigo = o.principal([
+                "--categoria", "oficial", "--sessao-id", "sessao-1",
+                "--sequencia", "AB", "--posicao-sessao", "1",
+                "--origem-sorteio", "sorteio documentado",
+            ])
+
+        self.assertEqual(codigo, 1)
+        self.preflight.assert_not_called()
+        self.assertEqual(self.comandos, [])
+        self.coletor_sessao.iniciar.assert_not_called()
+        sessao, = (self.raiz / "dados" / "oficial" / "testes_basicos").iterdir()
+        configuracao = json.loads((sessao / "configuracao_usada.json").read_text())
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertFalse(configuracao["codigo"]["worktree_limpo"])
+        self.assertEqual(configuracao["sessao"]["sessao_id"], "sessao-1")
+        self.assertEqual(resultado["status"], "bloqueado_worktree_sujo")
+
+    def test_ctrl_c_no_baseline_de_sessao_registra_e_para_coletor(self):
+        with patch.object(o, "capturar_janela", side_effect=KeyboardInterrupt):
+            self.assertEqual(o.principal(), 130)
+
+        sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
+        self.assertIn("Ctrl+C", (sessao / "SESSAO_INTERROMPIDA.txt").read_text())
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "interrompida")
+        self.coletor_sessao.parar.assert_called_once_with()
+        self.preflight.assert_not_called()
+
+    def test_falha_na_recuperacao_sysbench_oficial_fica_gravada_e_invalida(self):
+        pasta_sessao = self.raiz / "sessao"
+        pasta_sessao.mkdir()
+        janela_valida = {
+            "duracao_nominal_s": 20,
+            "resumo": {},
+            "suficiencia": {"estado": True, "motivos": [], "amostras": 20},
+        }
+        with patch.object(
+            o, "capturar_janela",
+            side_effect=[janela_valida, RuntimeError("recuperação simulada falhou")],
+        ):
+            resultado = o.testar_rodada(1, 1, pasta_sessao, Mock(), "oficial")
+
+        rodada = pasta_sessao / "N1_rep1"
+        baseline = json.loads((rodada / "baseline_host.json").read_text())
+        estado = json.loads((rodada / "resultado_rodada.json").read_text())
+        self.assertEqual(resultado["status"], "falha_instrumentacao")
+        self.assertEqual(resultado["falhas_instrumentacao"], 1)
+        self.assertEqual(baseline["recuperacao"]["estado"], "falha_instrumentacao")
+        self.assertIn("recuperação simulada falhou", baseline["recuperacao"]["erro"])
+        self.assertFalse(estado["valida"])
+        self.assertEqual(estado["status"], "falha_instrumentacao")
+
+    def test_ctrl_c_na_recuperacao_sysbench_grava_resultado_antes_de_propagar(self):
+        pasta_sessao = self.raiz / "sessao"
+        pasta_sessao.mkdir()
+        janela_valida = {
+            "duracao_nominal_s": 20,
+            "resumo": {},
+            "suficiencia": {"estado": True, "motivos": [], "amostras": 20},
+        }
+        with patch.object(
+            o, "capturar_janela", side_effect=[janela_valida, KeyboardInterrupt()],
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                o.testar_rodada(1, 1, pasta_sessao, Mock(), "piloto")
+
+        rodada = pasta_sessao / "N1_rep1"
+        resultado = json.loads((rodada / "resultado_rodada.json").read_text())
+        self.assertEqual(resultado["interrupcao"], "Ctrl+C")
+        self.assertEqual(resultado["status"], "falha_instrumentacao")
+        self.assertTrue(any(
+            falha["etapa"] == "recuperacao" and falha["estado"] == "interrompida"
+            for falha in resultado["falhas_instrumentacao"]
+        ))
+        self.coletor_sessao.parar.assert_called_once_with()
+
+    def test_baseline_insuficiente_bloqueia_rodada_oficial_sem_criar_docker(self):
+        pasta_sessao = self.raiz / "sessao"
+        pasta_sessao.mkdir()
+        insuficiente = {
+            "duracao_nominal_s": 20,
+            "resumo": {},
+            "suficiencia": {"estado": False, "motivos": ["cadência insuficiente"], "amostras": 10},
+        }
+        with patch.object(o, "capturar_janela", return_value=insuficiente):
+            resultado = o.testar_rodada(1, 1, pasta_sessao, Mock(), "oficial")
+
+        rodada = pasta_sessao / "N1_rep1"
+        dados = json.loads((rodada / "resultado_rodada.json").read_text())
+        self.assertEqual(resultado["status"], "falha_instrumentacao")
+        self.assertFalse(dados["valida"])
+        self.assertTrue(any(
+            falha["etapa"] == "baseline_rodada"
+            for falha in dados["falhas_instrumentacao"]
+        ))
+        self.assertFalse(any(
+            comando[:2] == ("volume", "create")
+            or comando[:2] == ("run", "-d")
+            for comando in self.comandos
+        ))
 
     def test_agregado_n1(self):
         self.verificar_agregado(1, 100, 140.5)
