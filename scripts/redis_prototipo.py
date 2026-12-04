@@ -361,11 +361,21 @@ class RodadaRedis:
 
     def recursos_rotulados(self):
         filtro = f"label={self.rotulo}"
-        return {
-            "containers": docker("container", "ls", "-aq", "--no-trunc", "--filter", filtro).stdout.split(),
-            "redes": docker("network", "ls", "-q", "--no-trunc", "--filter", filtro).stdout.split(),
-            "volumes": docker("volume", "ls", "-q", "--filter", filtro).stdout.split(),
+        consultas = {
+            "containers": ("container", "ls", "-aq", "--no-trunc", "--filter", filtro),
+            "redes": ("network", "ls", "-q", "--no-trunc", "--filter", filtro),
+            "volumes": ("volume", "ls", "-q", "--filter", filtro),
         }
+        recursos, falhas = {}, {}
+        for tipo, comando in consultas.items():
+            try:
+                recursos[tipo] = docker(*comando).stdout.split()
+            except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as erro:
+                recursos[tipo] = None
+                falhas[tipo] = f"{type(erro).__name__}: {erro}"
+        if falhas:
+            recursos["falhas_consulta"] = falhas
+        return recursos
 
     def finalizar(self):
         """Tenta cada ação mesmo após erro e distingue consulta falha de lista vazia."""
@@ -381,47 +391,163 @@ class RodadaRedis:
 
         def acao(*args):
             descricao = " ".join(args[:3])
-            retorno = tentar(descricao, lambda: docker(*args, verificar=False))
-            registro = {"comando": args, "codigo": retorno.returncode if retorno else None}
+            try:
+                retorno = docker(*args, verificar=False)
+            except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as erro:
+                mensagem = f"{type(erro).__name__}: {erro}"
+                evidencias["acoes"].append(
+                    {"comando": args, "codigo": None, "erro": mensagem}
+                )
+                erros.append(f"{descricao}: {mensagem}")
+                return None
+            registro = {"comando": args, "codigo": retorno.returncode}
             evidencias["acoes"].append(registro)
-            if retorno is not None and retorno.returncode:
+            if retorno.returncode:
                 registro["stderr"] = retorno.stderr
                 erros.append(f"{descricao}: {retorno.stderr.strip()}")
                 return None
             return retorno
 
+        def observar_estado(cid):
+            retorno = acao("container", "inspect", "--format", "{{json .State}}", cid)
+            if retorno is None:
+                ultima_acao = evidencias["acoes"][-1]
+                return None, ultima_acao.get("erro") or ultima_acao.get("stderr")
+            try:
+                estado = json.loads(retorno.stdout)
+            except ValueError as erro:
+                mensagem = f"{type(erro).__name__}: {erro}"
+                erros.append(f"interpretar estado de {cid}: {mensagem}")
+                return None, mensagem
+            return estado, None
+
+        def copiar_resultados(cid, pasta):
+            comando = ("container", "cp", f"{cid}:/tmp/redis-resultados/.", str(pasta))
+            try:
+                retorno = docker(*comando, verificar=False)
+            except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as erro:
+                mensagem = f"{type(erro).__name__}: {erro}"
+                evidencias["acoes"].append(
+                    {"comando": comando, "codigo": None, "erro": mensagem}
+                )
+                erros.append(f"copiar resultados do cliente {cid}: {mensagem}")
+                return False, mensagem
+            registro = {"comando": comando, "codigo": retorno.returncode}
+            evidencias["acoes"].append(registro)
+            if retorno.returncode:
+                mensagem = retorno.stderr.strip() or f"docker cp retornou código {retorno.returncode}"
+                registro["stderr"] = retorno.stderr
+                erros.append(f"copiar resultados do cliente {cid}: {mensagem}")
+                return False, mensagem
+            return True, None
+
         if self.iniciou_recursos:
-            evidencias["antes"] = tentar("inventariar antes da limpeza", self.recursos_rotulados)
+            evidencias["antes"] = self.recursos_rotulados()
+            for tipo, erro in evidencias["antes"].get("falhas_consulta", {}).items():
+                erros.append(f"Inventário antes: consulta de {tipo} falhou: {erro}")
             conhecidos = {cid: (par, papel) for par in self.pares
                           for cid, papel in ((par.cliente, "cliente"), (par.servidor, "servidor")) if cid}
-            encontrados = evidencias["antes"] or {}
-            containers = list(dict.fromkeys([*conhecidos, *encontrados.get("containers", [])]))
+            encontrados = evidencias["antes"]
+            inventario_containers = encontrados.get("containers")
+            containers = list(dict.fromkeys([
+                *conhecidos, *(inventario_containers if inventario_containers is not None else [])
+            ]))
+            clientes_preservados = []
             # Clientes criados antes de uma resposta perdida também são descobertos pelo rótulo.
             for cid in containers:
                 par, papel = conhecidos.get(cid, (None, "nao_mapeado"))
                 pasta = self.pasta_par(par) if par else self.pasta
                 nome = papel if par else f"{papel}-{cid}"
-                estado = acao("container", "inspect", "--format", "{{json .State}}", cid)
-                estado_antes = tentar(f"interpretar estado de {cid}", json.loads, estado.stdout) if estado else None
+                estado_antes, erro_estado = observar_estado(cid)
                 if estado_antes is None or estado_antes.get("Running"):
                     acao("container", "stop", "--time", "5", cid)
-                    estado = acao("container", "inspect", "--format", "{{json .State}}", cid)
-                if estado is not None:
+                    estado_antes, erro_estado = observar_estado(cid)
+                if estado_antes is not None:
                     tentar(f"salvar estado de {cid}", (pasta / f"{nome}-estado-docker.json").write_text,
-                           estado.stdout)
+                           json.dumps(estado_antes) + "\n")
                 logs = acao("container", "logs", cid)
                 if logs is not None:
                     tentar(f"salvar logs de {cid}", (pasta / f"{nome}.log").write_text,
                            logs.stdout + logs.stderr)
                 if papel == "cliente":
-                    acao("container", "cp", f"{cid}:/tmp/redis-resultados/.", str(pasta))
+                    copiado, erro_copia = copiar_resultados(cid, pasta)
+                    if not copiado:
+                        estado_final = estado_antes
+                        erro_estado_final = erro_estado
+                        if estado_final is None or estado_final.get("Running"):
+                            parada = acao("container", "stop", "--time", "5", cid)
+                            ultima_acao = evidencias["acoes"][-1]
+                            erro_parada = None if parada else (
+                                ultima_acao.get("erro") or ultima_acao.get("stderr")
+                            )
+                            estado_final, erro_estado_final = observar_estado(cid)
+                        else:
+                            erro_parada = None
+                        clientes_preservados.append(cid)
+                        registro = {
+                            "id": cid,
+                            "nome": par.nome_cliente,
+                            "rotulo": self.rotulo,
+                            "estado_observado": estado_final,
+                            "erro": erro_copia,
+                            "resultados_path": str(pasta),
+                        }
+                        if erro_estado_final:
+                            registro["incerteza_estado"] = erro_estado_final
+                        if erro_parada:
+                            registro["erro_parada"] = erro_parada
+                        evidencias.setdefault("clientes_preservados", []).append(registro)
+                        continue
                 acao("container", "rm", "--force", "--volumes", cid)
+
+            recursos_dependentes = []
+            preservar_dependencias = bool(clientes_preservados) or inventario_containers is None
             for tipo, chave in (("volume", "volumes"), ("network", "redes")):
-                for identificador in encontrados.get(chave, []):
+                identificadores = encontrados.get(chave)
+                if preservar_dependencias:
+                    motivo = (
+                        "dependência de cliente preservado"
+                        if clientes_preservados
+                        else "inventário de containers falhou; cliente não inventariado pode depender do recurso"
+                    )
+                    if identificadores is None:
+                        identificador = (
+                            self.volume if tipo == "volume"
+                            else self.configuracao.get("rede_id", self.rede)
+                        )
+                        recursos_dependentes.append({
+                            "tipo": tipo, "id": identificador, "estado": "nao_confirmado",
+                            "motivo": f"consulta de {chave} falhou; {motivo}",
+                        })
+                    elif identificadores:
+                        recursos_dependentes.extend(
+                            {"tipo": tipo, "id": identificador, "estado": "preservado",
+                             "motivo": motivo}
+                            for identificador in identificadores
+                        )
+                    else:
+                        identificador = (
+                            self.volume if tipo == "volume"
+                            else self.configuracao.get("rede_id", self.rede)
+                        )
+                        recursos_dependentes.append({
+                            "tipo": tipo, "id": identificador, "estado": "nao_confirmado",
+                            "motivo": f"não listado no inventário; {motivo}",
+                        })
+                    continue
+                if identificadores is None:
+                    continue
+                for identificador in identificadores:
                     acao(tipo, "rm", identificador)
-            evidencias["depois"] = tentar("inventariar depois da limpeza", self.recursos_rotulados)
-            if evidencias["depois"] is not None and any(evidencias["depois"].values()):
-                erros.append("Ainda existem recursos com o rótulo da tentativa.")
+            if recursos_dependentes:
+                evidencias["recursos_preservados_por_dependencia"] = recursos_dependentes
+            evidencias["depois"] = self.recursos_rotulados()
+            for tipo, erro in evidencias["depois"].get("falhas_consulta", {}).items():
+                erros.append(f"Inventário depois: consulta de {tipo} falhou: {erro}")
+            for tipo in ("containers", "redes", "volumes"):
+                restantes = evidencias["depois"].get(tipo)
+                if restantes:
+                    erros.append(f"Recursos da tentativa ainda presentes em {tipo}: {restantes}")
         evidencias["recursos_criacao_iniciada"] = self.iniciou_recursos
         evidencias["coletor_codigo"] = (tentar("encerrar coletor", self.coletor.parar)
                                         if self.iniciou_coletor else None)

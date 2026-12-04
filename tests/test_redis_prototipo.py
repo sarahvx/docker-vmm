@@ -53,6 +53,8 @@ class DockerSimulado:
         elif verbo == "ls":
             if self.problema == "consulta_limpeza_falha":
                 raise RuntimeError("daemon indisponível")
+            if self.problema == "consulta_redes_falha" and tipo == "network":
+                raise RuntimeError("consulta de rede indisponível")
             stdout = "\n".join(self.recursos[tipo])
         elif verbo == "start":
             self.recursos[tipo][parametros[0]]["status"] = "running"
@@ -103,6 +105,11 @@ class DockerSimulado:
             stdout = "log simulado\n"
         elif verbo == "cp":
             if ":/tmp/redis-resultados/." in parametros[0]:
+                if self.problema == "copia_falha":
+                    Path(parametros[1], "resultado-parcial.json").write_text(
+                        '{"parcial": true}\n', encoding="utf-8"
+                    )
+                    return subprocess.CompletedProcess(args, 1, "", "falha simulada de cópia")
                 self.copiar_cliente(*parametros)
         elif verbo == "rm":
             self.recursos[tipo].pop(parametros[-1])
@@ -236,6 +243,47 @@ class TestRedisPrototipo(unittest.TestCase):
                 self.assertFalse(any(fake.recursos.values()))
                 self.assertFalse(any(dados["limpeza.json"]["depois"].values()))
 
+    def test_falha_de_copia_preserva_cliente_e_resultados_parciais(self):
+        codigo, dados, fake = self.executar_simulado("copia_falha", n=1)
+        self.assertEqual(codigo, 1)
+        self.assertNotIn("get_bem_sucedidos_s_agregado", dados["resultado.json"])
+        pasta_par = "par-1/resultado-parcial.json"
+        self.assertEqual(dados[pasta_par], {"parcial": True})
+        limpeza = dados["limpeza.json"]
+        cliente, = limpeza["clientes_preservados"]
+        rede = dados["configuracao_usada.json"]["rede_bridge_interna"]
+        self.assertEqual(cliente["id"], f"{rede}-memtier-1-id")
+        self.assertEqual(cliente["nome"], f"{rede}-memtier-1")
+        self.assertIn("falha simulada de cópia", cliente["erro"])
+        self.assertEqual(cliente["estado_observado"]["Status"], "exited")
+        self.assertTrue(cliente["resultados_path"].endswith("par-1"))
+        self.assertEqual(len(limpeza["recursos_preservados_por_dependencia"]), 2)
+        removidos = [chamada[-1] for chamada in fake.chamadas
+                     if chamada[:3] == ("container", "rm", "--force")]
+        self.assertNotIn(cliente["id"], removidos)
+        self.assertEqual(fake.recursos["container"][cliente["id"]]["status"], "exited")
+        self.assertIn(cliente["id"], limpeza["depois"]["containers"])
+        self.assertTrue(limpeza["depois"]["redes"])
+        self.assertTrue(limpeza["depois"]["volumes"])
+        self.assertTrue(fake.recursos["network"])
+        self.assertTrue(fake.recursos["volume"])
+
+    def test_falha_de_um_inventario_nao_impede_limpeza_dos_outros(self):
+        codigo, dados, fake = self.executar_simulado("consulta_redes_falha", n=1)
+        self.assertEqual(codigo, 1)
+        self.assertNotIn("get_bem_sucedidos_s_agregado", dados["resultado.json"])
+        limpeza = dados["limpeza.json"]
+        self.assertEqual(len(limpeza["antes"]["containers"]), 2)
+        self.assertIsNone(limpeza["antes"]["redes"])
+        self.assertEqual(len(limpeza["antes"]["volumes"]), 1)
+        self.assertEqual(limpeza["depois"]["containers"], [])
+        self.assertIsNone(limpeza["depois"]["redes"])
+        self.assertEqual(limpeza["depois"]["volumes"], [])
+        self.assertIn("redes", limpeza["depois"]["falhas_consulta"])
+        self.assertFalse(fake.recursos["container"])
+        self.assertFalse(fake.recursos["volume"])
+        self.assertTrue(fake.recursos["network"])
+
     def test_interrupcao_preservada_quando_consulta_de_limpeza_falha(self):
         for problema, sinal in (("sigterm", signal.SIGTERM), ("ctrl_c", signal.SIGINT)):
             with self.subTest(sinal=sinal):
@@ -243,7 +291,9 @@ class TestRedisPrototipo(unittest.TestCase):
                 self.assertEqual(codigo, 128 + sinal)
                 self.assertEqual(dados["resultado.json"]["interrupcao"], sinal.name)
                 self.assertTrue(dados["resultado.json"]["erros_limpeza"])
-                self.assertIsNone(dados["limpeza.json"]["depois"])
+                self.assertIsNone(dados["limpeza.json"]["depois"]["containers"])
+                self.assertIsNone(dados["limpeza.json"]["depois"]["redes"])
+                self.assertIsNone(dados["limpeza.json"]["depois"]["volumes"])
 
 
 if __name__ == "__main__":
