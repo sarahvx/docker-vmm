@@ -18,6 +18,7 @@ from .baseline import (
     DURACAO_RECUPERACAO_S,
     avaliar_gate_sessao,
     avaliar_suficiencia,
+    carregar_calibracao_baseline,
     capturar_janela,
     capturar_processos,
     identidade_codigo,
@@ -31,7 +32,6 @@ from .redis_metricas import ler_memtier
 
 RAIZ = Path(__file__).resolve().parent.parent
 REPO_RAIZ = RAIZ
-LIMIARES_BASELINE_SESSAO = None
 CONTEXTO = "desktop-linux"
 IMAGEM_REDIS = "redis:8.2.11-bookworm"
 IMAGEM_CLIENTE = "docker-vmm-memtier:2.5.1"
@@ -183,6 +183,7 @@ class RodadaRedis:
     def __init__(
         self, pasta, tentativa, ambiente, n, imagem_redis, imagem_cliente,
         categoria="piloto", estado_resource_saver="desconhecido", metadados_sessao=None,
+        calibracao_baseline=None,
     ):
         self.pasta = pasta
         self.tentativa = tentativa
@@ -191,6 +192,9 @@ class RodadaRedis:
         self.categoria = categoria
         self.estado_resource_saver = estado_resource_saver
         self.metadados_sessao = metadados_sessao or {}
+        self.calibracao_baseline = calibracao_baseline or carregar_calibracao_baseline(
+            ambiente
+        )
         self.interrompida = False
         self.interrupcao_recuperacao = None
         self.carga_iniciada = False
@@ -215,6 +219,10 @@ class RodadaRedis:
             "ambiente": ambiente, "contexto": CONTEXTO, "n": n,
             "resource_saver": {
                 "estado": estado_resource_saver, "origem": "declaracao_operador",
+            },
+            "calibracao_baseline": {
+                chave: valor for chave, valor in self.calibracao_baseline.items()
+                if chave != "limiares"
             },
             "containers_carga": 2 * n, "rede_bridge_interna": self.rede,
             "volume_sincronizacao": self.volume, "rotulo": self.rotulo,
@@ -790,6 +798,7 @@ def principal(argv=None):
     rodada = RodadaRedis(
         pasta, tentativa, args.ambiente, args.n, args.imagem_redis, args.imagem_cliente,
         args.categoria, args.resource_saver, metadados_sessao,
+        carregar_calibracao_baseline(args.ambiente),
     )
 
     def interromper(numero, _):
@@ -824,7 +833,7 @@ def principal(argv=None):
         )
         gate = avaliar_gate_sessao(
             janela_baseline["resumo"], suficiencia, args.resource_saver,
-            LIMIARES_BASELINE_SESSAO,
+            rodada.calibracao_baseline,
         )
         salvar_json(pasta / "baseline_sessao.json", {
             "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,

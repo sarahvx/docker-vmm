@@ -1,4 +1,7 @@
 import csv
+import hashlib
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +15,40 @@ class TestBaseline(unittest.TestCase):
         self.temporario = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporario.cleanup)
         self.pasta = Path(self.temporario.name)
+
+    def calibracao_valida(self, overrides=None, backend="L-DVMM"):
+        limiares = {
+            "cpu_total_media_pct_max": 15,
+            "cpu_total_desvio_pct_max": 3,
+            "cpu_logica_mais_ocupada_media_pct_max": 40,
+            "ram_disponivel_min_kib": 1_000_000,
+            "pswpin_max_paginas": 0,
+            "pswpout_max_paginas": 0,
+            "resource_saver_esperado": "inativo",
+            "cpu_logicas": ["cpu0_pct", "cpu1_pct"],
+        }
+        limiares.update(overrides or {})
+        caminho = self.pasta / "calibracao.json"
+        caminho.write_text(json.dumps({
+            "versao": "1",
+            "regra": "gate-agregado-baseline-v1",
+            "conjuntos": {backend: limiares},
+        }), encoding="utf-8")
+        return baseline.carregar_calibracao_baseline(backend, caminho)
+
+    @staticmethod
+    def resumo_valido():
+        return {
+            "cpu_pct": {
+                "cpu_total_pct": {"media": 12.5, "desvio_padrao": 2.0},
+                "cpu0_pct": {"media": 20.0, "desvio_padrao": 8.0},
+                "cpu1_pct": {"media": 30.0, "desvio_padrao": 9.0},
+            },
+            "ram_disponivel_kib": {"minimo": 2_000_000},
+            "swap_usada_kib": {"maximo": 3_000_000},
+            "pswpin_delta_paginas": 0,
+            "pswpout_delta_paginas": 0,
+        }
 
     def gravar_janela(self, amostras=58, *, duracao_s=60, evento_fim=True, alterar=None):
         eventos = self.pasta / "eventos_host.csv"
@@ -101,8 +138,11 @@ class TestBaseline(unittest.TestCase):
             self.pasta, "baseline_inicio", "baseline_fim"
         )
 
-        self.assertIs(resultado["estado"], False)
-        self.assertIn("há campos de qualidade ausentes ou inválidos", resultado["motivos"])
+        self.assertEqual(resultado["estado"], "nao_avaliavel")
+        self.assertTrue(any(
+            "há campos de qualidade ausentes ou inválidos" in motivo
+            for motivo in resultado["motivos"]
+        ))
 
     def test_suficiencia_nao_avaliavel_sem_marcador(self):
         self.gravar_janela(evento_fim=False)
@@ -121,34 +161,154 @@ class TestBaseline(unittest.TestCase):
         self.assertEqual(resultado["estado"], "nao_calibrado")
 
     def test_gate_calibrado_exige_topologia_logica_completa(self):
-        resumo = {
-            "cpu_pct": {
-                "cpu_total_pct": {"media": 12.5, "desvio_padrao": 0.0},
-                "cpu0_pct": {"media": 20.0, "desvio_padrao": 0.0},
-            },
-            "ram_disponivel_kib": {"minimo": 2_000_000},
-            "swap_usada_kib": {"maximo": 3_000_000},
-            "pswpin_delta_paginas": 0,
-            "pswpout_delta_paginas": 0,
-        }
-        limiares = {
-            "cpu_total_media_pct_max": 15,
-            "cpu_total_desvio_pct_max": 2,
-            "ram_disponivel_min_kib": 1_000_000,
-            "swap_usada_max_kib": 4_000_000,
-            "pswpin_max_paginas": 0,
-            "pswpout_max_paginas": 0,
-            "resource_saver_esperado": "inativo",
-            "cpu_logicas": {},
-        }
-
         resultado = baseline.avaliar_gate_sessao(
-            resumo, {"estado": True}, "inativo", limiares
+            {"cpu_pct": {"cpu_total_pct": {"media": 12.5}}},
+            {"estado": True}, "inativo", self.calibracao_valida(),
         )
 
         self.assertEqual(resultado["estado"], "nao_calibrado")
         self.assertIn("topologia lógica observada diverge dos limiares calibrados",
                       resultado["motivos"])
+
+    def test_gate_aprova_resumo_dentro_dos_limites(self):
+        resultado = baseline.avaliar_gate_sessao(
+            self.resumo_valido(), {"estado": True}, "inativo",
+            self.calibracao_valida(),
+        )
+
+        self.assertEqual(resultado, {"estado": "aprovado", "motivos": []})
+
+    def test_gate_reprova_separadamente_cada_limite_agregado(self):
+        casos = (
+            ("CPU total média acima do limite", {"cpu_total_media_pct_max": 12},
+             lambda r: r["cpu_pct"]["cpu_total_pct"].update(media=13)),
+            ("dispersão da CPU total acima do limite", {"cpu_total_desvio_pct_max": 1},
+             lambda r: r["cpu_pct"]["cpu_total_pct"].update(desvio_padrao=2)),
+            ("média da CPU lógica mais ocupada acima do limite",
+             {"cpu_logica_mais_ocupada_media_pct_max": 25}, None),
+            ("RAM disponível abaixo do limite", {"ram_disponivel_min_kib": 2_100_000},
+             lambda r: r["ram_disponivel_kib"].update(minimo=2_000_000)),
+            ("atividade de swap-in acima do limite", {"pswpin_max_paginas": 0},
+             lambda r: r.update(pswpin_delta_paginas=1)),
+            ("atividade de swap-out acima do limite", {"pswpout_max_paginas": 0},
+             lambda r: r.update(pswpout_delta_paginas=1)),
+        )
+        for motivo, overrides, alterar in casos:
+            with self.subTest(motivo=motivo):
+                resumo = self.resumo_valido()
+                if alterar:
+                    alterar(resumo)
+                else:
+                    resumo["cpu_pct"]["cpu1_pct"]["media"] = 30.1
+                resultado = baseline.avaliar_gate_sessao(
+                    resumo, {"estado": True}, "inativo",
+                    self.calibracao_valida(overrides),
+                )
+                self.assertEqual(resultado["estado"], "reprovado")
+                self.assertIn(motivo, resultado["motivos"])
+
+    def test_gate_resource_saver_desconhecido_e_divergente_reprovam(self):
+        calibracao = self.calibracao_valida()
+        for estado, esperado in (
+            ("desconhecido", "estado do Resource Saver não declarado"),
+            ("ativo", "estado do Resource Saver diverge do esperado"),
+        ):
+            with self.subTest(estado=estado):
+                resultado = baseline.avaliar_gate_sessao(
+                    self.resumo_valido(), {"estado": True}, estado, calibracao
+                )
+                self.assertEqual(resultado["estado"], "reprovado")
+                self.assertIn(esperado, resultado["motivos"])
+
+    def test_gate_reprova_suficiencia_falsa(self):
+        resultado = baseline.avaliar_gate_sessao(
+            self.resumo_valido(), {"estado": False}, "inativo",
+            self.calibracao_valida(),
+        )
+
+        self.assertEqual(resultado["estado"], "reprovado")
+        self.assertIn("baseline sem amostragem suficiente", resultado["motivos"])
+
+    def test_ausencia_backend_ou_limiar_incompleto_nao_calibra(self):
+        ausente = baseline.carregar_calibracao_baseline(
+            "L-DVMM", self.pasta / "nao_existe.json"
+        )
+        caminho = self.pasta / "sem_backend.json"
+        caminho.write_text(
+            '{"versao":"1","regra":"v1","conjuntos":{}}', encoding="utf-8"
+        )
+        sem_backend = baseline.carregar_calibracao_baseline("L-QEMU", caminho)
+        incompleta = self.calibracao_valida({"pswpout_max_paginas": None})
+
+        self.assertEqual(ausente["estado"], "nao_calibrado")
+        self.assertIsNone(ausente["sha256"])
+        self.assertIn("arquivo de calibração ausente", ausente["motivos"])
+        self.assertEqual(sem_backend["estado"], "nao_calibrado")
+        self.assertIn("backend sem conjunto", sem_backend["motivos"][0])
+        self.assertEqual(incompleta["estado"], "nao_calibrado")
+        self.assertIn("limiar inválido", incompleta["motivos"][0])
+
+    def test_calibracao_registra_sha256_do_arquivo(self):
+        calibracao = self.calibracao_valida()
+        caminho = self.pasta / "calibracao.json"
+
+        self.assertEqual(
+            calibracao["sha256"],
+            hashlib.sha256(caminho.read_bytes()).hexdigest(),
+        )
+        self.assertEqual(calibracao["versao"], "1")
+
+    def test_linha_final_truncada_e_ignorada(self):
+        self.gravar_janela()
+        with (self.pasta / "host.csv").open("a", encoding="utf-8") as arquivo:
+            arquivo.write("periodica,")
+
+        resumo = baseline.resumir_janela(
+            self.pasta, "baseline_inicio", "baseline_fim"
+        )
+        suficiencia = baseline.avaliar_suficiencia(
+            self.pasta, "baseline_inicio", "baseline_fim"
+        )
+
+        self.assertEqual(resumo["amostras_periodicas"], 58)
+        self.assertIs(suficiencia["estado"], True)
+
+    def test_linha_truncada_interna_retira_janela_de_avaliacao(self):
+        self.gravar_janela()
+        caminho = self.pasta / "host.csv"
+        linhas = caminho.read_text(encoding="utf-8").splitlines()
+        linhas.insert(5, "periodica")
+        caminho.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+        resumo = baseline.resumir_janela(
+            self.pasta, "baseline_inicio", "baseline_fim"
+        )
+        suficiencia = baseline.avaliar_suficiencia(
+            self.pasta, "baseline_inicio", "baseline_fim"
+        )
+
+        self.assertEqual(resumo["estado"], "nao_avaliavel")
+        self.assertIn("NoneType", resumo["motivos"][0])
+        self.assertEqual(suficiencia["estado"], "nao_avaliavel")
+        self.assertIn("NoneType", suficiencia["motivos"][0])
+
+    @patch.object(baseline.subprocess, "run")
+    def test_cpu_de_processos_e_rotulada_como_media_desde_inicio(self, executar):
+        saida = "123 processo 12.5 2048\n"
+        executar.side_effect = (
+            subprocess.CompletedProcess(["ps"], 0, saida, ""),
+            subprocess.CompletedProcess(["ps"], 0, saida, ""),
+        )
+
+        resultado = baseline.capturar_processos()
+
+        self.assertIn("média desde o início", resultado["metodo_cpu_processo"])
+        self.assertEqual(
+            resultado["top15_cpu_media_desde_inicio"][0]["cpu_pct_media_desde_inicio"],
+            12.5,
+        )
+        self.assertNotIn("top15_cpu", resultado)
+        self.assertEqual(len(executar.call_args_list), 2)
 
     def test_piloto_e_oficial_usam_diretorios_separados(self):
         piloto = baseline.pasta_categoria(self.pasta, "piloto", "testes_basicos")

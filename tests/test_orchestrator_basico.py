@@ -91,6 +91,38 @@ class TesteLeitor(unittest.TestCase):
         self.assertEqual(dados["eps_por_segundo"], {})
         self.assertIsNone(dados["eps_medio_janela"])
 
+    def test_cronograma_repete_semente_e_cada_bloco_contem_todos_os_niveis(self):
+        primeiro = o.gerar_cronograma([1, 2, 4], 5, 8675309)
+        segundo = o.gerar_cronograma([1, 2, 4], 5, 8675309)
+
+        self.assertEqual(primeiro, segundo)
+        self.assertEqual(primeiro["semente"], 8675309)
+        for bloco in primeiro["blocos"]:
+            self.assertCountEqual(bloco["ordem_niveis"], [1, 2, 4])
+
+    def test_validacao_campanha_rejeita_niveis_e_repeticoes_invalidos(self):
+        casos = (
+            ([], 1, 1, "piloto"),
+            ([3], 1, 1, "piloto"),
+            ([1, 1], 1, 1, "piloto"),
+            ([1], 0, 1, "piloto"),
+            ([1], 31, 1, "piloto"),
+            ([1], 1, -1, "piloto"),
+        )
+        for args in casos:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                o.validar_parametros_campanha(*args)
+
+    def test_validacao_preserva_duracao_e_aquecimento_sysbench(self):
+        for campo, valor in (
+            ("DURACAO", 71),
+            ("AQUECIMENTO", 9),
+            ("FIM_JANELA", 69),
+        ):
+            with self.subTest(campo=campo), patch.object(o, campo, valor):
+                with self.assertRaisesRegex(ValueError, "duração 72 s"):
+                    o.validar_parametros_campanha([1], 1, 1, "piloto")
+
 
 class TesteComandoDocker(unittest.TestCase):
     @patch.object(o.subprocess, "run")
@@ -210,13 +242,15 @@ class TesteSessao(unittest.TestCase):
 
     def executar_sessao(self, n=1):
         self.n = n
-        with patch.multiple(o, NIVEIS=[n], REPETICOES=1, DURACAO=72, THREADS=1,
+        with patch.multiple(o, DURACAO=72, THREADS=1,
                             AQUECIMENTO=10, FIM_JANELA=70):
-            codigo = o.principal()
+            codigo = o.principal([
+                "--niveis", str(n), "--repeticoes", "1", "--semente", "123",
+            ])
         sessoes = list((self.raiz / "dados" / "piloto" / "testes_basicos").iterdir())
         self.assertEqual(len(sessoes), 1)
         self.sessao = sessoes[0]
-        self.rodada = self.sessao / f"N{n}_rep1"
+        self.rodada = self.sessao / f"bloco01_pos01_N{n}"
         return codigo
 
     def verificar_limpeza(self, workers=(), recuperado=None):
@@ -240,7 +274,17 @@ class TesteSessao(unittest.TestCase):
         configuracao = json.loads((self.sessao / "configuracao_usada.json").read_text())
         self.assertEqual(configuracao["categoria"], "piloto")
         self.assertEqual(configuracao["codigo"]["commit"], "abc")
+        self.assertEqual(configuracao["semente"], 123)
+        self.assertEqual(
+            configuracao["calibracao_baseline"]["estado"], "nao_calibrado"
+        )
+        self.assertTrue(
+            len(configuracao["calibracao_baseline"]["sha256"]) == 64
+        )
         self.assertIn("scripts/orchestrator.py", configuracao["codigo"]["arquivos_sha256"])
+        cronograma = json.loads((self.sessao / "cronograma.json").read_text())
+        self.assertEqual(cronograma["semente"], 123)
+        self.assertEqual(cronograma["blocos"][0]["ordem_niveis"], [n])
         baseline_sessao = json.loads((self.sessao / "baseline_sessao.json").read_text())
         self.assertEqual(baseline_sessao["duracao_nominal_s"], 60)
         self.assertEqual(baseline_sessao["gate"]["estado"], "nao_calibrado")
@@ -277,6 +321,7 @@ class TesteSessao(unittest.TestCase):
             "--categoria", "oficial", "--sessao-id", "sessao-1",
             "--sequencia", "AB", "--posicao-sessao", "1",
             "--origem-sorteio", "sequência sorteada e registrada antes da coleta",
+            "--semente", "123",
         ])
 
         self.assertEqual(codigo, 1)
@@ -291,6 +336,16 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
         self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
 
+    def test_oficial_exige_semente_antes_de_criar_dados(self):
+        codigo = o.principal([
+            "--categoria", "oficial", "--sessao-id", "sessao-1",
+            "--sequencia", "AB", "--posicao-sessao", "1",
+            "--origem-sorteio", "sequência registrada",
+        ])
+
+        self.assertEqual(codigo, 1)
+        self.assertFalse((self.raiz / "dados").exists())
+
     def test_oficial_recusa_arvore_suja_antes_do_coletor_e_preflight(self):
         codigo_sujo = {
             "commit": "abc", "worktree_limpo": False,
@@ -302,6 +357,7 @@ class TesteSessao(unittest.TestCase):
                 "--categoria", "oficial", "--sessao-id", "sessao-1",
                 "--sequencia", "AB", "--posicao-sessao", "1",
                 "--origem-sorteio", "sorteio documentado",
+                "--semente", "123",
             ])
 
         self.assertEqual(codigo, 1)
@@ -340,7 +396,7 @@ class TesteSessao(unittest.TestCase):
         ):
             resultado = o.testar_rodada(1, 1, pasta_sessao, Mock(), "oficial")
 
-        rodada = pasta_sessao / "N1_rep1"
+        rodada = pasta_sessao / "bloco01_pos01_N1"
         baseline = json.loads((rodada / "baseline_host.json").read_text())
         estado = json.loads((rodada / "resultado_rodada.json").read_text())
         self.assertEqual(resultado["status"], "falha_instrumentacao")
@@ -364,7 +420,7 @@ class TesteSessao(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 o.testar_rodada(1, 1, pasta_sessao, Mock(), "piloto")
 
-        rodada = pasta_sessao / "N1_rep1"
+        rodada = pasta_sessao / "bloco01_pos01_N1"
         resultado = json.loads((rodada / "resultado_rodada.json").read_text())
         self.assertEqual(resultado["interrupcao"], "Ctrl+C")
         self.assertEqual(resultado["status"], "falha_instrumentacao")
@@ -385,7 +441,7 @@ class TesteSessao(unittest.TestCase):
         with patch.object(o, "capturar_janela", return_value=insuficiente):
             resultado = o.testar_rodada(1, 1, pasta_sessao, Mock(), "oficial")
 
-        rodada = pasta_sessao / "N1_rep1"
+        rodada = pasta_sessao / "bloco01_pos01_N1"
         dados = json.loads((rodada / "resultado_rodada.json").read_text())
         self.assertEqual(resultado["status"], "falha_instrumentacao")
         self.assertFalse(dados["valida"])

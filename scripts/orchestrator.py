@@ -29,7 +29,9 @@ import argparse
 import csv
 import json
 import os
+import random
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -45,6 +47,7 @@ if __package__:
         DURACAO_RECUPERACAO_S,
         avaliar_gate_sessao,
         avaliar_suficiencia,
+        carregar_calibracao_baseline,
         capturar_janela,
         capturar_processos,
         identidade_codigo,
@@ -59,6 +62,7 @@ else:
         DURACAO_RECUPERACAO_S,
         avaliar_gate_sessao,
         avaliar_suficiencia,
+        carregar_calibracao_baseline,
         capturar_janela,
         capturar_processos,
         identidade_codigo,
@@ -73,8 +77,6 @@ VERSAO = "0.6"
 # ====== CONFIGURACOES: ALTERE SOMENTE ESTA PARTE ======
 AMBIENTE = "L-DVMM"        # "L-DVMM" (Linux + Docker VMM) ou "L-QEMU" (Linux + QEMU)
 IMAGEM = "dockervmm-benchmark:1.0"
-NIVEIS = [1]               # Depois do primeiro teste: [1, 2, 4]
-REPETICOES = 1             # Por enquanto, apenas testes curtos
 DURACAO = 72              # 10 s de aquecimento + relatorios 11..70 + folga
 THREADS = 1               # Threads dentro de cada container
 LIMITE_PRIMOS = 10000
@@ -95,8 +97,8 @@ FERRAMENTAS_IMAGEM = ("flock", "sysbench", "date", "sleep", "touch", "ls", "wc",
 
 RAIZ = Path(__file__).resolve().parent.parent
 REPO_RAIZ = RAIZ
-LIMIARES_BASELINE_SESSAO = None
-COLUNAS = ["rodada", "containers_na_rodada", "repeticao", "container",
+COLUNAS = ["rodada", "containers_na_rodada", "repeticao", "bloco",
+           "posicao_no_bloco", "container",
            "status", "codigo_saida", "eventos_por_segundo_diagnostico",
            "total_eventos", "tempo_sysbench_s", "quantidade_relatorios",
            "t_inicio_vm_epoch", "relatorios_janela", "eps_medio_janela",
@@ -171,6 +173,43 @@ def extrair_resultados(saida):
         "threads_incorretas": threads_erradas,
         "eps_por_segundo": eps_janela,
         "janela_valida": valida,
+    }
+
+
+def validar_parametros_campanha(niveis, repeticoes, semente, categoria):
+    if not niveis or any(
+        isinstance(n, bool) or not isinstance(n, int) or n not in (1, 2, 4)
+        for n in niveis
+    ):
+        raise ValueError("--niveis deve conter valores únicos entre 1, 2 e 4.")
+    if len(set(niveis)) != len(niveis):
+        raise ValueError("--niveis não pode repetir valores.")
+    if isinstance(repeticoes, bool) or not isinstance(repeticoes, int) or not 1 <= repeticoes <= 30:
+        raise ValueError("--repeticoes deve estar entre 1 e 30.")
+    if DURACAO != 72 or AQUECIMENTO != 10 or FIM_JANELA != 70:
+        raise ValueError("Sysbench deve manter duração 72 s, aquecimento 10 s e janela até 70 s.")
+    if categoria == "oficial" and semente is None:
+        raise ValueError("Modo oficial exige --semente.")
+    if semente is not None and (
+        isinstance(semente, bool) or not isinstance(semente, int)
+        or not 0 <= semente < 2**64
+    ):
+        raise ValueError("--semente deve ser um inteiro entre 0 e 2^64-1.")
+
+
+def gerar_cronograma(niveis, repeticoes, semente):
+    gerador = random.Random(semente)
+    blocos = []
+    for bloco in range(1, repeticoes + 1):
+        ordem = list(niveis)
+        gerador.shuffle(ordem)
+        blocos.append({"bloco": bloco, "ordem_niveis": ordem})
+    return {
+        "versao": 1,
+        "semente": semente,
+        "niveis": list(niveis),
+        "repeticoes": repeticoes,
+        "blocos": blocos,
     }
 
 
@@ -393,9 +432,10 @@ def limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada):
     return not erros
 
 
-def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto"):
+def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
     """Sincroniza N workers, valida janela 11..70, guarda logs e limpa."""
-    id_rodada = f"N{n}_rep{repeticao}"
+    bloco = repeticao
+    id_rodada = f"bloco{bloco:02d}_pos{posicao:02d}_N{n}"
     pasta_rodada = pasta / id_rodada
     pasta_rodada.mkdir()
     uid = uuid4().hex[:8]
@@ -420,6 +460,8 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto"):
         "categoria": categoria,
         "containers": n,
         "repeticao": repeticao,
+        "bloco": bloco,
+        "posicao_no_bloco": posicao,
         "status": "em_andamento",
         "valida": False,
         "dados_preservados": True,
@@ -534,7 +576,8 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto"):
                     encoding="utf-8")
             escritor.writerow({
                 "rodada": id_rodada, "containers_na_rodada": n,
-                "repeticao": repeticao, "container": indice,
+                "repeticao": repeticao, "bloco": bloco,
+                "posicao_no_bloco": posicao, "container": indice,
                 "status": "ok_tecnico" if ok else "incompleto",
                 "codigo_saida": codigo,
                 **{k: dados[k] for k in COLUNAS if k in dados},
@@ -561,6 +604,7 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto"):
         eps_agregado = sum(agg) / len(agg) if agg else None
         resumo = {
             "rodada": id_rodada, "containers": n,
+            "bloco": bloco, "posicao_no_bloco": posicao,
             "status": "ok_tecnico" if janela_completa else "incompleto",
             "janela": [AQUECIMENTO + 1, FIM_JANELA],
             "relatorios_esperados_por_container": FIM_JANELA - AQUECIMENTO,
@@ -758,16 +802,18 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto"):
     }
 
 
-def main(categoria="piloto", estado_resource_saver="desconhecido", metadados_sessao=None):
+def main(
+    categoria="piloto", estado_resource_saver="desconhecido",
+    metadados_sessao=None, niveis=(1,), repeticoes=1, semente=None,
+):
     """Roda todas as rodadas. Devolve o total de containers com falha."""
     metadados_sessao = validar_metadados_sessao(
         categoria, **(metadados_sessao or {})
     )
-    # Guardas propositalmente conservadoras: esta nao e a campanha final.
-    if (not NIVEIS or min(NIVEIS) < 1 or max(NIVEIS) > 4 or
-            not 1 <= REPETICOES <= 3 or DURACAO < FIM_JANELA + 1
-            or DURACAO > 120 or AQUECIMENTO >= FIM_JANELA):
-        raise ValueError("Teste funcional: N=1..4, reps=1..3 e DURACAO >=71, ate 120 s.")
+    validar_parametros_campanha(niveis, repeticoes, semente, categoria)
+    if semente is None:
+        semente = secrets.randbits(64)
+    cronograma = gerar_cronograma(niveis, repeticoes, semente)
 
     raiz_dados = pasta_categoria(RAIZ, categoria, "testes_basicos")
     pasta = raiz_dados / (
@@ -779,13 +825,15 @@ def main(categoria="piloto", estado_resource_saver="desconhecido", metadados_ses
         REPO_RAIZ,
         ("scripts/orchestrator.py", "scripts/host_monitor.py", "scripts/baseline.py"),
     )
+    calibracao = carregar_calibracao_baseline(AMBIENTE)
     parametros = {"versao_orquestrador": VERSAO, "ambiente_declarado": AMBIENTE,
                   "categoria": categoria,
                   "sessao": metadados_sessao,
                   "resource_saver": {
                       "estado": estado_resource_saver, "origem": "declaracao_operador",
                   },
-                  "imagem": IMAGEM, "niveis": NIVEIS, "repeticoes": REPETICOES,
+                  "imagem": IMAGEM, "niveis": list(niveis), "repeticoes": repeticoes,
+                  "semente": semente,
                   "duracao_s": DURACAO, "aquecimento_s": AQUECIMENTO,
                   "janela_relatorios": [AQUECIMENTO + 1, FIM_JANELA],
                   "threads": THREADS,
@@ -793,8 +841,13 @@ def main(categoria="piloto", estado_resource_saver="desconhecido", metadados_ses
                   "sincronizacao": "barreira com flock: guarda tranca, containers esperam, docker kill solta",
                   "data_utc": datetime.now(timezone.utc).isoformat(),
                   "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO",
-                  "codigo": codigo}
+                  "codigo": codigo,
+                  "calibracao_baseline": {
+                      chave: valor for chave, valor in calibracao.items()
+                      if chave != "limiares"
+                  }}
     salvar_json(pasta / "configuracao_usada.json", parametros)
+    salvar_json(pasta / "cronograma.json", cronograma)
     if categoria == "oficial" and not codigo["worktree_limpo"]:
         motivo = "Modo oficial recusado: existem alterações rastreadas ou arquivos não rastreados."
         salvar_json(pasta / "resultado_sessao.json", {
@@ -837,7 +890,7 @@ def main(categoria="piloto", estado_resource_saver="desconhecido", metadados_ses
     suf_baseline = janela_baseline["suficiencia"]
     gate = avaliar_gate_sessao(
         janela_baseline["resumo"], suf_baseline, estado_resource_saver,
-        LIMIARES_BASELINE_SESSAO,
+        calibracao,
     )
     baseline_sessao = {
         "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,
@@ -878,18 +931,22 @@ def main(categoria="piloto", estado_resource_saver="desconhecido", metadados_ses
         escritor = csv.DictWriter(f, fieldnames=COLUNAS)
         escritor.writeheader()
         try:
-            for n in NIVEIS:
-                for repeticao in range(1, REPETICOES + 1):
+            for bloco in cronograma["blocos"]:
+                repeticao = bloco["bloco"]
+                for posicao, n in enumerate(bloco["ordem_niveis"], 1):
                     celula = f"{AMBIENTE}|sysbench|N={n}"
                     contagem = estatisticas.setdefault(celula, {
                         "tentadas": 0, "validas": 0, "invalidas": 0,
                         "falhas_instrumentacao": 0,
                     })
                     contagem["tentadas"] += 1
-                    print(f"Rodada N={n}, repeticao={repeticao}", flush=True)
+                    print(
+                        f"Rodada bloco={repeticao}, posição={posicao}, N={n}",
+                        flush=True,
+                    )
                     try:
                         resultado_rodada = testar_rodada(
-                            n, repeticao, pasta, escritor, categoria
+                            n, repeticao, pasta, escritor, categoria, posicao=posicao
                         )
                     except KeyboardInterrupt:
                         contagem["invalidas"] += 1
@@ -975,6 +1032,9 @@ def principal(argv=None):
     parser.add_argument("--sequencia", help="ordem de sessões A/B definida para a campanha")
     parser.add_argument("--posicao-sessao", type=int)
     parser.add_argument("--origem-sorteio", help="método/registro da origem da sequência")
+    parser.add_argument("--niveis", type=int, nargs="+", default=[1])
+    parser.add_argument("--repeticoes", type=int, default=1)
+    parser.add_argument("--semente", type=int)
     args = parser.parse_args(argv or [])
 
     def interromper(numero, _):
@@ -992,6 +1052,9 @@ def principal(argv=None):
                 "posicao_sessao": args.posicao_sessao,
                 "origem_sorteio": args.origem_sorteio,
             },
+            args.niveis,
+            args.repeticoes,
+            args.semente,
         )
     except KeyboardInterrupt as erro:
         term = isinstance(erro, TerminoSolicitado)

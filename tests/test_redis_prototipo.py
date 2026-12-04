@@ -405,6 +405,10 @@ class TestRedisPrototipo(unittest.TestCase):
         self.assertEqual(configuracao["codigo"]["commit"], "abc")
         self.assertIn("scripts/redis_prototipo.py", configuracao["codigo"]["arquivos_sha256"])
         self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
+        self.assertEqual(
+            configuracao["calibracao_baseline"]["estado"], "nao_calibrado"
+        )
+        self.assertEqual(len(configuracao["calibracao_baseline"]["sha256"]), 64)
         self.assertIsNotNone(configuracao["baseline_rodada"])
         self.assertIsNotNone(configuracao["baseline_host"]["recuperacao"])
         self.assertIs(resumo["suficiencia_amostral_host"]["estado"], True)

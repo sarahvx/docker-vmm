@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+import json
 import math
 import statistics
 import subprocess
@@ -96,13 +97,14 @@ def capturar_processos():
             processos.append({
                 "pid": int(campos[0]),
                 "comando": campos[1],
-                "cpu_pct": float(campos[2]),
+                "cpu_pct_media_desde_inicio": float(campos[2]),
                 "rss_kib": int(campos[3]),
             })
         return processos[:15]
 
     return {
-        "top15_cpu": listar("%cpu"),
+        "metodo_cpu_processo": "ps %cpu: média desde o início do processo; não é uso instantâneo",
+        "top15_cpu_media_desde_inicio": listar("%cpu"),
         "top15_ram": listar("rss"),
     }
 
@@ -135,8 +137,11 @@ def _amostras_janela(pasta, evento_inicio, evento_fim):
         leitor = csv.DictReader(arquivo)
         if not COLUNAS_AMOSTRA.issubset(leitor.fieldnames or ()):
             raise ValueError("CSV do host não contém os campos de suficiência exigidos")
+        linhas = list(leitor)
+        if linhas and any(valor is None for valor in linhas[-1].values()):
+            linhas.pop()
         amostras = [
-            linha for linha in leitor
+            linha for linha in linhas
             if linha["tipo_amostra"] == "periodica"
             and inicio_ns <= int(linha["monotonic_ns"]) <= fim_ns
         ]
@@ -153,61 +158,65 @@ def _media_desvio(valores):
 
 
 def resumir_janela(pasta, evento_inicio, evento_fim):
-    limites, amostras = _amostras_janela(pasta, evento_inicio, evento_fim)
-    if limites is None:
-        return None
-    campos_cpu = sorted(
-        (campo for campo in amostras[0] if campo == "cpu_total_pct"
-         or (campo.startswith("cpu") and campo.endswith("_pct") and campo != "cpu_logicas_equivalentes")),
-        key=lambda campo: (campo != "cpu_total_pct", campo),
-    ) if amostras else []
-    cpu = {
-        campo: _media_desvio([float(a[campo]) for a in amostras if a[campo] != ""])
-        for campo in campos_cpu
-    }
-    ram = [int(a["ram_disponivel_kib"]) for a in amostras]
-    swap_usada = [int(a["swap_usada_kib"]) for a in amostras]
-    intervalos = [
-        (int(atual["monotonic_ns"]) - int(anterior["monotonic_ns"])) / 1e9
-        for anterior, atual in zip(amostras, amostras[1:])
-    ]
-    return {
-        "amostras_periodicas": len(amostras),
-        "cpu_pct": cpu,
-        "ram_disponivel_kib": {
-            "media": statistics.fmean(ram) if ram else None,
-            "minimo": min(ram) if ram else None,
-            "maximo": max(ram) if ram else None,
-        },
-        "swap_usada_kib": {
-            "media": statistics.fmean(swap_usada) if swap_usada else None,
-            "inicio": swap_usada[0] if swap_usada else None,
-            "fim": swap_usada[-1] if swap_usada else None,
-            "maximo": max(swap_usada) if swap_usada else None,
-        },
-        "pswpin_delta_paginas": sum(int(a["pswpin_delta_paginas"]) for a in amostras),
-        "pswpout_delta_paginas": sum(int(a["pswpout_delta_paginas"]) for a in amostras),
-        "prazos_periodicos_pulados": sum(
-            int(a["prazos_periodicos_pulados"]) for a in amostras
-        ),
-        "amostras_com_valores_invalidos": sum(
-            a["amostra_com_valores_invalidos"].lower() not in ("false", "0")
-            for a in amostras
-        ),
-        "amostras_com_deltas_invalidos": sum(
-            bool(a["deltas_invalidos"]) for a in amostras
-        ),
-        "intervalo_maximo_s": max(intervalos) if intervalos else None,
-        "inicio_monotonic_ns": limites[0],
-        "fim_monotonic_ns": limites[1],
-    }
+    try:
+        limites, amostras = _amostras_janela(pasta, evento_inicio, evento_fim)
+        if limites is None:
+            return None
+        campos_cpu = sorted(
+            (campo for campo in amostras[0] if campo == "cpu_total_pct"
+             or (campo.startswith("cpu") and campo.endswith("_pct")
+                 and campo != "cpu_logicas_equivalentes")),
+            key=lambda campo: (campo != "cpu_total_pct", campo),
+        ) if amostras else []
+        cpu = {
+            campo: _media_desvio([float(a[campo]) for a in amostras if a[campo] != ""])
+            for campo in campos_cpu
+        }
+        ram = [int(a["ram_disponivel_kib"]) for a in amostras]
+        swap_usada = [int(a["swap_usada_kib"]) for a in amostras]
+        intervalos = [
+            (int(atual["monotonic_ns"]) - int(anterior["monotonic_ns"])) / 1e9
+            for anterior, atual in zip(amostras, amostras[1:])
+        ]
+        return {
+            "amostras_periodicas": len(amostras),
+            "cpu_pct": cpu,
+            "ram_disponivel_kib": {
+                "media": statistics.fmean(ram) if ram else None,
+                "minimo": min(ram) if ram else None,
+                "maximo": max(ram) if ram else None,
+            },
+            "swap_usada_kib": {
+                "media": statistics.fmean(swap_usada) if swap_usada else None,
+                "inicio": swap_usada[0] if swap_usada else None,
+                "fim": swap_usada[-1] if swap_usada else None,
+                "maximo": max(swap_usada) if swap_usada else None,
+            },
+            "pswpin_delta_paginas": sum(int(a["pswpin_delta_paginas"]) for a in amostras),
+            "pswpout_delta_paginas": sum(int(a["pswpout_delta_paginas"]) for a in amostras),
+            "prazos_periodicos_pulados": sum(
+                int(a["prazos_periodicos_pulados"]) for a in amostras
+            ),
+            "amostras_com_valores_invalidos": sum(
+                a["amostra_com_valores_invalidos"].lower() not in ("false", "0")
+                for a in amostras
+            ),
+            "amostras_com_deltas_invalidos": sum(
+                bool(a["deltas_invalidos"]) for a in amostras
+            ),
+            "intervalo_maximo_s": max(intervalos) if intervalos else None,
+            "inicio_monotonic_ns": limites[0],
+            "fim_monotonic_ns": limites[1],
+        }
+    except (OSError, ValueError, TypeError, KeyError, csv.Error) as erro:
+        return {"estado": "nao_avaliavel", "motivos": [str(erro)]}
 
 
 def avaliar_suficiencia(pasta, evento_inicio, evento_fim, duracao_s=60):
     amostras_minimas = max(1, math.ceil(duracao_s) - 2)
     try:
         limites, amostras = _amostras_janela(pasta, evento_inicio, evento_fim)
-    except (OSError, ValueError, KeyError, csv.Error) as erro:
+    except (OSError, ValueError, TypeError, KeyError, csv.Error) as erro:
         return {"estado": "nao_avaliavel", "motivos": [str(erro)], "amostras": 0}
     if limites is None:
         return {
@@ -250,8 +259,14 @@ def avaliar_suficiencia(pasta, evento_inicio, evento_fim, duracao_s=60):
                 for a in amostras
             ):
                 motivos.append("há amostras ou deltas inválidos")
-        except (TypeError, ValueError, KeyError):
-            motivos.append("há campos de qualidade ausentes ou inválidos")
+        except (TypeError, ValueError, KeyError) as erro:
+            return {
+                "estado": "nao_avaliavel",
+                "motivos": [f"há campos de qualidade ausentes ou inválidos: {erro}"],
+                "amostras": len(amostras),
+                "tolerancia_cadencia_s": TOLERANCIA_CADENCIA_S,
+                "amostras_minimas": amostras_minimas,
+            }
     return {
         "estado": bool(not motivos),
         "motivos": motivos,
@@ -276,23 +291,108 @@ def capturar_janela(coletor, pasta, nome, duracao_s):
     }
 
 
-def avaliar_gate_sessao(resumo, suficiencia, resource_saver, limiares=None):
-    if not limiares:
-        return {"estado": "nao_calibrado", "motivos": ["limiares de baseline não calibrados"]}
+def _validar_limiares(limiares):
+    campos_numericos = (
+        "cpu_total_media_pct_max",
+        "cpu_total_desvio_pct_max",
+        "cpu_logica_mais_ocupada_media_pct_max",
+        "ram_disponivel_min_kib",
+        "pswpin_max_paginas",
+        "pswpout_max_paginas",
+    )
+    if not isinstance(limiares, dict):
+        return "conjunto de limiares inválido"
+    ausentes = [campo for campo in campos_numericos if campo not in limiares]
+    ausentes.extend(
+        campo for campo in ("cpu_logicas", "resource_saver_esperado")
+        if campo not in limiares
+    )
+    if ausentes:
+        return f"conjunto de limiares incompleto: {', '.join(ausentes)}"
+    for campo in campos_numericos:
+        valor = limiares[campo]
+        if (isinstance(valor, bool) or not isinstance(valor, (int, float))
+                or (isinstance(valor, float) and not math.isfinite(valor))
+                or valor < 0):
+            return f"limiar inválido: {campo}"
+    cpus = limiares["cpu_logicas"]
+    if (not isinstance(cpus, list) or not cpus
+            or any(not isinstance(cpu, str) or not cpu for cpu in cpus)
+            or len(set(cpus)) != len(cpus)):
+        return "lista de CPUs lógicas inválida"
+    if limiares["resource_saver_esperado"] not in ("ativo", "inativo"):
+        return "estado esperado do Resource Saver inválido"
+    return None
+
+
+def carregar_calibracao_baseline(backend, caminho=None):
+    caminho = Path(caminho) if caminho else Path(__file__).with_name(
+        "calibracao_baseline.json"
+    )
+    caminho_registro = (
+        "scripts/calibracao_baseline.json"
+        if caminho.name == "calibracao_baseline.json"
+        else str(caminho)
+    )
+    base = {
+        "arquivo": caminho_registro,
+        "sha256": None,
+        "versao": None,
+        "regra": None,
+        "backend": backend,
+        "estado": "nao_calibrado",
+        "motivos": [],
+    }
+    try:
+        conteudo = caminho.read_bytes()
+    except FileNotFoundError:
+        base["motivos"] = ["arquivo de calibração ausente"]
+        return base
+
+    base["sha256"] = hashlib.sha256(conteudo).hexdigest()
+    try:
+        documento = json.loads(conteudo)
+    except (json.JSONDecodeError, UnicodeDecodeError) as erro:
+        base["motivos"] = [f"arquivo de calibração inválido: {erro}"]
+        return base
+    if not isinstance(documento, dict):
+        base["motivos"] = ["arquivo de calibração deve conter um objeto JSON"]
+        return base
+    base["versao"] = documento.get("versao")
+    base["regra"] = documento.get("regra")
+    conjuntos = documento.get("conjuntos")
+    if (not isinstance(base["versao"], str) or not base["versao"]
+            or not isinstance(base["regra"], str) or not base["regra"]
+            or not isinstance(conjuntos, dict)):
+        base["motivos"] = ["metadados ou conjuntos de calibração incompletos"]
+        return base
+    if backend not in conjuntos:
+        base["motivos"] = [f"backend sem conjunto de calibração: {backend}"]
+        return base
+    limiares = conjuntos[backend]
+    erro_limiares = _validar_limiares(limiares)
+    if erro_limiares:
+        base["motivos"] = [erro_limiares]
+        return base
+    base.update(estado="calibrado", limiares=limiares)
+    return base
+
+
+def avaliar_gate_sessao(resumo, suficiencia, resource_saver, calibracao=None):
+    if not calibracao or calibracao.get("estado") != "calibrado":
+        motivos = (
+            calibracao.get("motivos", [])
+            if calibracao else ["calibração de baseline não carregada"]
+        )
+        return {"estado": "nao_calibrado", "motivos": motivos}
+
+    limiares = calibracao["limiares"]
     motivos = []
     if suficiencia.get("estado") is not True:
         motivos.append("baseline sem amostragem suficiente")
     if resource_saver == "desconhecido":
         motivos.append("estado do Resource Saver não declarado")
-    obrigatorios = {
-        "cpu_total_media_pct_max", "cpu_total_desvio_pct_max",
-        "ram_disponivel_min_kib", "swap_usada_max_kib",
-        "pswpin_max_paginas", "pswpout_max_paginas",
-        "resource_saver_esperado", "cpu_logicas",
-    }
-    if not obrigatorios.issubset(limiares):
-        return {"estado": "nao_calibrado", "motivos": ["conjunto de limiares incompleto"]}
-    if resumo is None:
+    if resumo is None or resumo.get("estado") == "nao_avaliavel":
         return {"estado": "reprovado", "motivos": motivos + ["baseline sem resumo"]}
 
     cpu_total = resumo["cpu_pct"].get("cpu_total_pct", {})
@@ -310,19 +410,17 @@ def avaliar_gate_sessao(resumo, suficiencia, resource_saver, limiares=None):
     if (cpu_total.get("desvio_padrao") is None
             or cpu_total["desvio_padrao"] > limiares["cpu_total_desvio_pct_max"]):
         motivos.append("dispersão da CPU total acima do limite")
-    for cpu, limites in limiares["cpu_logicas"].items():
-        valores = resumo["cpu_pct"].get(cpu, {})
-        if valores.get("media") is None or valores["media"] > limites["media_pct_max"]:
-            motivos.append(f"CPU média acima do limite em {cpu}")
-        if (valores.get("desvio_padrao") is None
-                or valores["desvio_padrao"] > limites["desvio_pct_max"]):
-            motivos.append(f"dispersão da CPU acima do limite em {cpu}")
+    medias_cpu_logicas = [
+        resumo["cpu_pct"].get(cpu, {}).get("media")
+        for cpu in limiares["cpu_logicas"]
+    ]
+    if any(media is None for media in medias_cpu_logicas):
+        motivos.append("média de CPU lógica indisponível")
+    elif max(medias_cpu_logicas) > limiares["cpu_logica_mais_ocupada_media_pct_max"]:
+        motivos.append("média da CPU lógica mais ocupada acima do limite")
     ram = resumo["ram_disponivel_kib"]["minimo"]
     if ram is None or ram < limiares["ram_disponivel_min_kib"]:
         motivos.append("RAM disponível abaixo do limite")
-    swap = resumo["swap_usada_kib"]["maximo"]
-    if swap is None or swap > limiares["swap_usada_max_kib"]:
-        motivos.append("swap ocupada acima do limite")
     if resumo["pswpin_delta_paginas"] > limiares["pswpin_max_paginas"]:
         motivos.append("atividade de swap-in acima do limite")
     if resumo["pswpout_delta_paginas"] > limiares["pswpout_max_paginas"]:
