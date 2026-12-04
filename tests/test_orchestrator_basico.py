@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from itertools import count
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 from scripts import orchestrator as o
@@ -38,6 +38,16 @@ def saida_sysbench(worker=1, *, ausente=None, duplicado=None, threads_erradas=No
 def ler_csv(caminho):
     with caminho.open(newline="", encoding="utf-8") as arquivo:
         return list(csv.DictReader(arquivo))
+
+
+def capturar_janela_simulada(coletor, _pasta, nome, duracao):
+    coletor.registrar(f"{nome}_inicio")
+    coletor.registrar(f"{nome}_fim")
+    return {
+        "duracao_nominal_s": duracao,
+        "resumo": {},
+        "suficiencia": {"estado": True, "amostras": 60},
+    }
 
 
 class TesteLeitor(unittest.TestCase):
@@ -122,7 +132,31 @@ class TesteSessao(unittest.TestCase):
         self.enterContext(patch.object(o.subprocess, "run", side_effect=self.docker_simulado))
         self.preflight = self.enterContext(patch.object(o, "conferir_ambiente", return_value={}))
         self.enterContext(patch.object(o, "configuracao_host", return_value={}))
-        self.coletor = self.enterContext(patch.object(o, "ColetorHost")).return_value
+        self.enterContext(patch.object(
+            o, "capturar_janela", side_effect=capturar_janela_simulada,
+        ))
+        self.enterContext(patch.object(
+            o, "avaliar_suficiencia",
+            return_value={"estado": True, "motivos": [], "amostras": 60},
+        ))
+        self.enterContext(patch.object(
+            o, "avaliar_gate_sessao",
+            return_value={"estado": "nao_calibrado", "motivos": ["limiares não calibrados"]},
+        ))
+        self.enterContext(patch.object(o, "capturar_processos", return_value={}))
+        self.enterContext(patch.object(
+            o, "identidade_codigo",
+            return_value={
+                "commit": "abc", "worktree_limpo": True,
+                "arquivos_sha256": {"scripts/orchestrator.py": "hash"},
+            },
+        ))
+        self.coletor_sessao = Mock()
+        self.coletor = Mock()
+        self.enterContext(patch.object(
+            o, "ColetorHost", side_effect=[self.coletor_sessao, self.coletor]
+        ))
+        self.coletor_sessao.parar.return_value = 0
         self.coletor.parar.return_value = 0
         self.enterContext(patch.object(o, "RAIZ", self.raiz))
         ids = (UUID(int=i << 80) for i in count(0x123456780000))
@@ -179,7 +213,7 @@ class TesteSessao(unittest.TestCase):
         with patch.multiple(o, NIVEIS=[n], REPETICOES=1, DURACAO=72, THREADS=1,
                             AQUECIMENTO=10, FIM_JANELA=70):
             codigo = o.principal()
-        sessoes = list((self.raiz / "dados" / "testes_basicos").iterdir())
+        sessoes = list((self.raiz / "dados" / "piloto" / "testes_basicos").iterdir())
         self.assertEqual(len(sessoes), 1)
         self.sessao = sessoes[0]
         self.rodada = self.sessao / f"N{n}_rep1"
@@ -203,6 +237,20 @@ class TesteSessao(unittest.TestCase):
 
     def verificar_agregado(self, n, base, media):
         self.assertEqual(self.executar_sessao(n), 0)
+        configuracao = json.loads((self.sessao / "configuracao_usada.json").read_text())
+        self.assertEqual(configuracao["categoria"], "piloto")
+        self.assertEqual(configuracao["codigo"]["commit"], "abc")
+        self.assertIn("scripts/orchestrator.py", configuracao["codigo"]["arquivos_sha256"])
+        baseline_sessao = json.loads((self.sessao / "baseline_sessao.json").read_text())
+        self.assertEqual(baseline_sessao["duracao_nominal_s"], 60)
+        self.assertEqual(baseline_sessao["gate"]["estado"], "nao_calibrado")
+        self.assertEqual(
+            baseline_sessao["resource_saver"]["origem"], "declaracao_operador"
+        )
+        baseline_rodada = json.loads((self.rodada / "baseline_host.json").read_text())
+        self.assertIsNotNone(baseline_rodada["baseline_rodada"])
+        self.assertIsNotNone(baseline_rodada["recuperacao"])
+        self.assertIs(baseline_rodada["suficiencia_amostral_host"]["estado"], True)
         resultados = ler_csv(self.sessao / "resultados.csv")
         self.assertEqual(len(resultados), n)
         for indice, registro in enumerate(resultados, 1):
@@ -223,6 +271,18 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(resumo["eps_agregado_medio_diagnostico"], media)
         self.assertEqual(resumo["diferenca_primeiro_ultimo_inicio_ms"], n - 1)
         self.verificar_limpeza(tuple(f"c{i:03d}" for i in range(1, n + 1)))
+
+    def test_categoria_oficial_bloqueia_antes_do_preflight_sem_calibracao(self):
+        codigo = o.principal(["--categoria", "oficial"])
+
+        self.assertEqual(codigo, 1)
+        self.preflight.assert_not_called()
+        sessao, = (self.raiz / "dados" / "oficial" / "testes_basicos").iterdir()
+        configuracao = json.loads((sessao / "configuracao_usada.json").read_text())
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(configuracao["categoria"], "oficial")
+        self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
+        self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
 
     def test_agregado_n1(self):
         self.verificar_agregado(1, 100, 140.5)
@@ -259,8 +319,10 @@ class TesteSessao(unittest.TestCase):
             ("kill", self.GUARDA), ("wait", "c001"),
         ])
         self.assertEqual([chamada.args[0] for chamada in self.coletor.registrar.call_args_list], [
-            "inicio_criacao_recursos", "inicio_liberacao_barreira",
+            "baseline_rodada_inicio", "baseline_rodada_fim", "inicio_criacao_recursos",
+            "janela_carga_inicio", "inicio_liberacao_barreira",
             "fim_comando_liberacao_barreira", *["worker_encerramento_observado"] * 4,
+            "janela_carga_fim", "recuperacao_inicio", "recuperacao_fim",
         ])
         self.coletor.iniciar.assert_called_once_with()
         self.coletor.parar.assert_called_once_with()

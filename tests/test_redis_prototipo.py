@@ -30,6 +30,16 @@ def json_memtier(inicio, segundos, ops):
     }
 
 
+def capturar_janela_simulada(coletor, _pasta, nome, duracao):
+    coletor.registrar(f"{nome}_inicio")
+    coletor.registrar(f"{nome}_fim")
+    return {
+        "duracao_nominal_s": duracao,
+        "resumo": {},
+        "suficiencia": {"estado": True, "amostras": 60},
+    }
+
+
 class DockerSimulado:
     def __init__(self, problema=None):
         self.problema = problema
@@ -147,6 +157,37 @@ class DockerSimulado:
 
 
 class TestRedisPrototipo(unittest.TestCase):
+    def test_falha_na_recuperacao_ainda_encerra_o_coletor(self):
+        codigo = {
+            "commit": "abc", "worktree_limpo": True,
+            "arquivos_sha256": {},
+        }
+        with tempfile.TemporaryDirectory() as temporario, (
+            patch.object(redis, "identidade_codigo", return_value=codigo)
+        ):
+            pasta = Path(temporario) / "tentativa"
+            pasta.mkdir()
+            rodada = redis.RodadaRedis(
+                pasta, "tentativa", "L-DVMM", 1, "redis", "memtier"
+            )
+            rodada.iniciou_coletor = True
+            rodada.baseline_host["baseline_rodada"] = {"suficiencia": {"estado": True}}
+            with (
+                patch.object(
+                    redis, "capturar_janela",
+                    side_effect=RuntimeError("falha simulada de recuperação"),
+                ) as capturar,
+                patch.object(redis, "avaliar_suficiencia", return_value={
+                    "estado": "nao_avaliavel", "motivos": ["marcadores ausentes"],
+                }),
+                patch.object(redis.ColetorHost, "parar", return_value=0) as parar,
+            ):
+                erros = rodada.finalizar()
+
+        capturar.assert_called_once()
+        parar.assert_called_once()
+        self.assertIn("baseline de recuperação: falha simulada de recuperação", erros)
+
     def executar_simulado(self, problema=None, n=2):
         fake = DockerSimulado(problema)
         imagens = {"redis": {"id": "sha256:redis"}, "memtier": {"id": "sha256:memtier"}}
@@ -158,10 +199,26 @@ class TestRedisPrototipo(unittest.TestCase):
             patch.object(redis, "RAIZ", Path(raiz))
         ), patch.object(redis, "ColetorHost") as coletor, patch.object(redis, "docker", fake), (
             patch.object(redis.RodadaRedis, "pre_voo", pre_voo)
+        ), patch.object(redis, "capturar_processos", return_value={}), (
+            patch.object(
+                redis, "capturar_janela", side_effect=capturar_janela_simulada,
+            )
+        ), patch.object(
+            redis, "avaliar_suficiencia",
+            return_value={"estado": True, "motivos": [], "amostras": 60},
+        ), patch.object(
+            redis, "avaliar_gate_sessao",
+            return_value={"estado": "nao_calibrado", "motivos": ["limiares não calibrados"]},
+        ), patch.object(
+            redis, "identidade_codigo",
+            return_value={
+                "commit": "abc", "worktree_limpo": True,
+                "arquivos_sha256": {"scripts/redis_prototipo.py": "hash"},
+            },
         ), patch.object(redis.time, "sleep"):
             coletor.return_value.parar.return_value = 0
             codigo = redis.principal(["--ambiente", "L-DVMM", "--n", str(n)])
-            pasta, = (Path(raiz) / "dados" / "prototipo_redis").iterdir()
+            pasta, = (Path(raiz) / "dados" / "piloto" / "prototipo_redis").iterdir()
             dados = {str(f.relative_to(pasta)): json.loads(f.read_text())
                      for f in pasta.rglob("*.json")}
         return codigo, dados, fake
@@ -195,6 +252,13 @@ class TestRedisPrototipo(unittest.TestCase):
         self.assertEqual(dados["par-2/metricas.json"]["fases"]["medicao"]["p99_ms"], 0.4)
         self.assertEqual(dados["limpeza.json"]["depois"], {"containers": [], "redes": [], "volumes": []})
         configuracao = dados["configuracao_usada.json"]
+        self.assertEqual(configuracao["categoria"], "piloto")
+        self.assertEqual(configuracao["codigo"]["commit"], "abc")
+        self.assertIn("scripts/redis_prototipo.py", configuracao["codigo"]["arquivos_sha256"])
+        self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
+        self.assertIsNotNone(configuracao["baseline_rodada"])
+        self.assertIsNotNone(configuracao["baseline_host"]["recuperacao"])
+        self.assertIs(resumo["suficiencia_amostral_host"]["estado"], True)
         self.assertEqual(configuracao["containers_carga"], 4)
         criacoes = [c for c in fake.chamadas if c[:2] == ("container", "create")]
         self.assertEqual(len(criacoes), 4)
@@ -294,6 +358,45 @@ class TestRedisPrototipo(unittest.TestCase):
                 self.assertIsNone(dados["limpeza.json"]["depois"]["containers"])
                 self.assertIsNone(dados["limpeza.json"]["depois"]["redes"])
                 self.assertIsNone(dados["limpeza.json"]["depois"]["volumes"])
+
+    def test_categoria_oficial_bloqueia_antes_de_consultar_docker(self):
+        fake = DockerSimulado()
+        with tempfile.TemporaryDirectory() as raiz, (
+            patch.object(redis, "RAIZ", Path(raiz))
+        ), patch.object(redis, "ColetorHost") as coletor, patch.object(
+            redis, "docker", fake
+        ), patch.object(redis.RodadaRedis, "pre_voo") as pre_voo, patch.object(
+            redis, "capturar_processos", return_value={}
+        ), patch.object(
+            redis, "capturar_janela", side_effect=capturar_janela_simulada,
+        ), patch.object(
+            redis, "avaliar_suficiencia",
+            return_value={"estado": True, "motivos": [], "amostras": 60},
+        ), patch.object(
+            redis, "avaliar_gate_sessao",
+            return_value={"estado": "nao_calibrado", "motivos": ["limiares não calibrados"]},
+        ), patch.object(
+            redis, "identidade_codigo",
+            return_value={
+                "commit": "abc", "worktree_limpo": True,
+                "arquivos_sha256": {"scripts/redis_prototipo.py": "hash"},
+            },
+        ), patch.object(redis.time, "sleep"):
+            coletor.return_value.parar.return_value = 0
+            codigo = redis.principal([
+                "--ambiente", "L-DVMM", "--n", "1", "--categoria", "oficial",
+            ])
+
+            pre_voo.assert_not_called()
+            self.assertEqual(fake.chamadas, [])
+            pasta, = (Path(raiz) / "dados" / "oficial" / "prototipo_redis").iterdir()
+            configuracao = json.loads((pasta / "configuracao_usada.json").read_text())
+            resultado = json.loads((pasta / "resultado.json").read_text())
+
+        self.assertEqual(codigo, 1)
+        self.assertEqual(configuracao["categoria"], "oficial")
+        self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
+        self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
 
 
 if __name__ == "__main__":

@@ -12,12 +12,25 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from .baseline import (
+    DURACAO_BASELINE_RODADA_S,
+    DURACAO_BASELINE_SESSAO_S,
+    DURACAO_RECUPERACAO_S,
+    avaliar_gate_sessao,
+    avaliar_suficiencia,
+    capturar_janela,
+    capturar_processos,
+    identidade_codigo,
+    pasta_categoria,
+)
 from .host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
 from .orchestrator import avaliar_backend, listar_processos_kvm
 from .redis_cliente import FASES as FASES_CLIENTE
 from .redis_metricas import ler_memtier
 
 RAIZ = Path(__file__).resolve().parent.parent
+REPO_RAIZ = RAIZ
+LIMIARES_BASELINE_SESSAO = None
 CONTEXTO = "desktop-linux"
 IMAGEM_REDIS = "redis:8.2.11-bookworm"
 IMAGEM_CLIENTE = "docker-vmm-memtier:2.5.1"
@@ -166,11 +179,17 @@ class Par:
 
 
 class RodadaRedis:
-    def __init__(self, pasta, tentativa, ambiente, n, imagem_redis, imagem_cliente):
+    def __init__(
+        self, pasta, tentativa, ambiente, n, imagem_redis, imagem_cliente,
+        categoria="piloto", estado_resource_saver="desconhecido",
+    ):
         self.pasta = pasta
         self.tentativa = tentativa
         self.ambiente = ambiente
         self.n = n
+        self.categoria = categoria
+        self.estado_resource_saver = estado_resource_saver
+        self.interrompida = False
         self.referencias = {"redis": imagem_redis, "memtier": imagem_cliente}
         self.rotulo = f"dvmm.redis.tentativa={tentativa}"
         self.rede = f"dvmm-redis-{tentativa}"
@@ -182,10 +201,15 @@ class RodadaRedis:
         self.iniciou_recursos = False
         self.alvos = {}
         self.saidas = {}
+        self.baseline_host = {"baseline_rodada": None, "recuperacao": None}
         for par in self.pares:
             (pasta / f"par-{par.numero}").mkdir()
         self.configuracao = {
-            "tentativa": tentativa, "ambiente": ambiente, "contexto": CONTEXTO, "n": n,
+            "tentativa": tentativa, "categoria": categoria,
+            "ambiente": ambiente, "contexto": CONTEXTO, "n": n,
+            "resource_saver": {
+                "estado": estado_resource_saver, "origem": "declaracao_operador",
+            },
             "containers_carga": 2 * n, "rede_bridge_interna": self.rede,
             "volume_sincronizacao": self.volume, "rotulo": self.rotulo,
             "redis": {"versao": VERSAO_REDIS, "persistencia": False, "chaves": CHAVES,
@@ -200,6 +224,14 @@ class RodadaRedis:
                 "maxima_variacao_offset_vm": LIMITE_OSCILACAO_RELOGIO_MS,
             },
             "referencias_imagens": self.referencias, "uso": "diagnostico_funcional",
+            "codigo": identidade_codigo(
+                REPO_RAIZ,
+                (
+                    "scripts/redis_prototipo.py", "scripts/redis_cliente.py",
+                    "scripts/redis_metricas.py", "scripts/orchestrator.py",
+                    "scripts/host_monitor.py", "scripts/baseline.py",
+                ),
+            ),
         }
         self.salvar_configuracao()
 
@@ -245,8 +277,12 @@ class RodadaRedis:
         self.salvar_configuracao()
 
     def preparar(self):
-        self.iniciou_coletor = True
-        self.coletor.iniciar()
+        self.baseline_host["baseline_rodada"] = capturar_janela(
+            self.coletor, self.pasta, "baseline_rodada", DURACAO_BASELINE_RODADA_S
+        )
+        salvar_json(self.pasta / "baseline_host.json", self.baseline_host)
+        self.configuracao["baseline_rodada"] = self.baseline_host["baseline_rodada"]
+        self.salvar_configuracao()
         time.sleep(PRE_RODADA_S)
         self.evento("inicio_criacao_recursos", detalhe=self.rotulo)
         self.iniciou_recursos = True
@@ -347,6 +383,7 @@ class RodadaRedis:
         self.esperar_arquivos("aquecimento-estado.json")
         self.evento("fim_aquecimento_observado")
         self.registrar_contadores("entre-fases")
+        self.evento("janela_carga_inicio")
         self.liberar("medicao")
         prazo = time.monotonic() + ANTECEDENCIA_S + FASES["medicao"] + 25
         for par in self.pares:
@@ -357,6 +394,7 @@ class RodadaRedis:
             self.saidas[par.numero] = int(espera.stdout)
             self.evento("cliente_encerramento_observado", worker=par.numero,
                         detalhe=f"codigo={self.saidas[par.numero]}")
+        self.evento("janela_carga_fim")
         self.registrar_contadores("depois-medicao")
 
     def recursos_rotulados(self):
@@ -548,12 +586,47 @@ class RodadaRedis:
                 restantes = evidencias["depois"].get(tipo)
                 if restantes:
                     erros.append(f"Recursos da tentativa ainda presentes em {tipo}: {restantes}")
+        if (
+            self.iniciou_coletor
+            and self.baseline_host["baseline_rodada"] is not None
+            and not self.interrompida
+        ):
+            if erros:
+                self.baseline_host["recuperacao"] = {
+                    "estado": "nao_avaliavel",
+                    "motivos": ["limpeza ou inventário de recursos não foi confirmado"],
+                }
+            else:
+                try:
+                    self.baseline_host["recuperacao"] = capturar_janela(
+                        self.coletor, self.pasta, "recuperacao", DURACAO_RECUPERACAO_S
+                    )
+                except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as erro:
+                    erros.append(f"baseline de recuperação: {erro}")
+        self.baseline_host["suficiencia_amostral_host"] = (
+            avaliar_suficiencia(
+                self.pasta, "janela_carga_inicio", "janela_carga_fim"
+            ) if self.iniciou_coletor else {
+                "estado": "nao_avaliavel",
+                "motivos": ["coletor não iniciado"],
+                "amostras": 0,
+            }
+        )
         evidencias["recursos_criacao_iniciada"] = self.iniciou_recursos
         evidencias["coletor_codigo"] = (tentar("encerrar coletor", self.coletor.parar)
                                         if self.iniciou_coletor else None)
         if self.iniciou_coletor and evidencias["coletor_codigo"] != 0:
             erros.append("Coletor não encerrou com código 0.")
-        salvar_json(self.pasta / "limpeza.json", evidencias)
+        try:
+            salvar_json(self.pasta / "baseline_host.json", self.baseline_host)
+            self.configuracao["baseline_host"] = self.baseline_host
+            self.salvar_configuracao()
+        except OSError as erro:
+            erros.append(f"salvar artefatos do coletor: {erro}")
+        try:
+            salvar_json(self.pasta / "limpeza.json", evidencias)
+        except OSError as erro:
+            erros.append(f"salvar limpeza.json: {erro}")
         return erros
 
     def auditar(self):
@@ -614,26 +687,68 @@ def principal(argv=None):
     parser.add_argument("--n", type=int, default=1, choices=(1, 2, 4))
     parser.add_argument("--imagem-redis", default=IMAGEM_REDIS)
     parser.add_argument("--imagem-cliente", default=IMAGEM_CLIENTE)
+    parser.add_argument("--categoria", choices=("piloto", "oficial"), default="piloto")
+    parser.add_argument(
+        "--resource-saver",
+        choices=("ativo", "inativo", "desconhecido"),
+        default="desconhecido",
+        help="estado declarado pelo operador no início da sessão",
+    )
     args = parser.parse_args(argv)
     tentativa = uuid4().hex
     data = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    pasta = RAIZ / "dados" / "prototipo_redis" / f"{data}_{tentativa}"
+    pasta = pasta_categoria(RAIZ, args.categoria, "prototipo_redis") / f"{data}_{tentativa}"
     pasta.mkdir(parents=True)
-    rodada = RodadaRedis(pasta, tentativa, args.ambiente, args.n, args.imagem_redis, args.imagem_cliente)
+    rodada = RodadaRedis(
+        pasta, tentativa, args.ambiente, args.n, args.imagem_redis, args.imagem_cliente,
+        args.categoria, args.resource_saver,
+    )
 
     def interromper(numero, _):
         raise Interrupcao(numero)
 
     sinais = (signal.SIGINT, signal.SIGTERM)
     anteriores = {sinal: signal.signal(sinal, interromper) for sinal in sinais}
-    resumo = {"tentativa": tentativa, "janela_validada_funcionalmente": False}
+    resumo = {
+        "tentativa": tentativa, "categoria": args.categoria,
+        "janela_validada_funcionalmente": False,
+    }
     codigo = 0
     print(f"Arquivos da tentativa em {pasta}", flush=True)
     try:
+        rodada.iniciou_coletor = True
+        rodada.coletor.iniciar()
+        processos = {"inicio": capturar_processos()}
+        janela_baseline = capturar_janela(
+            rodada.coletor, pasta, "baseline_sessao", DURACAO_BASELINE_SESSAO_S
+        )
+        processos["fim"] = capturar_processos()
+        suficiencia = avaliar_suficiencia(
+            pasta, "baseline_sessao_inicio", "baseline_sessao_fim"
+        )
+        gate = avaliar_gate_sessao(
+            janela_baseline["resumo"], suficiencia, args.resource_saver,
+            LIMIARES_BASELINE_SESSAO,
+        )
+        salvar_json(pasta / "baseline_sessao.json", {
+            "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,
+            "resource_saver": rodada.configuracao["resource_saver"],
+            "processos_top15": processos,
+            "resumo": janela_baseline["resumo"],
+            "suficiencia_amostral_host": suficiencia,
+            "gate": gate,
+        })
+        rodada.configuracao["gate_baseline_sessao"] = gate
+        rodada.salvar_configuracao()
+        if args.categoria == "oficial" and gate["estado"] != "aprovado":
+            resumo["status"] = "bloqueado_por_gate_baseline"
+            resumo["gate_baseline_sessao"] = gate
+            raise RuntimeError(f"Gate de baseline oficial: {gate['estado']}.")
         rodada.pre_voo()
         rodada.preparar()
         rodada.executar_fases()
     except KeyboardInterrupt as erro:
+        rodada.interrompida = True
         numero = getattr(erro, "sinal", signal.SIGINT)
         resumo["interrupcao"] = signal.Signals(numero).name
         codigo = 128 + numero
@@ -659,6 +774,10 @@ def principal(argv=None):
             resumo["erro_validacao"] = str(erro)
             codigo = 1
     resumo["codigos_clientes"] = rodada.saidas
+    resumo["suficiencia_amostral_host"] = rodada.baseline_host.get(
+        "suficiencia_amostral_host",
+        {"estado": "nao_avaliavel", "motivos": ["janela de carga indisponível"], "amostras": 0},
+    )
     resumo["codigo"] = codigo or int(bool(resumo["erros_limpeza"]))
     salvar_json(pasta / "resultado.json", resumo)
     print(f"Tentativa {tentativa}: código {resumo['codigo']}. Consulte resultado.json e limpeza.json.")

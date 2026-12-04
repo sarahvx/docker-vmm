@@ -25,6 +25,7 @@ v0.5a: registra CPU, RAM e swap do hospedeiro em uma serie separada.
 Seus resultados servem apenas para validar a automacao, NAO para o artigo.
 """
 
+import argparse
 import csv
 import json
 import os
@@ -38,11 +39,33 @@ from pathlib import Path
 from uuid import uuid4
 
 if __package__:
+    from .baseline import (
+        DURACAO_BASELINE_RODADA_S,
+        DURACAO_BASELINE_SESSAO_S,
+        DURACAO_RECUPERACAO_S,
+        avaliar_gate_sessao,
+        avaliar_suficiencia,
+        capturar_janela,
+        capturar_processos,
+        identidade_codigo,
+        pasta_categoria,
+    )
     from .host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
 else:
+    from baseline import (
+        DURACAO_BASELINE_RODADA_S,
+        DURACAO_BASELINE_SESSAO_S,
+        DURACAO_RECUPERACAO_S,
+        avaliar_gate_sessao,
+        avaliar_suficiencia,
+        capturar_janela,
+        capturar_processos,
+        identidade_codigo,
+        pasta_categoria,
+    )
     from host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
 
-VERSAO = "0.5a"
+VERSAO = "0.6"
 
 
 # ====== CONFIGURACOES: ALTERE SOMENTE ESTA PARTE ======
@@ -69,11 +92,19 @@ LIMITE_PRONTOS_BASE_S = 60  # esperar os containers chegarem (soma 2 s por conta
 FERRAMENTAS_IMAGEM = ("flock", "sysbench", "date", "sleep", "touch", "ls", "wc", "test")
 
 RAIZ = Path(__file__).resolve().parent.parent
+REPO_RAIZ = RAIZ
+LIMIARES_BASELINE_SESSAO = None
 COLUNAS = ["rodada", "containers_na_rodada", "repeticao", "container",
            "status", "codigo_saida", "eventos_por_segundo_diagnostico",
            "total_eventos", "tempo_sysbench_s", "quantidade_relatorios",
            "t_inicio_vm_epoch", "relatorios_janela", "eps_medio_janela",
            "intervalos_ausentes", "intervalos_duplicados"]
+
+
+def salvar_json(caminho, dados):
+    Path(caminho).write_text(
+        json.dumps(dados, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 
 def executar_docker(*argumentos, limite=60, verificar=True):
@@ -368,9 +399,19 @@ def testar_rodada(n, repeticao, pasta, escritor):
     criados = []
     falhas = 0
     coletor = ColetorHost(pasta_rodada, id_rodada)
+    coletor_iniciado = False
+    baseline_host = {
+        "baseline_rodada": None,
+        "recuperacao": None,
+    }
 
     try:
         coletor.iniciar()
+        coletor_iniciado = True
+        baseline_host["baseline_rodada"] = capturar_janela(
+            coletor, pasta_rodada, "baseline_rodada", DURACAO_BASELINE_RODADA_S
+        )
+        salvar_json(pasta_rodada / "baseline_host.json", baseline_host)
         time.sleep(PRE_RODADA_S)
         coletor.registrar("inicio_criacao_recursos", detalhe=f"{rotulo} {nome_guarda} {volume}")
         executar_docker("volume", "create", "--label", rotulo, volume)
@@ -407,6 +448,7 @@ def testar_rodada(n, repeticao, pasta, escritor):
         esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
                     f"os {n} containers chegarem na barreira")
         print(f"  Todos os {n} na barreira. Soltando...", flush=True)
+        coletor.registrar("janela_carga_inicio")
         antes = (time.time_ns(), time.monotonic_ns())
         try:
             executar_docker("kill", nome_guarda)
@@ -415,10 +457,11 @@ def testar_rodada(n, repeticao, pasta, escritor):
             coletor.registrar("inicio_liberacao_barreira", timestamp=antes)
             coletor.registrar("fim_comando_liberacao_barreira", timestamp=depois)
 
-        inicios, parsed = [], []
+        esperas = []
         for indice, cid in criados:
             espera = executar_docker("wait", cid, limite=DURACAO + 120,
                                      verificar=False)
+            esperas.append((indice, cid, espera))
             codigo = None
             if espera.returncode == 0:
                 try:
@@ -427,6 +470,16 @@ def testar_rodada(n, repeticao, pasta, escritor):
                     pass
             evento = "worker_encerramento_observado" if codigo is not None else "worker_wait_falhou"
             coletor.registrar(evento, worker=indice, detalhe=f"codigo={codigo}")
+
+        coletor.registrar("janela_carga_fim")
+        inicios, parsed = [], []
+        for indice, cid, espera in esperas:
+            codigo = None
+            if espera.returncode == 0:
+                try:
+                    codigo = int(espera.stdout.strip())
+                except ValueError:
+                    pass
             logs = executar_docker("logs", cid, verificar=False)
             (pasta_rodada / f"container_{indice:03d}.log").write_text(
                 logs.stdout + logs.stderr, encoding="utf-8")
@@ -505,26 +558,71 @@ def testar_rodada(n, repeticao, pasta, escritor):
         salvar_erro_parcial(pasta_rodada, f"falha: {type(exc).__name__}: {exc}", criados)
         raise
     finally:
-        # Erros secundários são reportados sem substituir uma interrupção em curso.
         interrupcao_em_curso = isinstance(sys.exc_info()[1], KeyboardInterrupt)
+        limpeza_ok = False
+        codigo_coletor = None
+        erro_limpeza = None
+        erro_recuperacao = None
+        erro_coletor = None
         try:
-            codigo_coletor = coletor.parar()
-            if codigo_coletor != 0:
-                (pasta_rodada / "falha_coletor.txt").write_text(
-                    f"Coletor encerrou com código {codigo_coletor}. Consulte estado_coletor.json.\n",
-                    encoding="utf-8")
-        except Exception as exc:
-            if not interrupcao_em_curso:
-                raise
-            print(f"  AVISO: falha ao parar o coletor após interrupção: {exc}", flush=True)
-        finally:
-            interrompeu_coletor = isinstance(sys.exc_info()[1], KeyboardInterrupt)
             try:
                 limpeza_ok = limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada)
             except Exception as exc:
-                if not (interrupcao_em_curso or interrompeu_coletor):
+                erro_limpeza = exc
+                if interrupcao_em_curso:
+                    print(f"  AVISO: falha na limpeza Docker após interrupção: {exc}", flush=True)
+            if not interrupcao_em_curso and limpeza_ok and coletor_iniciado:
+                try:
+                    baseline_host["recuperacao"] = capturar_janela(
+                        coletor, pasta_rodada, "recuperacao", DURACAO_RECUPERACAO_S
+                    )
+                except Exception as exc:
+                    erro_recuperacao = exc
+        finally:
+            try:
+                codigo_coletor = coletor.parar()
+            except KeyboardInterrupt:
+                if erro_limpeza:
+                    print(f"  AVISO: falha na limpeza Docker antes da interrupção: {erro_limpeza}",
+                          flush=True)
+                raise
+            except Exception as exc:
+                erro_coletor = exc
+                if interrupcao_em_curso:
+                    print(f"  AVISO: falha ao parar o coletor após interrupção: {exc}", flush=True)
+            if codigo_coletor not in (None, 0):
+                (pasta_rodada / "falha_coletor.txt").write_text(
+                    f"Coletor encerrou com código {codigo_coletor}. Consulte estado_coletor.json.\n",
+                    encoding="utf-8")
+            try:
+                baseline_host["suficiencia_amostral_host"] = avaliar_suficiencia(
+                    pasta_rodada, "janela_carga_inicio", "janela_carga_fim"
+                ) if coletor_iniciado else {
+                    "estado": "nao_avaliavel",
+                    "motivos": ["coletor não iniciado"],
+                    "amostras": 0,
+                }
+                salvar_json(pasta_rodada / "baseline_host.json", baseline_host)
+                sincronizacao = pasta_rodada / "sincronizacao.json"
+                if sincronizacao.exists():
+                    dados_sincronizacao = json.loads(sincronizacao.read_text(encoding="utf-8"))
+                    dados_sincronizacao["suficiencia_amostral_host"] = (
+                        baseline_host["suficiencia_amostral_host"]
+                    )
+                    salvar_json(sincronizacao, dados_sincronizacao)
+            except Exception as exc:
+                if interrupcao_em_curso:
+                    print(f"  AVISO: falha ao salvar qualidade do host após interrupção: {exc}",
+                          flush=True)
+                else:
                     raise
-                print(f"  AVISO: falha na limpeza Docker após interrupção: {exc}", flush=True)
+        if not interrupcao_em_curso:
+            if erro_limpeza:
+                raise erro_limpeza
+            if erro_recuperacao:
+                raise erro_recuperacao
+            if erro_coletor:
+                raise erro_coletor
     if not limpeza_ok:
         raise RuntimeError(f"Limpeza não confirmada na rodada {id_rodada}: veja limpeza_pendente.txt")
     if codigo_coletor != 0:
@@ -532,7 +630,7 @@ def testar_rodada(n, repeticao, pasta, escritor):
     return falhas
 
 
-def main():
+def main(categoria="piloto", estado_resource_saver="desconhecido"):
     """Roda todas as rodadas. Devolve o total de containers com falha."""
     # Guardas propositalmente conservadoras: esta nao e a campanha final.
     if (not NIVEIS or min(NIVEIS) < 1 or max(NIVEIS) > 4 or
@@ -540,10 +638,15 @@ def main():
             or DURACAO > 120 or AQUECIMENTO >= FIM_JANELA):
         raise ValueError("Teste funcional: N=1..4, reps=1..3 e DURACAO >=71, ate 120 s.")
 
-    pasta = RAIZ / "dados" / "testes_basicos" / (
+    raiz_dados = pasta_categoria(RAIZ, categoria, "testes_basicos")
+    pasta = raiz_dados / (
         datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6])
     pasta.mkdir(parents=True)
     parametros = {"versao_orquestrador": VERSAO, "ambiente_declarado": AMBIENTE,
+                  "categoria": categoria,
+                  "resource_saver": {
+                      "estado": estado_resource_saver, "origem": "declaracao_operador",
+                  },
                   "imagem": IMAGEM, "niveis": NIVEIS, "repeticoes": REPETICOES,
                   "duracao_s": DURACAO, "aquecimento_s": AQUECIMENTO,
                   "janela_relatorios": [AQUECIMENTO + 1, FIM_JANELA],
@@ -551,7 +654,57 @@ def main():
                   "limite_primos": LIMITE_PRIMOS,
                   "sincronizacao": "barreira com flock: guarda tranca, containers esperam, docker kill solta",
                   "data_utc": datetime.now(timezone.utc).isoformat(),
-                  "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO"}
+                  "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO",
+                  "codigo": identidade_codigo(
+                      REPO_RAIZ,
+                      ("scripts/orchestrator.py", "scripts/host_monitor.py", "scripts/baseline.py"),
+                  )}
+    salvar_json(pasta / "configuracao_usada.json", parametros)
+    coletor_sessao = ColetorHost(pasta, "baseline_sessao")
+    processos = {}
+    try:
+        coletor_sessao.iniciar()
+        processos["inicio"] = capturar_processos()
+        janela_baseline = capturar_janela(
+            coletor_sessao, pasta, "baseline_sessao", DURACAO_BASELINE_SESSAO_S
+        )
+        processos["fim"] = capturar_processos()
+    except Exception as erro:
+        (pasta / "erro_baseline.txt").write_text(
+            f"{type(erro).__name__}: {erro}\n", encoding="utf-8"
+        )
+        raise
+    finally:
+        codigo_coletor_sessao = coletor_sessao.parar()
+    if codigo_coletor_sessao != 0:
+        raise RuntimeError(f"Coletor do baseline de sessão encerrou com código {codigo_coletor_sessao}.")
+
+    suf_baseline = janela_baseline["suficiencia"]
+    gate = avaliar_gate_sessao(
+        janela_baseline["resumo"], suf_baseline, estado_resource_saver,
+        LIMIARES_BASELINE_SESSAO,
+    )
+    baseline_sessao = {
+        "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,
+        "resource_saver": parametros["resource_saver"],
+        "processos_top15": processos,
+        "resumo": janela_baseline["resumo"],
+        "suficiencia_amostral_host": suf_baseline,
+        "gate": gate,
+    }
+    salvar_json(pasta / "baseline_sessao.json", baseline_sessao)
+    parametros["gate_baseline_sessao"] = gate
+    salvar_json(pasta / "configuracao_usada.json", parametros)
+    if categoria == "oficial" and gate["estado"] != "aprovado":
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "bloqueado_por_gate_baseline",
+            "categoria": categoria,
+            "gate_baseline_sessao": gate,
+        })
+        print(f"Sessão oficial bloqueada pelo gate de baseline: {gate['estado']}.")
+        return 1
+
     try:
         parametros["ambiente"] = conferir_ambiente()
         parametros["monitoramento_host"] = configuracao_host()
@@ -561,8 +714,7 @@ def main():
     except Exception as erro:
         (pasta / "erro_preflight.txt").write_text(str(erro), encoding="utf-8")
         raise
-    (pasta / "configuracao_usada.json").write_text(
-        json.dumps(parametros, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    salvar_json(pasta / "configuracao_usada.json", parametros)
 
     total_falhas = 0
     with (pasta / "resultados.csv").open("w", newline="", encoding="utf-8") as f:
@@ -598,15 +750,25 @@ def registrar_interrupcao(pasta, erro):
         print(f"  AVISO: falha ao registrar interrupção da sessão: {exc}", flush=True)
 
 
-def principal():
+def principal(argv=None):
     """Chama main() e traduz o resultado em codigo de saida (0 = tudo ok, 1 = problema)."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--categoria", choices=("piloto", "oficial"), default="piloto")
+    parser.add_argument(
+        "--resource-saver",
+        choices=("ativo", "inativo", "desconhecido"),
+        default="desconhecido",
+        help="estado declarado pelo operador no início da sessão",
+    )
+    args = parser.parse_args(argv or [])
+
     def interromper(numero, _):
         raise TerminoSolicitado() if numero == signal.SIGTERM else KeyboardInterrupt()
 
     sinais = (signal.SIGTERM, signal.SIGINT)
     anteriores = {s: signal.signal(s, interromper) for s in sinais}
     try:
-        falhas_totais = main()
+        falhas_totais = main(args.categoria, args.resource_saver)
     except KeyboardInterrupt as erro:
         term = isinstance(erro, TerminoSolicitado)
         print(f"\nINTERROMPIDO: {'SIGTERM' if term else 'Ctrl+C'}. Confira containers e volumes.")
@@ -621,4 +783,4 @@ def principal():
 
 
 if __name__ == "__main__":
-    raise SystemExit(principal())
+    raise SystemExit(principal(sys.argv[1:]))
