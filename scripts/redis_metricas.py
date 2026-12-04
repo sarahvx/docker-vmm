@@ -39,6 +39,16 @@ def _numero(pai, campo):
     return valor
 
 
+def _percentil(latencias, percentil):
+    chaves = (f"{percentil}.00", f"{percentil}.000")
+    presentes = [chave for chave in chaves if chave in latencias]
+    if not presentes:
+        raise ValueError(f"{percentil} ausente; esperada uma chave entre {chaves}")
+    if len(presentes) != 1:
+        raise ValueError(f"{percentil} ambíguo; presentes as grafias {presentes}")
+    return _numero(latencias, presentes[0])
+
+
 def ler_memtier(texto, duracao_nominal_s):
     """Lê métricas da única execução GET em tempo fixo (formato 2).
 
@@ -88,9 +98,9 @@ def ler_memtier(texto, duracao_nominal_s):
         raise ValueError("A taxa de operações GET deve ser positiva")
 
     latencias = _objeto(gets, "Percentile Latencies")
-    p50 = _numero(latencias, "p50.000")
-    p95 = _numero(latencias, "p95.000")
-    p99 = _numero(latencias, "p99.000")
+    p50 = _percentil(latencias, "p50")
+    p95 = _percentil(latencias, "p95")
+    p99 = _percentil(latencias, "p99")
     if not p50 <= p95 <= p99:
         raise ValueError("Percentis de latência GET em ordem inválida")
 

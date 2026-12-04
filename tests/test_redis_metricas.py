@@ -49,6 +49,35 @@ class TesteMetricasRedis(unittest.TestCase):
             "p99_ms": 0.5,
         })
 
+    def test_aceita_grafia_real_de_duas_casas_decimais(self):
+        dados = relatorio()
+        latencias = dados["ALL STATS"]["Gets"]["Percentile Latencies"]
+        for percentil in (50, 95, 99):
+            latencias[f"p{percentil}.00"] = latencias.pop(f"p{percentil}.000")
+
+        metricas = ler_memtier(json.dumps(dados), 60)
+
+        self.assertEqual(
+            (metricas["p50_ms"], metricas["p95_ms"], metricas["p99_ms"]),
+            (0.1, 0.2, 0.5),
+        )
+
+    def test_rejeita_percentil_com_duas_grafias(self):
+        dados = relatorio()
+        latencias = dados["ALL STATS"]["Gets"]["Percentile Latencies"]
+        latencias["p50.00"] = latencias["p50.000"]
+        with self.assertRaisesRegex(ValueError, "p50 ambíguo"):
+            ler_memtier(json.dumps(dados), 60)
+
+    def test_rejeita_duas_grafias_com_valores_diferentes(self):
+        dados = relatorio()
+        latencias = dados["ALL STATS"]["Gets"]["Percentile Latencies"]
+        latencias["p50.00"] = 0.11
+        latencias["p50.000"] = 0.10
+
+        with self.assertRaisesRegex(ValueError, "p50 ambíguo"):
+            ler_memtier(json.dumps(dados), 60)
+
     def test_rejeita_documento_incompleto_ou_ambiguo(self):
         original = json.dumps(relatorio())
         casos = (
@@ -107,7 +136,7 @@ class TesteMetricasRedis(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ordem inválida"):
             ler_memtier(json.dumps(dados), 60)
         del latencias["p95.000"]
-        with self.assertRaisesRegex(ValueError, "p95.000"):
+        with self.assertRaisesRegex(ValueError, "p95 ausente"):
             ler_memtier(json.dumps(dados), 60)
         texto = json.dumps(relatorio()).replace('"p99.000": 0.5', '"p99.000": 1e999')
         with self.assertRaisesRegex(ValueError, "p99.000"):
