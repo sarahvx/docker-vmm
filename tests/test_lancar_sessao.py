@@ -1,0 +1,99 @@
+"""Teste mock do launcher desacoplado, sem Docker."""
+
+import os
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+LAUNCHER = RAIZ / "scripts" / "lancar_sessao.sh"
+
+
+class TesteLauncherSessao(unittest.TestCase):
+    def executar_launcher(self, conteudo_python):
+        temporario = tempfile.TemporaryDirectory()
+        raiz = Path(temporario.name)
+        binarios = raiz / "bin"
+        binarios.mkdir()
+        captura = raiz / "captura.txt"
+        (binarios / "python3").write_text(
+            "#!/usr/bin/env bash\n" + conteudo_python, encoding="utf-8"
+        )
+        (binarios / "systemd-inhibit").write_text(
+            "#!/usr/bin/env bash\n"
+            "printf '%s\\n' \"$@\" > \"$DVMM_CAPTURE.inhibit\"\n"
+            "shift 2\n"
+            "exec \"$@\"\n",
+            encoding="utf-8",
+        )
+        (binarios / "python3").chmod(0o755)
+        (binarios / "systemd-inhibit").chmod(0o755)
+        ambiente = os.environ.copy()
+        ambiente["PATH"] = f"{binarios}:{ambiente['PATH']}"
+        ambiente["DVMM_CAPTURE"] = str(captura)
+        processo = subprocess.run(
+            [str(LAUNCHER), "--categoria", "piloto"],
+            cwd=raiz, env=ambiente, capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(processo.returncode, 0, processo.stderr)
+        pid = int(next(
+            linha.split(":", 1)[1]
+            for linha in processo.stdout.splitlines()
+            if linha.startswith("PID:")
+        ))
+        return temporario, raiz, captura, pid, processo.stdout
+
+    def test_inicia_com_inhibit_args_e_registra_pid_e_comandos(self):
+        temporario, raiz, captura, pid, saida = self.executar_launcher(
+            'printf "%s\\n" "$@" > "$DVMM_CAPTURE.python"\n'
+        )
+        try:
+            inhibit = raiz / "captura.txt.inhibit"
+            python_args = raiz / "captura.txt.python"
+            limite = time.monotonic() + 5
+            while time.monotonic() < limite and not python_args.exists():
+                time.sleep(0.02)
+            self.assertTrue(python_args.exists())
+            self.assertEqual(
+                inhibit.read_text().splitlines()[:2],
+                ["--what=sleep:idle:handle-lid-switch", "--why=dvmm sessao"],
+            )
+            args = python_args.read_text().splitlines()
+            self.assertEqual(args[0], str(RAIZ / "scripts" / "orchestrator.py"))
+            self.assertEqual(args[1:], ["--categoria", "piloto"])
+            self.assertIn(f"kill -INT {pid}", saida)
+            self.assertEqual(len(list(raiz.glob("lancamento_*.log"))), 1)
+        finally:
+            try:
+                os.kill(pid, signal.SIGINT)
+            except ProcessLookupError:
+                pass
+            temporario.cleanup()
+
+    def test_ctrl_c_no_pid_impresso_encaminha_sinal_ao_processo(self):
+        temporario, raiz, captura, pid, _ = self.executar_launcher(
+            "trap 'printf interrupted > \"$DVMM_CAPTURE.signal\"; exit 0' INT\n"
+            "while :; do sleep 0.1; done\n"
+        )
+        try:
+            limite = time.monotonic() + 5
+            while time.monotonic() < limite and not Path(
+                f"{captura}.inhibit"
+            ).exists():
+                time.sleep(0.02)
+            sinal = raiz / "captura.txt.signal"
+            os.kill(pid, signal.SIGINT)
+            limite = time.monotonic() + 5
+            while time.monotonic() < limite and not sinal.exists():
+                time.sleep(0.02)
+            self.assertTrue(sinal.exists(), "o SIGINT não chegou ao processo supervisionado")
+        finally:
+            try:
+                os.kill(pid, signal.SIGINT)
+            except ProcessLookupError:
+                pass
+            temporario.cleanup()
+
