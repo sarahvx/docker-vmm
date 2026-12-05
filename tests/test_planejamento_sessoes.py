@@ -63,4 +63,3 @@ class TesteSorteioSessoes(unittest.TestCase):
                 destino.with_suffix(".json.sha256").read_text().split()[0],
                 sha256,
             )
-

@@ -95,4 +95,3 @@ class TesteLauncherSessao(unittest.TestCase):
             except ProcessLookupError:
                 pass
             temporario.cleanup()
-
