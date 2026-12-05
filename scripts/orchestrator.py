@@ -237,6 +237,45 @@ def _parsear_processos_ps(saida, *, rss=False):
     return {"processos": processos, "linhas_invalidas": invalidas}
 
 
+def _parsear_processos_hipervisores(saida):
+    padrao_registro = re.compile(
+        r"(?:VBox|VirtualBox|qemu|virt-manager|libvirt|vagrant|gnome-boxes)",
+        re.IGNORECASE,
+    )
+    executaveis_virtualbox = {
+        "vboxheadless", "virtualboxvm", "virtualbox", "vboxsvc",
+    }
+    processos = []
+    invalidas = []
+    for linha in saida.splitlines():
+        campos = linha.split(None, 7)
+        if len(campos) != 8:
+            invalidas.append(linha)
+            continue
+        try:
+            pid = int(campos[0])
+            ppid = int(campos[1])
+        except ValueError:
+            invalidas.append(linha)
+            continue
+        comando = campos[7].strip()
+        if ppid == 2 or not comando or (
+            comando.startswith("[") and comando.endswith("]")
+        ):
+            continue
+        if not padrao_registro.search(comando):
+            continue
+        executavel = comando.split(None, 1)[0].rsplit("/", 1)[-1]
+        processos.append({
+            "pid": pid,
+            "ppid": ppid,
+            "inicio": " ".join(campos[2:7]),
+            "comando": comando,
+            "virtualbox_usuario": executavel.casefold() in executaveis_virtualbox,
+        })
+    return {"processos": processos, "linhas_invalidas": invalidas}
+
+
 def _parsear_top15_rss(saida):
     resultado = _parsear_processos_ps(saida, rss=True)
     resultado["processos"] = resultado["processos"][:15]
@@ -266,23 +305,38 @@ def _inicio_rodada_para_journal(pasta_rodada):
 def capturar_ambiente_host(inicio_rodada=None, erro_inicio_rodada=None):
     """Registra evidências somente leitura do host sem consultar Docker."""
     capturado_utc = datetime.now(timezone.utc).isoformat()
-    modulos = _item_ambiente(
-        ["cat", "/proc/modules"],
-        lambda saida: [
+
+    def resumir_modulos(saida):
+        linhas = [
             linha for linha in saida.splitlines()
             if re.search(r"kvm|vbox", linha, re.IGNORECASE)
-        ],
+        ]
+        kvm_intel = next(
+            (linha for linha in linhas if linha.split()[:1] == ["kvm_intel"]),
+            None,
+        )
+        if kvm_intel is None:
+            registro_kvm = {"linha": None, "contagem_uso": None}
+        else:
+            campos = kvm_intel.split()
+            try:
+                contagem = int(campos[2])
+            except (IndexError, ValueError):
+                contagem = None
+            registro_kvm = {"linha": kvm_intel, "contagem_uso": contagem}
+        return {"linhas_kvm_vbox": linhas, "kvm_intel": registro_kvm}
+
+    modulos = _item_ambiente(
+        ["cat", "/proc/modules"],
+        resumir_modulos,
     )
     processos = _item_ambiente(
-        ["ps", "-eo", "pid=,lstart=,args="],
-        lambda saida: _parsear_processos_ps(saida),
+        ["ps", "-eo", "pid=,ppid=,lstart=,args="],
+        _parsear_processos_hipervisores,
     )
     if processos["estado"] == "ok":
         processos_validos = processos["valor"]["processos"]
-        encontrado = any(
-            re.search(r"vbox|virtualbox", p["comando"], re.IGNORECASE)
-            for p in processos_validos
-        )
+        encontrado = any(p["virtualbox_usuario"] for p in processos_validos)
         concorrente = (
             True if encontrado
             else False if not processos["valor"]["linhas_invalidas"]
@@ -334,6 +388,14 @@ def capturar_ambiente_host(inicio_rodada=None, erro_inicio_rodada=None):
         "top15_rss": topo_rss,
         "docker_desktop_dpkg": _item_ambiente(
             ["dpkg-query", "-W", "-f=${Version}", "docker-desktop"],
+            lambda saida: saida.strip(),
+        ),
+        "virtualbox_7_2_dpkg": _item_ambiente(
+            ["dpkg-query", "-W", "-f=${Version}", "virtualbox-7.2"],
+            lambda saida: saida.strip(),
+        ),
+        "qemu_system_x86_dpkg": _item_ambiente(
+            ["dpkg-query", "-W", "-f=${Version}", "qemu-system-x86"],
             lambda saida: saida.strip(),
         ),
         "hipervisor_concorrente_detectado": concorrente,
@@ -1473,6 +1535,27 @@ def main(
         return 1
 
     ambiente_pre_sessao = capturar_ambiente_host()
+    parametros["ambiente_pre_sessao"] = ambiente_pre_sessao
+    salvar_json(pasta / "configuracao_usada.json", parametros)
+    if (
+        categoria == "oficial"
+        and ambiente_pre_sessao["hipervisor_concorrente_detectado"] is True
+    ):
+        motivo = (
+            "Modo oficial bloqueado: há um processo de usuário do VirtualBox "
+            "em execução no host."
+        )
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "bloqueado_hipervisor_concorrente",
+            "categoria": categoria,
+            "etapa": "ambiente_pre_sessao",
+            "motivo": motivo,
+            "ambiente_pre_sessao": ambiente_pre_sessao,
+        })
+        print(motivo)
+        return 1
+
     coletor_sessao = ColetorHost(pasta, "baseline_sessao")
     processos = {}
     try:

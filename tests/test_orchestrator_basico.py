@@ -203,7 +203,7 @@ class TesteComandoDocker(unittest.TestCase):
 
 
 class TesteAmbienteHost(unittest.TestCase):
-    def test_snapshot_registra_modulos_processos_rss_e_permissao_journal(self):
+    def capturar_snapshot_simulado(self, processos):
         chamadas = []
 
         def simular(comando, **kwargs):
@@ -212,15 +212,11 @@ class TesteAmbienteHost(unittest.TestCase):
                 raise TimeoutExpired(comando, 5)
             if comando == ["cat", "/proc/modules"]:
                 return CompletedProcess(
-                    comando, 0, "kvm_intel 1 0\nvboxdrv 2 0\nsnd 3 0\n", ""
-                )
-            if comando == ["ps", "-eo", "pid=,lstart=,args="]:
-                return CompletedProcess(
                     comando, 0,
-                    "123 Mon Dec 5 10:00:00 2026 /usr/lib/virtualbox/VBoxSVC\n"
-                    "456 Mon Dec 5 10:01:00 2026 /usr/bin/qemu-system-x86_64\n",
-                    "",
+                    "kvm_intel 1 4 kvm\nvboxdrv 2 0\nsnd 3 0\n", "",
                 )
+            if comando == ["ps", "-eo", "pid=,ppid=,lstart=,args="]:
+                return CompletedProcess(comando, 0, processos, "")
             if comando == ["uptime", "-s"]:
                 return CompletedProcess(comando, 0, "2026-12-05 08:00:00\n", "")
             if comando == ["swapon", "--show"]:
@@ -239,6 +235,14 @@ class TesteAmbienteHost(unittest.TestCase):
                 "dpkg-query", "-W", "-f=${Version}", "docker-desktop",
             ]:
                 return CompletedProcess(comando, 0, "4.40.0\n", "")
+            if comando == [
+                "dpkg-query", "-W", "-f=${Version}", "virtualbox-7.2",
+            ]:
+                return CompletedProcess(comando, 0, "7.2.22\n", "")
+            if comando == [
+                "dpkg-query", "-W", "-f=${Version}", "qemu-system-x86",
+            ]:
+                return CompletedProcess(comando, 0, "1:9.2.0\n", "")
             if comando[:3] == ["journalctl", "-k", "--since"]:
                 return CompletedProcess(
                     comando, 1, "",
@@ -251,12 +255,23 @@ class TesteAmbienteHost(unittest.TestCase):
             redirect_stdout(io.StringIO()) as terminal,
         ):
             ambiente = o.capturar_ambiente_host("2026-12-05T10:00:00-03:00")
+        return ambiente, chamadas, terminal.getvalue()
 
+    def test_snapshot_registra_modulos_processos_rss_e_permissao_journal(self):
+        linhas_processos = (
+            "123 1 Mon Dec 5 10:00:00 2026 /usr/lib/virtualbox/VBoxSVC\n"
+            "456 1 Mon Dec 5 10:01:00 2026 /usr/bin/qemu-system-x86_64\n"
+        )
+        ambiente, chamadas, terminal = self.capturar_snapshot_simulado(linhas_processos)
         self.assertIn("T", ambiente["capturado_utc"])
         self.assertEqual(ambiente["uname_r"]["estado"], "expirado")
-        self.assertEqual(ambiente["modulos_kvm_vbox"]["valor"], [
-            "kvm_intel 1 0", "vboxdrv 2 0",
+        modulos = ambiente["modulos_kvm_vbox"]["valor"]
+        self.assertEqual(modulos["linhas_kvm_vbox"], [
+            "kvm_intel 1 4 kvm", "vboxdrv 2 0",
         ])
+        self.assertEqual(modulos["kvm_intel"], {
+            "linha": "kvm_intel 1 4 kvm", "contagem_uso": 4,
+        })
         self.assertEqual(
             ambiente["processos_hipervisores"]["valor"]["processos"][0]["pid"], 123
         )
@@ -264,15 +279,60 @@ class TesteAmbienteHost(unittest.TestCase):
             ambiente["top15_rss"]["valor"]["processos"][0]["rss_kib"], 2048
         )
         self.assertEqual(ambiente["docker_desktop_dpkg"]["valor"], "4.40.0")
+        self.assertEqual(ambiente["virtualbox_7_2_dpkg"]["valor"], "7.2.22")
+        self.assertEqual(ambiente["qemu_system_x86_dpkg"]["valor"], "1:9.2.0")
         self.assertTrue(ambiente["hipervisor_concorrente_detectado"])
         self.assertEqual(ambiente["journalctl_kernel"]["estado"], "sem permissao")
-        self.assertIn("VirtualBox detectado", terminal.getvalue())
+        self.assertIn("VirtualBox detectado", terminal)
         self.assertIn(
             ["journalctl", "-k", "--since", "2026-12-05T10:00:00-03:00"],
             [comando for comando, _ in chamadas],
         )
         self.assertTrue(all(timeout in (5, 10) for _, timeout in chamadas))
         self.assertFalse(any(comando[0] == "docker" for comando, _ in chamadas))
+
+    def test_threads_kernel_vbox_exatas_nao_sao_processo_virtualbox_usuario(self):
+        linhas_processos = (
+            "2695 2 Sat Dec 5 21:48:27 2026 "
+            "kworker/R-iprt- [kworker/R-iprt-VBoxWQueue]\n"
+            "2705 2 Sat Dec 5 21:48:27 2026 iprt-VBoxTscThr [iprt-VBoxTscThread]\n"
+        )
+
+        ambiente, _, terminal = self.capturar_snapshot_simulado(linhas_processos)
+
+        self.assertEqual(
+            ambiente["processos_hipervisores"]["valor"]["processos"], []
+        )
+        self.assertFalse(ambiente["hipervisor_concorrente_detectado"])
+        self.assertNotIn("VirtualBox detectado", terminal)
+
+    def test_processo_de_usuario_virtualbox_detectado(self):
+        linhas_processos = (
+            "321 1 Sat Dec 5 21:48:27 2026 "
+            "/usr/lib/virtualbox/VBoxHeadless --startvm 1234\n"
+        )
+
+        ambiente, _, terminal = self.capturar_snapshot_simulado(linhas_processos)
+
+        processos = ambiente["processos_hipervisores"]["valor"]["processos"]
+        self.assertEqual(len(processos), 1)
+        self.assertTrue(processos[0]["virtualbox_usuario"])
+        self.assertTrue(ambiente["hipervisor_concorrente_detectado"])
+        self.assertIn("VirtualBox detectado", terminal)
+
+    def test_qemu_e_libvirt_sao_registrados_sem_bloquear(self):
+        linhas_processos = (
+            "456 1 Mon Dec 5 10:01:00 2026 /usr/bin/qemu-system-x86_64\n"
+            "789 1 Mon Dec 5 10:02:00 2026 /usr/sbin/libvirtd --timeout 120\n"
+        )
+
+        ambiente, _, terminal = self.capturar_snapshot_simulado(linhas_processos)
+
+        processos = ambiente["processos_hipervisores"]["valor"]["processos"]
+        self.assertEqual(len(processos), 2)
+        self.assertFalse(any(processo["virtualbox_usuario"] for processo in processos))
+        self.assertFalse(ambiente["hipervisor_concorrente_detectado"])
+        self.assertNotIn("VirtualBox detectado", terminal)
 
 
 class TesteSessao(unittest.TestCase):
@@ -505,6 +565,48 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(configuracao["sessao"]["posicao_sessao"], 1)
         self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
         self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
+
+    def test_virtualbox_usuario_bloqueia_oficial_antes_de_docker_ou_coletor(self):
+        ambiente = {
+            "hipervisor_concorrente_detectado": True,
+            "processos_hipervisores": {"estado": "ok"},
+        }
+        with (
+            patch.object(o, "identidade_codigo", return_value={
+                "commit": "abc",
+                "worktree_limpo": True,
+                "arquivos_sha256": {},
+            }),
+            patch.object(o, "carregar_calibracao_baseline", return_value={
+                "estado": "nao_calibrado", "sha256": None,
+            }),
+            patch.object(o, "verificar_saude_docker"),
+            patch.object(o, "capturar_ambiente_host", return_value=ambiente),
+        ):
+            codigo = o.main(
+                categoria="oficial",
+                estado_resource_saver="inativo",
+                metadados_sessao={
+                    "sessao_id": "sessao-vbox",
+                    "sequencia": "AB",
+                    "posicao_sessao": 1,
+                    "origem_sorteio": "sorteio registrado antes do teste",
+                },
+                niveis=[1],
+                repeticoes=1,
+                semente=123,
+            )
+
+        self.assertEqual(codigo, 1)
+        sessao, = (self.raiz / "dados" / "oficial" / "testes_basicos").iterdir()
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        configuracao = json.loads((sessao / "configuracao_usada.json").read_text())
+        self.assertEqual(resultado["status"], "bloqueado_hipervisor_concorrente")
+        self.assertEqual(resultado["ambiente_pre_sessao"], ambiente)
+        self.assertEqual(configuracao["ambiente_pre_sessao"], ambiente)
+        self.assertEqual(self.comandos, [])
+        self.preflight.assert_not_called()
+        self.coletor_sessao.iniciar.assert_not_called()
 
     def test_oficial_exige_semente_antes_de_criar_dados(self):
         codigo = o.principal([
