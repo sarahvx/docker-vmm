@@ -1629,11 +1629,15 @@ def main(
     cronograma_sha256 = salvar_json_com_sha256(
         pasta / "cronograma_sessao.json", cronograma
     )
+    caminho_calibracao = Path("config") / f"limiares_{AMBIENTE}.json"
+    calibracao = carregar_calibracao_baseline(
+        AMBIENTE, REPO_RAIZ / caminho_calibracao
+    )
     codigo = identidade_codigo(
         REPO_RAIZ,
         ("scripts/orchestrator.py", "scripts/host_monitor.py", "scripts/baseline.py"),
+        arquivo_calibracao=caminho_calibracao,
     )
-    calibracao = carregar_calibracao_baseline(AMBIENTE)
     parametros = {"versao_orquestrador": VERSAO, "ambiente_declarado": AMBIENTE,
                   "categoria": categoria,
                   "sessao": metadados_sessao,
@@ -1762,6 +1766,10 @@ def main(
     baseline_sessao = {
         "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,
         "ambiente_pre_sessao": ambiente_pre_sessao,
+        "calibracao_baseline": {
+            chave: valor for chave, valor in calibracao.items()
+            if chave != "limiares"
+        },
         "resource_saver": parametros["resource_saver"],
         "processos_top15": processos,
         "resumo": janela_baseline["resumo"],

@@ -245,6 +245,7 @@ class RodadaRedis:
                     "scripts/redis_metricas.py", "scripts/orchestrator.py",
                     "scripts/host_monitor.py", "scripts/baseline.py",
                 ),
+                arquivo_calibracao=self.calibracao_baseline.get("arquivo"),
             ),
         }
         self.salvar_configuracao()

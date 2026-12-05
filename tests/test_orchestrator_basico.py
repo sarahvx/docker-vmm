@@ -565,8 +565,10 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(
             configuracao["calibracao_baseline"]["estado"], "nao_calibrado"
         )
-        self.assertTrue(
-            len(configuracao["calibracao_baseline"]["sha256"]) == 64
+        self.assertIsNone(configuracao["calibracao_baseline"]["sha256"])
+        self.assertEqual(
+            configuracao["calibracao_baseline"]["arquivo"],
+            f"config/limiares_{o.AMBIENTE}.json",
         )
         self.assertIn("scripts/orchestrator.py", configuracao["codigo"]["arquivos_sha256"])
         cronograma = json.loads((self.sessao / "cronograma.json").read_text())
@@ -575,6 +577,9 @@ class TesteSessao(unittest.TestCase):
         baseline_sessao = json.loads((self.sessao / "baseline_sessao.json").read_text())
         self.assertEqual(baseline_sessao["duracao_nominal_s"], 60)
         self.assertEqual(baseline_sessao["gate"]["estado"], "nao_calibrado")
+        self.assertIsNone(
+            baseline_sessao["calibracao_baseline"]["sha256"]
+        )
         self.assertIn("ambiente_pre_sessao", baseline_sessao)
         self.assertEqual(
             baseline_sessao["resource_saver"]["origem"], "declaracao_operador"

@@ -55,7 +55,7 @@ def validar_metadados_sessao(
     }
 
 
-def identidade_codigo(raiz, arquivos):
+def identidade_codigo(raiz, arquivos, arquivo_calibracao=None):
     raiz = Path(raiz)
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=raiz, capture_output=True,
@@ -73,12 +73,32 @@ def identidade_codigo(raiz, arquivos):
     for arquivo in arquivos:
         caminho = raiz / arquivo
         hashes[arquivo] = hashlib.sha256(caminho.read_bytes()).hexdigest()
-    return {
+    identidade = {
         "commit": head.stdout.strip(),
         "worktree_limpo": not status.stdout.strip(),
         "worktree_status_porcelain": status.stdout.splitlines(),
         "arquivos_sha256": hashes,
     }
+    if arquivo_calibracao is not None:
+        caminho = Path(arquivo_calibracao)
+        if not caminho.is_absolute():
+            caminho = raiz / caminho
+        registro = Path(arquivo_calibracao)
+        try:
+            caminho_calibracao_relativo = caminho.resolve().relative_to(
+                raiz.resolve()
+            ).as_posix()
+        except ValueError:
+            caminho_calibracao_relativo = str(registro)
+        try:
+            sha256 = hashlib.sha256(caminho.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            sha256 = None
+        identidade["calibracao_baseline"] = {
+            "arquivo": caminho_calibracao_relativo,
+            "sha256": sha256,
+        }
+    return identidade
 
 
 def capturar_processos():
@@ -325,15 +345,27 @@ def _validar_limiares(limiares):
     return None
 
 
+def caminho_calibracao_baseline(backend, raiz=None):
+    if backend not in ("L-DVMM", "L-QEMU"):
+        raise ValueError(f"Backend inválido para calibração: {backend}")
+    base = (
+        Path(raiz) if raiz is not None
+        else Path(__file__).resolve().parent.parent
+    )
+    return base / "config" / f"limiares_{backend}.json"
+
+
 def carregar_calibracao_baseline(backend, caminho=None):
-    caminho = Path(caminho) if caminho else Path(__file__).with_name(
-        "calibracao_baseline.json"
+    caminho = (
+        Path(caminho) if caminho is not None
+        else caminho_calibracao_baseline(backend)
     )
-    caminho_registro = (
-        "scripts/calibracao_baseline.json"
-        if caminho.name == "calibracao_baseline.json"
-        else str(caminho)
-    )
+    try:
+        caminho_registro = caminho.resolve().relative_to(
+            Path(__file__).resolve().parent.parent
+        ).as_posix()
+    except ValueError:
+        caminho_registro = str(caminho)
     base = {
         "arquivo": caminho_registro,
         "sha256": None,
@@ -358,18 +390,42 @@ def carregar_calibracao_baseline(backend, caminho=None):
     if not isinstance(documento, dict):
         base["motivos"] = ["arquivo de calibração deve conter um objeto JSON"]
         return base
-    base["versao"] = documento.get("versao")
-    base["regra"] = documento.get("regra")
-    conjuntos = documento.get("conjuntos")
-    if (not isinstance(base["versao"], str) or not base["versao"]
-            or not isinstance(base["regra"], str) or not base["regra"]
-            or not isinstance(conjuntos, dict)):
-        base["motivos"] = ["metadados ou conjuntos de calibração incompletos"]
-        return base
-    if backend not in conjuntos:
-        base["motivos"] = [f"backend sem conjunto de calibração: {backend}"]
-        return base
-    limiares = conjuntos[backend]
+    if documento.get("tipo") == "proposta_nao_oficial":
+        if documento.get("backend") != backend:
+            base["motivos"] = [
+                f"backend da proposta diverge: {documento.get('backend')}"
+            ]
+            return base
+        if documento.get("regra") != "v1" or documento.get("k") != 8:
+            base["motivos"] = [
+                "proposta deve declarar regra v1 e exatamente 8 baselines"
+            ]
+            return base
+        leave_one_out = documento.get("leave_one_out")
+        if (
+            not isinstance(leave_one_out, dict)
+            or leave_one_out.get("total") != 8
+            or not isinstance(leave_one_out.get("resultados"), list)
+            or len(leave_one_out["resultados"]) != 8
+        ):
+            base["motivos"] = ["resultado leave-one-out incompleto"]
+            return base
+        base["versao"] = "v1"
+        base["regra"] = "v1"
+        limiares = documento.get("limiares_propostos")
+    else:
+        base["versao"] = documento.get("versao")
+        base["regra"] = documento.get("regra")
+        conjuntos = documento.get("conjuntos")
+        if (not isinstance(base["versao"], str) or not base["versao"]
+                or not isinstance(base["regra"], str) or not base["regra"]
+                or not isinstance(conjuntos, dict)):
+            base["motivos"] = ["metadados ou conjuntos de calibração incompletos"]
+            return base
+        if backend not in conjuntos:
+            base["motivos"] = [f"backend sem conjunto de calibração: {backend}"]
+            return base
+        limiares = conjuntos[backend]
     erro_limiares = _validar_limiares(limiares)
     if erro_limiares:
         base["motivos"] = [erro_limiares]

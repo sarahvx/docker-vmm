@@ -408,7 +408,11 @@ class TestRedisPrototipo(unittest.TestCase):
         self.assertEqual(
             configuracao["calibracao_baseline"]["estado"], "nao_calibrado"
         )
-        self.assertEqual(len(configuracao["calibracao_baseline"]["sha256"]), 64)
+        self.assertIsNone(configuracao["calibracao_baseline"]["sha256"])
+        self.assertEqual(
+            configuracao["calibracao_baseline"]["arquivo"],
+            "config/limiares_L-DVMM.json",
+        )
         self.assertIsNotNone(configuracao["baseline_rodada"])
         self.assertIsNotNone(configuracao["baseline_host"]["recuperacao"])
         self.assertIs(resumo["suficiencia_amostral_host"]["estado"], True)

@@ -228,6 +228,7 @@ def principal(argv=None):
     destino = args.saida or args.diretorio / "proposta_calibracao.json"
     try:
         proposta = carregar_baselines(args.diretorio, args.backend)
+        destino.parent.mkdir(parents=True, exist_ok=True)
         with destino.open("x", encoding="utf-8") as arquivo:
             json.dump(proposta, arquivo, indent=2, ensure_ascii=False)
             arquivo.write("\n")
