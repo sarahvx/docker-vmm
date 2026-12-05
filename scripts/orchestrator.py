@@ -153,13 +153,13 @@ def verificar_saude_docker():
     return resultado.stdout.strip()
 
 
-def _resultado_comando_diagnostico(comando, *, docker=False):
+def _resultado_comando_diagnostico(comando, *, docker=False, limite=10):
     try:
         if docker:
-            resultado = executar_docker(*comando[1:], limite=10, verificar=False)
+            resultado = executar_docker(*comando[1:], limite=limite, verificar=False)
         else:
             resultado = subprocess.run(
-                comando, capture_output=True, text=True, timeout=10
+                comando, capture_output=True, text=True, timeout=limite
             )
     except subprocess.TimeoutExpired as erro:
         return {
@@ -177,13 +177,169 @@ def _resultado_comando_diagnostico(comando, *, docker=False):
             "stdout": "",
             "stderr": "",
         }
+    sem_permissao = any(
+        trecho in (resultado.stderr + resultado.stdout).lower()
+        for trecho in (
+            "permission denied",
+            "insufficient permissions",
+            "not permitted",
+            "must be root",
+        )
+    )
     return {
         "comando": comando,
-        "estado": "ok" if resultado.returncode == 0 else "falhou",
+        "estado": (
+            "ok" if resultado.returncode == 0
+            else "sem permissao" if sem_permissao
+            else "falhou"
+        ),
         "codigo_saida": resultado.returncode,
         "stdout": resultado.stdout,
         "stderr": resultado.stderr,
     }
+
+
+def _item_ambiente(comando, transformar, *, limite=5):
+    resultado = _resultado_comando_diagnostico(comando, limite=limite)
+    item = {
+        chave: resultado[chave]
+        for chave in ("comando", "estado", "codigo_saida", "erro", "stderr")
+        if chave in resultado
+    }
+    if resultado["estado"] == "ok":
+        try:
+            item["valor"] = transformar(resultado["stdout"])
+        except (ValueError, IndexError) as erro:
+            item["estado"] = "saida_invalida"
+            item["erro"] = f"{type(erro).__name__}: {erro}"
+    else:
+        item["valor"] = None
+    return item
+
+
+def _parsear_processos_ps(saida, *, rss=False):
+    processos = []
+    invalidas = []
+    for linha in saida.splitlines():
+        campos = linha.split(None, 7 if rss else 6)
+        quantidade = 8 if rss else 7
+        if len(campos) != quantidade:
+            invalidas.append(linha)
+            continue
+        processo = {
+            "pid": int(campos[0]),
+            "inicio": " ".join(campos[1:6]),
+            "comando": campos[7] if rss else campos[6],
+        }
+        if rss:
+            processo["rss_kib"] = int(campos[6])
+        processos.append(processo)
+    return {"processos": processos, "linhas_invalidas": invalidas}
+
+
+def _parsear_top15_rss(saida):
+    resultado = _parsear_processos_ps(saida, rss=True)
+    resultado["processos"] = resultado["processos"][:15]
+    return resultado
+
+
+def _inicio_rodada_para_journal(pasta_rodada):
+    caminho = Path(pasta_rodada) / "eventos_host.csv"
+    try:
+        with caminho.open(newline="", encoding="utf-8") as arquivo:
+            eventos = [
+                linha for linha in csv.DictReader(arquivo)
+                if linha["evento"] == "baseline_rodada_inicio"
+            ]
+    except (OSError, csv.Error, KeyError) as erro:
+        return None, f"{type(erro).__name__}: {erro}"
+    if len(eventos) != 1:
+        return None, "marcador baseline_rodada_inicio ausente ou duplicado"
+    try:
+        epoch_ns = int(eventos[0]["epoch_ns"])
+    except (KeyError, ValueError) as erro:
+        return None, f"{type(erro).__name__}: {erro}"
+    inicio = datetime.fromtimestamp(epoch_ns / 1e9, timezone.utc).astimezone()
+    return inicio.isoformat(), None
+
+
+def capturar_ambiente_host(inicio_rodada=None, erro_inicio_rodada=None):
+    """Registra evidências somente leitura do host sem consultar Docker."""
+    capturado_utc = datetime.now(timezone.utc).isoformat()
+    modulos = _item_ambiente(
+        ["cat", "/proc/modules"],
+        lambda saida: [
+            linha for linha in saida.splitlines()
+            if re.search(r"kvm|vbox", linha, re.IGNORECASE)
+        ],
+    )
+    processos = _item_ambiente(
+        ["ps", "-eo", "pid=,lstart=,args="],
+        lambda saida: _parsear_processos_ps(saida),
+    )
+    if processos["estado"] == "ok":
+        processos_validos = processos["valor"]["processos"]
+        encontrado = any(
+            re.search(r"vbox|virtualbox", p["comando"], re.IGNORECASE)
+            for p in processos_validos
+        )
+        concorrente = (
+            True if encontrado
+            else False if not processos["valor"]["linhas_invalidas"]
+            else None
+        )
+    else:
+        concorrente = None
+    if concorrente:
+        print(
+            "AVISO: processo VirtualBox detectado; registrado sem bloquear a sessão.",
+            flush=True,
+        )
+
+    topo_rss = _item_ambiente(
+        ["ps", "-eo", "pid=,lstart=,rss=,args=", "--sort=-rss"],
+        _parsear_top15_rss,
+    )
+    if inicio_rodada is None:
+        journal = {
+            "comando": ["journalctl", "-k", "--since", None],
+            "estado": "nao_disponivel",
+            "erro": erro_inicio_rodada or "início da rodada não fornecido",
+            "valor": None,
+        }
+    else:
+        journal = _item_ambiente(
+            ["journalctl", "-k", "--since", inicio_rodada],
+            lambda saida: saida,
+            limite=10,
+        )
+
+    ambiente = {
+        "capturado_utc": capturado_utc,
+        "uname_r": _item_ambiente(
+            ["uname", "-r"], lambda saida: saida.strip()
+        ),
+        "modulos_kvm_vbox": modulos,
+        "processos_hipervisores": processos,
+        "uptime_inicio": _item_ambiente(
+            ["uptime", "-s"], lambda saida: saida.strip()
+        ),
+        "swapon_show": _item_ambiente(
+            ["swapon", "--show"],
+            lambda saida: saida.splitlines()[:20],
+        ),
+        "free_k": _item_ambiente(
+            ["free", "-k"], lambda saida: saida.splitlines()[:20]
+        ),
+        "top15_rss": topo_rss,
+        "docker_desktop_dpkg": _item_ambiente(
+            ["dpkg-query", "-W", "-f=${Version}", "docker-desktop"],
+            lambda saida: saida.strip(),
+        ),
+        "hipervisor_concorrente_detectado": concorrente,
+        "journalctl_kernel": journal,
+    }
+    return ambiente
 
 
 def capturar_diagnostico_falha(pasta_rodada, rotulo, nome_guarda, criados):
@@ -230,12 +386,16 @@ def capturar_diagnostico_falha(pasta_rodada, rotulo, nome_guarda, criados):
     swapon = _resultado_comando_diagnostico(["swapon", "--show"])
     free["stdout"] = "\n".join(free["stdout"].splitlines()[:20])
     swapon["stdout"] = "\n".join(swapon["stdout"].splitlines()[:20])
+    inicio_rodada, erro_inicio_rodada = _inicio_rodada_para_journal(pasta_rodada)
     diagnostico = {
         "horario_utc": datetime.now(timezone.utc).isoformat(),
         "rotulo_rodada": rotulo,
         "docker_ps": consulta_ps,
         "containers": detalhes,
         "memoria_host": {"free_h": free, "swapon_show": swapon},
+        "ambiente_falha": capturar_ambiente_host(
+            inicio_rodada, erro_inicio_rodada
+        ),
     }
     salvar_json(Path(pasta_rodada) / "diagnostico_falha.json", diagnostico)
     return diagnostico
@@ -734,16 +894,39 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
             if str(erro).startswith("Tempo esgotado"):
                 raise FalhaWorkloadRodada(str(erro)) from erro
             raise
+        coletor.registrar("barreira_prontos", detalhe=json.dumps({
+            "n_prontos": n,
+        }, ensure_ascii=False))
         print(f"  Todos os {n} na barreira. Soltando...", flush=True)
         carga_iniciada = True
         coletor.registrar("janela_carga_inicio")
         antes = (time.time_ns(), time.monotonic_ns())
+        retorno_liberacao = None
         try:
-            executar_docker("kill", nome_guarda)
+            retorno_liberacao = executar_docker(
+                "kill", nome_guarda, verificar=False
+            )
         finally:
             depois = (time.time_ns(), time.monotonic_ns())
             coletor.registrar("inicio_liberacao_barreira", timestamp=antes)
             coletor.registrar("fim_comando_liberacao_barreira", timestamp=depois)
+            coletor.registrar("barreira_liberada", timestamp=depois, detalhe=json.dumps({
+                "codigo_saida": (
+                    retorno_liberacao.returncode if retorno_liberacao is not None else None
+                ),
+                "duracao_ms": round((depois[1] - antes[1]) / 1e6, 3),
+                "estado": (
+                    "ok" if retorno_liberacao is not None
+                    and retorno_liberacao.returncode == 0
+                    else "falha" if retorno_liberacao is not None
+                    else "sem_retorno"
+                ),
+            }, ensure_ascii=False))
+        if retorno_liberacao.returncode != 0:
+            raise FalhaDocker(
+                retorno_liberacao.stderr.strip()
+                or f"docker kill retornou código {retorno_liberacao.returncode}"
+            )
 
         esperas = []
         for indice, cid in criados:
@@ -1088,12 +1271,14 @@ def coletar_baselines(quantidade, estado_resource_saver):
     pasta.mkdir(parents=True)
     coletados = []
     backend_info = None
+    ambiente_pre_sessao = None
 
     def salvar_resumo(status, erro=None):
         dados = {
             "status": status,
             "backend_declarado": AMBIENTE,
             "backend_conferido": backend_info,
+            "ambiente_pre_sessao": ambiente_pre_sessao,
             "resource_saver": estado_resource_saver,
             "quantidade_solicitada": quantidade,
             "baselines_coletados": coletados,
@@ -1117,6 +1302,9 @@ def coletar_baselines(quantidade, estado_resource_saver):
             })
             print(f"ERRO: {erro}")
             return 1
+
+        if ambiente_pre_sessao is None:
+            ambiente_pre_sessao = capturar_ambiente_host()
 
         if backend_info is None:
             try:
@@ -1284,6 +1472,7 @@ def main(
         print(f"ERRO: {erro}")
         return 1
 
+    ambiente_pre_sessao = capturar_ambiente_host()
     coletor_sessao = ColetorHost(pasta, "baseline_sessao")
     processos = {}
     try:
@@ -1338,6 +1527,7 @@ def main(
     )
     baseline_sessao = {
         "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,
+        "ambiente_pre_sessao": ambiente_pre_sessao,
         "resource_saver": parametros["resource_saver"],
         "processos_top15": processos,
         "resumo": janela_baseline["resumo"],

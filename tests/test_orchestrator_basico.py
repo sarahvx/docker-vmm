@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID
 
 from scripts import orchestrator as o
+from scripts.host_monitor import CAMPOS_EVENTO, registrar_evento
 
 
 def saida_sysbench(worker=1, *, ausente=None, duplicado=None, threads_erradas=None):
@@ -201,6 +202,79 @@ class TesteComandoDocker(unittest.TestCase):
         avaliar.assert_called_once_with([], o.AMBIENTE)
 
 
+class TesteAmbienteHost(unittest.TestCase):
+    def test_snapshot_registra_modulos_processos_rss_e_permissao_journal(self):
+        chamadas = []
+
+        def simular(comando, **kwargs):
+            chamadas.append((comando, kwargs["timeout"]))
+            if comando == ["uname", "-r"]:
+                raise TimeoutExpired(comando, 5)
+            if comando == ["cat", "/proc/modules"]:
+                return CompletedProcess(
+                    comando, 0, "kvm_intel 1 0\nvboxdrv 2 0\nsnd 3 0\n", ""
+                )
+            if comando == ["ps", "-eo", "pid=,lstart=,args="]:
+                return CompletedProcess(
+                    comando, 0,
+                    "123 Mon Dec 5 10:00:00 2026 /usr/lib/virtualbox/VBoxSVC\n"
+                    "456 Mon Dec 5 10:01:00 2026 /usr/bin/qemu-system-x86_64\n",
+                    "",
+                )
+            if comando == ["uptime", "-s"]:
+                return CompletedProcess(comando, 0, "2026-12-05 08:00:00\n", "")
+            if comando == ["swapon", "--show"]:
+                return CompletedProcess(comando, 0, "NAME TYPE SIZE USED PRIO\n", "")
+            if comando == ["free", "-k"]:
+                return CompletedProcess(comando, 0, "Mem: 1000 500\n", "")
+            if comando == [
+                "ps", "-eo", "pid=,lstart=,rss=,args=", "--sort=-rss",
+            ]:
+                return CompletedProcess(
+                    comando, 0,
+                    "123 Mon Dec 5 10:00:00 2026 2048 /usr/lib/virtualbox/VBoxSVC\n",
+                    "",
+                )
+            if comando == [
+                "dpkg-query", "-W", "-f=${Version}", "docker-desktop",
+            ]:
+                return CompletedProcess(comando, 0, "4.40.0\n", "")
+            if comando[:3] == ["journalctl", "-k", "--since"]:
+                return CompletedProcess(
+                    comando, 1, "",
+                    "No journal files were opened due to insufficient permissions.",
+                )
+            self.fail(f"Consulta de ambiente sem resposta simulada: {comando!r}")
+
+        with (
+            patch.object(o.subprocess, "run", side_effect=simular),
+            redirect_stdout(io.StringIO()) as terminal,
+        ):
+            ambiente = o.capturar_ambiente_host("2026-12-05T10:00:00-03:00")
+
+        self.assertIn("T", ambiente["capturado_utc"])
+        self.assertEqual(ambiente["uname_r"]["estado"], "expirado")
+        self.assertEqual(ambiente["modulos_kvm_vbox"]["valor"], [
+            "kvm_intel 1 0", "vboxdrv 2 0",
+        ])
+        self.assertEqual(
+            ambiente["processos_hipervisores"]["valor"]["processos"][0]["pid"], 123
+        )
+        self.assertEqual(
+            ambiente["top15_rss"]["valor"]["processos"][0]["rss_kib"], 2048
+        )
+        self.assertEqual(ambiente["docker_desktop_dpkg"]["valor"], "4.40.0")
+        self.assertTrue(ambiente["hipervisor_concorrente_detectado"])
+        self.assertEqual(ambiente["journalctl_kernel"]["estado"], "sem permissao")
+        self.assertIn("VirtualBox detectado", terminal.getvalue())
+        self.assertIn(
+            ["journalctl", "-k", "--since", "2026-12-05T10:00:00-03:00"],
+            [comando for comando, _ in chamadas],
+        )
+        self.assertTrue(all(timeout in (5, 10) for _, timeout in chamadas))
+        self.assertFalse(any(comando[0] == "docker" for comando, _ in chamadas))
+
+
 class TesteSessao(unittest.TestCase):
     ROTULO = "dvmm.rodada=12345678"
     FILTRO = f"label={ROTULO}"
@@ -224,6 +298,10 @@ class TesteSessao(unittest.TestCase):
         self.enterContext(patch.object(o.subprocess, "run", side_effect=self.docker_simulado))
         self.preflight = self.enterContext(patch.object(o, "conferir_ambiente", return_value={}))
         self.enterContext(patch.object(o, "configuracao_host", return_value={}))
+        self.enterContext(patch.object(
+            o, "capturar_ambiente_host",
+            return_value={"hipervisor_concorrente_detectado": False},
+        ))
         self.enterContext(patch.object(
             o, "conferir_backend_sem_criar_container",
             return_value={
@@ -379,6 +457,7 @@ class TesteSessao(unittest.TestCase):
         baseline_sessao = json.loads((self.sessao / "baseline_sessao.json").read_text())
         self.assertEqual(baseline_sessao["duracao_nominal_s"], 60)
         self.assertEqual(baseline_sessao["gate"]["estado"], "nao_calibrado")
+        self.assertIn("ambiente_pre_sessao", baseline_sessao)
         self.assertEqual(
             baseline_sessao["resource_saver"]["origem"], "declaracao_operador"
         )
@@ -571,6 +650,9 @@ class TesteSessao(unittest.TestCase):
         resumo = json.loads((pasta / "resumo.json").read_text())
         self.assertEqual(resumo["status"], "concluida")
         self.assertEqual(len(resumo["baselines_coletados"]), 2)
+        self.assertFalse(
+            resumo["ambiente_pre_sessao"]["hipervisor_concorrente_detectado"]
+        )
         for indice in (1, 2):
             baseline = json.loads(
                 (pasta / f"baseline_{indice:02d}.json").read_text()
@@ -601,6 +683,13 @@ class TesteSessao(unittest.TestCase):
     def test_diagnostico_registra_expiracao_individual_de_comandos(self):
         pasta = self.raiz / "diagnostico"
         pasta.mkdir()
+        with (pasta / "eventos_host.csv").open("w", newline="", encoding="utf-8") as arquivo:
+            escritor = csv.writer(arquivo)
+            escritor.writerow(CAMPOS_EVENTO)
+            escritor.writerow((
+                "rodada", "baseline_rodada_inicio", "1796431652089000000",
+                "15381987900000", "", "",
+            ))
         chamadas = []
 
         def simular(comando, **kwargs):
@@ -618,12 +707,13 @@ class TesteSessao(unittest.TestCase):
                 raise TimeoutExpired(comando, 10)
             return CompletedProcess(comando, 0, "swap\n", "")
 
-        with patch.object(o.subprocess, "run", side_effect=simular):
+        ambiente = {"hipervisor_concorrente_detectado": False}
+        with (
+            patch.object(o.subprocess, "run", side_effect=simular),
+            patch.object(o, "capturar_ambiente_host", return_value=ambiente) as capturar,
+        ):
             diagnostico = o.capturar_diagnostico_falha(
-                pasta,
-                self.ROTULO,
-                self.GUARDA,
-                [(1, "c001")],
+                pasta, self.ROTULO, self.GUARDA, [(1, "c001")]
             )
 
         gravado = json.loads((pasta / "diagnostico_falha.json").read_text())
@@ -635,6 +725,8 @@ class TesteSessao(unittest.TestCase):
         ))
         self.assertEqual(diagnostico["memoria_host"]["free_h"]["estado"], "expirado")
         self.assertEqual(diagnostico["memoria_host"]["swapon_show"]["stdout"], "swap")
+        self.assertEqual(diagnostico["ambiente_falha"], ambiente)
+        self.assertIsNotNone(capturar.call_args.args[0])
 
     def test_falha_na_recuperacao_sysbench_oficial_fica_gravada_e_invalida(self):
         pasta_sessao = self.raiz / "sessao"
@@ -715,6 +807,52 @@ class TesteSessao(unittest.TestCase):
     def test_agregado_n2(self):
         self.verificar_agregado(2, 300, 381.0)
 
+    def test_virtualbox_registrado_nao_bloqueia_sessao(self):
+        with patch.object(
+            o, "capturar_ambiente_host",
+            return_value={"hipervisor_concorrente_detectado": True},
+        ):
+            self.assertEqual(self.executar_sessao(), 0)
+
+    def test_eventos_barreira_gravam_prontos_retorno_duracao_e_timestamps(self):
+        class ColetorComEventos:
+            def __init__(self, pasta, rodada):
+                self.pasta = pasta
+                self.rodada = rodada
+
+            def iniciar(self):
+                with (self.pasta / "eventos_host.csv").open(
+                    "x", newline="", encoding="utf-8"
+                ) as arquivo:
+                    csv.writer(arquivo).writerow(CAMPOS_EVENTO)
+
+            def registrar(self, evento, worker="", detalhe="", timestamp=None):
+                registrar_evento(
+                    self.pasta, self.rodada, evento, worker, detalhe, timestamp
+                )
+
+            def parar(self):
+                return 0
+
+        with patch.object(o, "ColetorHost", side_effect=ColetorComEventos):
+            self.assertEqual(self.executar_sessao(), 0)
+
+        eventos = ler_csv(self.rodada / "eventos_host.csv")
+        prontos, = [e for e in eventos if e["evento"] == "barreira_prontos"]
+        liberada, = [e for e in eventos if e["evento"] == "barreira_liberada"]
+        self.assertEqual(json.loads(prontos["detalhe"]), {"n_prontos": 1})
+        self.assertGreater(int(prontos["epoch_ns"]), 0)
+        self.assertGreater(int(prontos["monotonic_ns"]), 0)
+        detalhe = json.loads(liberada["detalhe"])
+        self.assertEqual(detalhe["codigo_saida"], 0)
+        self.assertGreaterEqual(detalhe["duracao_ms"], 0)
+        self.assertEqual(detalhe["estado"], "ok")
+        self.assertEqual(
+            liberada["epoch_ns"],
+            next(e["epoch_ns"] for e in eventos
+                 if e["evento"] == "fim_comando_liberacao_barreira"),
+        )
+
     def test_agregado_n4_e_ordem_da_barreira(self):
         self.verificar_agregado(4, 1000, 1162.0)
         comandos = self.comandos
@@ -746,8 +884,9 @@ class TesteSessao(unittest.TestCase):
         ])
         self.assertEqual([chamada.args[0] for chamada in self.coletor.registrar.call_args_list], [
             "baseline_rodada_inicio", "baseline_rodada_fim", "inicio_criacao_recursos",
-            "janela_carga_inicio", "inicio_liberacao_barreira",
-            "fim_comando_liberacao_barreira", *["worker_encerramento_observado"] * 4,
+            "barreira_prontos", "janela_carga_inicio", "inicio_liberacao_barreira",
+            "fim_comando_liberacao_barreira", "barreira_liberada",
+            *["worker_encerramento_observado"] * 4,
             "janela_carga_fim", "recuperacao_inicio", "recuperacao_fim",
         ])
         self.coletor.iniciar.assert_called_once_with()
