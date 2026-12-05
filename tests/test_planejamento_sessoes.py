@@ -40,7 +40,6 @@ class TesteCronograma(unittest.TestCase):
                 destino.with_suffix(".json.sha256").read_text().split()[0],
                 esperado,
             )
-
     def test_mostrar_cronograma_exige_semente(self):
         with self.assertRaises(SystemExit) as erro:
             orchestrator.principal(["--mostrar-cronograma"])

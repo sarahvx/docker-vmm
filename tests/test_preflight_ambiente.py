@@ -108,4 +108,3 @@ class TesteAvaliacaoPreflight(unittest.TestCase):
         self.assertEqual(documento["modo"], "piloto")
         self.assertEqual(documento["leituras"]["ram_disponivel_kib"], 10000000)
         self.assertEqual(documento["leituras"]["swap_usada_kib"], 500000)
-

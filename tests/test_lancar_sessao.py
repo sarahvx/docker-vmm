@@ -72,7 +72,6 @@ class TesteLauncherSessao(unittest.TestCase):
             except ProcessLookupError:
                 pass
             temporario.cleanup()
-
     def test_ctrl_c_no_pid_impresso_encaminha_sinal_ao_processo(self):
         temporario, raiz, captura, pid, _ = self.executar_launcher(
             "trap 'printf interrupted > \"$DVMM_CAPTURE.signal\"; exit 0' INT\n"
