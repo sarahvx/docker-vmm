@@ -27,6 +27,7 @@ Seus resultados servem apenas para validar a automacao, NAO para o artigo.
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import random
@@ -110,6 +111,16 @@ def salvar_json(caminho, dados):
     Path(caminho).write_text(
         json.dumps(dados, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+
+
+def salvar_json_com_sha256(caminho, dados):
+    caminho = Path(caminho)
+    salvar_json(caminho, dados)
+    sha256 = hashlib.sha256(caminho.read_bytes()).hexdigest()
+    caminho.with_suffix(caminho.suffix + ".sha256").write_text(
+        f"{sha256}  {caminho.name}\n", encoding="ascii"
+    )
+    return sha256
 
 
 class FalhaInstrumentacaoRodada(Exception):
@@ -586,6 +597,17 @@ def gerar_cronograma(niveis, repeticoes, semente):
         "repeticoes": repeticoes,
         "blocos": blocos,
     }
+
+
+def mostrar_cronograma(semente, destino):
+    if isinstance(semente, bool) or not isinstance(semente, int) or not 0 <= semente < 2**64:
+        raise ValueError("--semente deve ser um inteiro entre 0 e 2^64-1.")
+    cronograma = gerar_cronograma([1, 2, 4], 15, semente)
+    sha256 = salvar_json_com_sha256(destino, cronograma)
+    print(json.dumps(cronograma, indent=2, ensure_ascii=False))
+    print(f"Cronograma salvo em: {destino}")
+    print(f"SHA-256: {sha256}")
+    return cronograma
 
 
 def esperar_ate(condicao, limite_s, descricao, intervalo_s=0.5):
@@ -1482,6 +1504,9 @@ def main(
     pasta.mkdir(parents=True)
     if metadados_sessao["sessao_id"] is None:
         metadados_sessao["sessao_id"] = pasta.name
+    cronograma_sha256 = salvar_json_com_sha256(
+        pasta / "cronograma_sessao.json", cronograma
+    )
     codigo = identidade_codigo(
         REPO_RAIZ,
         ("scripts/orchestrator.py", "scripts/host_monitor.py", "scripts/baseline.py"),
@@ -1495,6 +1520,10 @@ def main(
                   },
                   "imagem": IMAGEM, "niveis": list(niveis), "repeticoes": repeticoes,
                   "semente": semente,
+                  "cronograma_sessao": {
+                      "arquivo": "cronograma_sessao.json",
+                      "sha256": cronograma_sha256,
+                  },
                   "duracao_s": DURACAO, "aquecimento_s": AQUECIMENTO,
                   "janela_relatorios": [AQUECIMENTO + 1, FIM_JANELA],
                   "threads": THREADS,
@@ -1795,12 +1824,31 @@ def principal(argv=None):
     parser.add_argument("--repeticoes", type=int, default=1)
     parser.add_argument("--semente", type=int)
     parser.add_argument(
+        "--mostrar-cronograma",
+        action="store_true",
+        help="imprime e salva 15 blocos aleatorizados para N=1,2,4 sem executar a sessão",
+    )
+    parser.add_argument("--arquivo-cronograma", type=Path)
+    parser.add_argument(
         "--somente-baseline",
         type=int,
         metavar="K",
         help="coleta K baselines consecutivos de 60 s sem executar carga",
     )
     args = parser.parse_args(argv or [])
+    if args.mostrar_cronograma:
+        if args.semente is None:
+            parser.error("--mostrar-cronograma exige --semente")
+        destino = args.arquivo_cronograma or Path(
+            f"cronograma_15blocos_{args.semente}.json"
+        )
+        try:
+            mostrar_cronograma(args.semente, destino)
+        except (OSError, ValueError) as erro:
+            parser.error(str(erro))
+        return 0
+    if args.arquivo_cronograma is not None:
+        parser.error("--arquivo-cronograma só pode ser usado com --mostrar-cronograma")
     if args.somente_baseline is not None and args.categoria != "piloto":
         parser.error("--somente-baseline só pode ser usado na categoria piloto")
     if args.somente_baseline is not None and args.somente_baseline < 1:
