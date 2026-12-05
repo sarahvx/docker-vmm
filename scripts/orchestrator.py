@@ -77,7 +77,7 @@ VERSAO = "0.6"
 
 
 # ====== CONFIGURACOES: ALTERE SOMENTE ESTA PARTE ======
-AMBIENTE = "L-DVMM"        # "L-DVMM" (Linux + Docker VMM) ou "L-QEMU" (Linux + QEMU)
+AMBIENTE = "L-QEMU"        # "L-DVMM" (Linux + Docker VMM) ou "L-QEMU" (Linux + QEMU)
 IMAGEM = "dockervmm-benchmark:1.0"
 DURACAO = 72              # 10 s de aquecimento + relatorios 11..70 + folga
 THREADS = 1               # Threads dentro de cada container
