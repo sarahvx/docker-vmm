@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from itertools import count
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import Mock, patch
 from uuid import UUID
 
@@ -140,6 +140,66 @@ class TesteComandoDocker(unittest.TestCase):
             o.executar_docker("info")
         self.assertEqual(o.executar_docker("info", verificar=False).returncode, 1)
 
+    @patch.object(o.subprocess, "run")
+    def test_saude_docker_usa_docker_version_com_timeout_de_15s(self, simulado):
+        simulado.return_value = CompletedProcess(
+            ["docker", "version"], 0, "Client\nServer\n", ""
+        )
+
+        self.assertEqual(o.verificar_saude_docker(), "Client\nServer")
+
+        simulado.assert_called_once_with(
+            ["docker", "version"], capture_output=True, text=True, timeout=15
+        )
+
+    @patch.object(o.subprocess, "run")
+    def test_saude_docker_classifica_timeout_como_nao_responsivo(self, simulado):
+        simulado.side_effect = TimeoutExpired(["docker", "version"], 15)
+
+        with self.assertRaisesRegex(o.DockerNaoResponsivo, "não respondeu em 15 s"):
+            o.verificar_saude_docker()
+
+    @patch.object(o.subprocess, "run")
+    def test_saude_docker_classifica_retorno_nao_zero(self, simulado):
+        simulado.return_value = CompletedProcess(
+            ["docker", "version"], 1, "", "daemon indisponível"
+        )
+
+        with self.assertRaisesRegex(o.DockerNaoResponsivo, "daemon indisponível"):
+            o.verificar_saude_docker()
+
+    @patch.object(o, "listar_processos_kvm", return_value=[])
+    @patch.object(o, "avaliar_backend", return_value=(True, "backend simulado"))
+    @patch.object(o, "executar_docker")
+    def test_conferencia_baseline_nao_cria_container(self, executar, avaliar, listar):
+        executar.side_effect = (
+            CompletedProcess(["docker", "context", "show"], 0, "desktop-linux\n", ""),
+            CompletedProcess(
+                ["docker", "info"], 0,
+                json.dumps({
+                    "OperatingSystem": "Docker Desktop",
+                    "NCPU": 4,
+                    "OSType": "linux",
+                    "KernelVersion": "kernel",
+                    "MemTotal": 123,
+                }),
+                "",
+            ),
+        )
+
+        resultado = o.conferir_backend_sem_criar_container()
+
+        self.assertEqual(resultado["backend_conferido"], "backend simulado")
+        self.assertEqual(
+            [(chamada.args, chamada.kwargs) for chamada in executar.call_args_list],
+            [
+                (("context", "show"), {"limite": 15}),
+                (("info", "--format", "{{json .}}"), {"limite": 15}),
+            ],
+        )
+        listar.assert_called_once_with()
+        avaliar.assert_called_once_with([], o.AMBIENTE)
+
 
 class TesteSessao(unittest.TestCase):
     ROTULO = "dvmm.rodada=12345678"
@@ -164,6 +224,14 @@ class TesteSessao(unittest.TestCase):
         self.enterContext(patch.object(o.subprocess, "run", side_effect=self.docker_simulado))
         self.preflight = self.enterContext(patch.object(o, "conferir_ambiente", return_value={}))
         self.enterContext(patch.object(o, "configuracao_host", return_value={}))
+        self.enterContext(patch.object(
+            o, "conferir_backend_sem_criar_container",
+            return_value={
+                "backend_declarado": o.AMBIENTE,
+                "backend_conferido": "backend simulado",
+                "contexto": "desktop-linux",
+            },
+        ))
         self.enterContext(patch.object(
             o, "capturar_janela", side_effect=capturar_janela_simulada,
         ))
@@ -197,6 +265,14 @@ class TesteSessao(unittest.TestCase):
         self.terminal = self.enterContext(redirect_stdout(io.StringIO()))
 
     def docker_simulado(self, comando, **kwargs):
+        if comando[0] != "docker":
+            args = tuple(comando)
+            self.comandos.append(args)
+            if args == ("free", "-h"):
+                return CompletedProcess(comando, 0, "Mem total\n", "")
+            if args == ("swapon", "--show"):
+                return CompletedProcess(comando, 0, "NAME TYPE SIZE USED PRIO\n", "")
+            self.fail(f"Comando de diagnóstico sem resposta simulada: {args!r}")
         self.assertEqual(comando[0], "docker")
         args = tuple(comando[1:])
         self.comandos.append(args)
@@ -208,7 +284,9 @@ class TesteSessao(unittest.TestCase):
             return CompletedProcess(comando, codigo, stdout, stderr)
 
         stdout = ""
-        if args == self.CRIAR_VOLUME:
+        if args == ("version",):
+            stdout = "Client: Docker\nServer: Docker\n"
+        elif args == self.CRIAR_VOLUME:
             stdout = self.VOLUME + "\n"
         elif args[:2] == ("run", "-d"):
             if "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "flock":
@@ -223,8 +301,19 @@ class TesteSessao(unittest.TestCase):
         elif args[:1] == ("wait",):
             stdout = "0\n"
         elif args[:1] == ("logs",):
-            worker = int(args[1][1:])
-            stdout = self.logs.get(worker, saida_sysbench(worker))
+            if args[1:2] == ("--tail",):
+                stdout = "diagnóstico\n"
+            else:
+                worker = int(args[1][1:])
+                stdout = self.logs.get(worker, saida_sysbench(worker))
+        elif args[:1] == ("inspect",):
+            stdout = '{"Status":"running"}\n'
+        elif (
+            args[:2] == ("ps", "-a")
+            and "--format" in args
+            and "--filter" in args
+        ):
+            stdout = ""
         elif args == self.INSPECIONAR_VOLUME:
             return CompletedProcess(
                 comando, 1, "[]\n", f"Error response from daemon: get {self.VOLUME}: no such volume\n"
@@ -264,9 +353,11 @@ class TesteSessao(unittest.TestCase):
             [cmd for cmd in self.comandos if cmd[0] == "rm" or cmd[:2] == ("volume", "rm")],
             remocoes,
         )
-        self.assertEqual(self.comandos[-2:], [
-            ("ps", "-aq", "--filter", self.FILTRO), self.INSPECIONAR_VOLUME,
-        ])
+        indice_inspecao_volume = self.comandos.index(self.INSPECIONAR_VOLUME)
+        self.assertEqual(
+            self.comandos[indice_inspecao_volume - 1],
+            ("ps", "-aq", "--filter", self.FILTRO),
+        )
         self.assertIn(self.LISTAR_PARA_LIMPEZA, self.comandos)
 
     def verificar_agregado(self, n, base, media):
@@ -382,6 +473,169 @@ class TesteSessao(unittest.TestCase):
         self.coletor_sessao.parar.assert_called_once_with()
         self.preflight.assert_not_called()
 
+    def test_docker_nao_responsivo_aborta_antes_do_baseline_da_sessao(self):
+        with patch.object(
+            o, "verificar_saude_docker",
+            side_effect=o.DockerNaoResponsivo("timeout simulado"),
+        ):
+            codigo = o.principal([])
+
+        self.assertEqual(codigo, 1)
+        sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "docker_nao_responsivo")
+        self.assertEqual(resultado["categorias_falha"], ["falha_infraestrutura"])
+        self.coletor_sessao.iniciar.assert_not_called()
+        self.assertEqual(self.comandos, [])
+
+    def test_docker_nao_responsivo_aborta_tambem_sessao_oficial(self):
+        with (
+            patch.object(
+                o, "avaliar_gate_sessao",
+                return_value={"estado": "aprovado", "motivos": []},
+            ),
+            patch.object(
+                o, "verificar_saude_docker",
+                side_effect=o.DockerNaoResponsivo("timeout simulado"),
+            ),
+        ):
+            codigo = o.principal([
+                "--categoria", "oficial",
+                "--sessao-id", "sessao-oficial",
+                "--sequencia", "AB",
+                "--posicao-sessao", "1",
+                "--origem-sorteio", "sequência registrada",
+                "--semente", "123",
+            ])
+
+        self.assertEqual(codigo, 1)
+        sessao, = (self.raiz / "dados" / "oficial" / "testes_basicos").iterdir()
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "docker_nao_responsivo")
+        self.coletor_sessao.iniciar.assert_not_called()
+        self.assertEqual(self.comandos, [])
+
+    def test_docker_cai_apos_baseline_e_antes_do_preflight_com_container(self):
+        with patch.object(
+            o, "verificar_saude_docker",
+            side_effect=[None, o.DockerNaoResponsivo("timeout no preflight")],
+        ):
+            codigo = o.principal([])
+
+        self.assertEqual(codigo, 1)
+        sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "docker_nao_responsivo")
+        self.assertEqual(resultado["etapa"], "preflight")
+        self.preflight.assert_not_called()
+        self.assertFalse(any(comando[:2] == ("run", "-d") for comando in self.comandos))
+
+    def test_docker_nao_responsivo_antes_da_rodada_aborta_sem_criar_recursos(self):
+        with patch.object(
+            o, "verificar_saude_docker",
+            side_effect=[None, None, o.DockerNaoResponsivo("timeout na rodada")],
+        ):
+            codigo = o.principal([])
+
+        self.assertEqual(codigo, 1)
+        sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "docker_nao_responsivo")
+        self.assertIn("rodada_01_pos01_N1", resultado["etapa"])
+        self.assertFalse((sessao / "bloco01_pos01_N1").exists())
+        self.assertFalse(any(
+            comando[:2] == ("volume", "create") or comando[:2] == ("run", "-d")
+            for comando in self.comandos
+        ))
+
+    def test_saude_docker_falha_antes_de_criar_a_pasta_da_rodada(self):
+        pasta_sessao = self.raiz / "sessao"
+        pasta_sessao.mkdir()
+        with patch.object(
+            o, "verificar_saude_docker",
+            side_effect=o.DockerNaoResponsivo("daemon indisponível"),
+        ):
+            with self.assertRaisesRegex(o.DockerNaoResponsivo, "indisponível"):
+                o.testar_rodada(1, 1, pasta_sessao, Mock(), "piloto")
+
+        self.assertFalse((pasta_sessao / "bloco01_pos01_N1").exists())
+        self.assertEqual(self.comandos, [])
+
+    def test_somente_baseline_coleta_k_sem_preflight_ou_recursos(self):
+        codigo = o.principal([
+            "--somente-baseline", "2", "--resource-saver", "inativo",
+        ])
+
+        self.assertEqual(codigo, 0)
+        pasta, = (self.raiz / "dados" / "piloto" / "calibracao").iterdir()
+        resumo = json.loads((pasta / "resumo.json").read_text())
+        self.assertEqual(resumo["status"], "concluida")
+        self.assertEqual(len(resumo["baselines_coletados"]), 2)
+        for indice in (1, 2):
+            baseline = json.loads(
+                (pasta / f"baseline_{indice:02d}.json").read_text()
+            )
+            self.assertEqual(baseline["backend"], o.AMBIENTE)
+            self.assertEqual(baseline["resource_saver"], "inativo")
+            self.assertIs(baseline["suficiencia"]["estado"], True)
+            self.assertIn("processos_top15", baseline)
+            self.assertTrue((pasta / baseline["arquivos_brutos"]).is_dir())
+        self.assertEqual(self.comandos, [("version",), ("version",)])
+        self.preflight.assert_not_called()
+
+    def test_somente_baseline_aborta_sem_coletor_se_docker_nao_responde(self):
+        with patch.object(
+            o, "verificar_saude_docker",
+            side_effect=o.DockerNaoResponsivo("timeout simulado"),
+        ):
+            codigo = o.principal(["--somente-baseline", "1"])
+
+        self.assertEqual(codigo, 1)
+        pasta, = (self.raiz / "dados" / "piloto" / "calibracao").iterdir()
+        resumo = json.loads((pasta / "resumo.json").read_text())
+        resultado = json.loads((pasta / "resultado_sessao.json").read_text())
+        self.assertEqual(resumo["status"], "docker_nao_responsivo")
+        self.assertEqual(resultado["status"], "docker_nao_responsivo")
+        self.coletor_sessao.iniciar.assert_not_called()
+
+    def test_diagnostico_registra_expiracao_individual_de_comandos(self):
+        pasta = self.raiz / "diagnostico"
+        pasta.mkdir()
+        chamadas = []
+
+        def simular(comando, **kwargs):
+            chamadas.append((tuple(comando), kwargs["timeout"]))
+            if comando[0] == "docker" and comando[1] == "ps":
+                return CompletedProcess(
+                    comando, 0,
+                    "c001 worker\ncguard dvmm_basico_guarda_12345678\n", "",
+                )
+            if comando[0] == "docker" and comando[1] == "inspect":
+                raise TimeoutExpired(comando, 10)
+            if comando[0] == "docker":
+                return CompletedProcess(comando, 0, "logs\n", "")
+            if comando == ["free", "-h"]:
+                raise TimeoutExpired(comando, 10)
+            return CompletedProcess(comando, 0, "swap\n", "")
+
+        with patch.object(o.subprocess, "run", side_effect=simular):
+            diagnostico = o.capturar_diagnostico_falha(
+                pasta,
+                self.ROTULO,
+                self.GUARDA,
+                [(1, "c001")],
+            )
+
+        gravado = json.loads((pasta / "diagnostico_falha.json").read_text())
+        self.assertEqual(gravado, diagnostico)
+        self.assertTrue(all(timeout == 10 for _, timeout in chamadas))
+        self.assertTrue(all(
+            item["inspect_estado"]["estado"] == "expirado"
+            for item in diagnostico["containers"]
+        ))
+        self.assertEqual(diagnostico["memoria_host"]["free_h"]["estado"], "expirado")
+        self.assertEqual(diagnostico["memoria_host"]["swapon_show"]["stdout"], "swap")
+
     def test_falha_na_recuperacao_sysbench_oficial_fica_gravada_e_invalida(self):
         pasta_sessao = self.raiz / "sessao"
         pasta_sessao.mkdir()
@@ -464,8 +718,9 @@ class TesteSessao(unittest.TestCase):
     def test_agregado_n4_e_ordem_da_barreira(self):
         self.verificar_agregado(4, 1000, 1162.0)
         comandos = self.comandos
-        self.assertEqual(comandos[0], self.CRIAR_VOLUME)
-        guarda = comandos[1]
+        self.assertEqual(comandos[:3], [("version",)] * 3)
+        self.assertEqual(comandos[3], self.CRIAR_VOLUME)
+        guarda = comandos[4]
         self.assertIn(self.GUARDA, guarda)
         self.assertIn(self.ROTULO, guarda)
         self.assertIn(f"{self.VOLUME}:/sync", guarda)
@@ -473,8 +728,8 @@ class TesteSessao(unittest.TestCase):
             "flock", o.IMAGEM, "-F", "-x", "/sync/lock", "sh", "-c",
             "touch /sync/locked; exec sleep 86400",
         ))
-        self.assertEqual(comandos[2], ("exec", self.GUARDA, "test", "-e", "/sync/locked"))
-        for i, worker in enumerate(comandos[3:7], 1):
+        self.assertEqual(comandos[5], ("exec", self.GUARDA, "test", "-e", "/sync/locked"))
+        for i, worker in enumerate(comandos[6:10], 1):
             self.assertEqual(worker[:2], ("run", "-d"))
             self.assertIn(f"CID=c{i:03d}", worker)
             self.assertIn(self.ROTULO, worker)
@@ -485,7 +740,7 @@ class TesteSessao(unittest.TestCase):
             self.assertEqual(posicoes, sorted(posicoes))
             self.assertIn("--time=72 --events=0 --report-interval=1", script)
         encerrados = ("ps", "-a", "-q", "--filter", self.FILTRO, "--filter", "status=exited")
-        self.assertEqual(comandos[7:13], [
+        self.assertEqual(comandos[10:16], [
             encerrados, self.PRONTIDAO, encerrados, self.PRONTIDAO,
             ("kill", self.GUARDA), ("wait", "c001"),
         ])
@@ -518,15 +773,43 @@ class TesteSessao(unittest.TestCase):
         self.respostas["wait", "c002"] = (0, "2\n", "")
         self.verificar_rodada_incompleta("2", "codigo=2")
         self.assertEqual((self.rodada / "container_002.log").read_text(), saida_sysbench(2))
+        resultado = json.loads((self.rodada / "resultado_rodada.json").read_text())
+        self.assertEqual(resultado["status"], "falha_workload")
+        self.assertEqual(resultado["categorias_falha"], ["falha_workload"])
 
     def test_falha_na_coleta_de_log(self):
         self.respostas["logs", "c002"] = (1, "", "log indisponivel")
         self.verificar_rodada_incompleta("0", "docker logs: log indisponivel")
         self.assertEqual((self.rodada / "container_002.log").read_text(), "log indisponivel")
+        resultado = json.loads((self.rodada / "resultado_rodada.json").read_text())
+        self.assertEqual(resultado["status"], "falha_infraestrutura")
 
     def test_janela_incompleta_impede_soma(self):
         self.logs[2] = saida_sysbench(2, ausente=11)
         self.verificar_rodada_incompleta("0", "ausentes=11")
+        resultado = json.loads((self.rodada / "resultado_rodada.json").read_text())
+        self.assertEqual(resultado["status"], "falha_workload")
+
+    def test_timeout_wait_grava_diagnostico_e_classifica_infraestrutura(self):
+        self.respostas["wait", "c001"] = TimeoutExpired(
+            ["docker", "wait", "c001"], 192
+        )
+
+        self.assertEqual(self.executar_sessao(), 1)
+
+        rodada = json.loads((self.rodada / "resultado_rodada.json").read_text())
+        sessao = json.loads((self.sessao / "resultado_sessao.json").read_text())
+        diagnostico = json.loads(
+            (self.rodada / "diagnostico_falha.json").read_text()
+        )
+        self.assertEqual(rodada["status"], "falha_infraestrutura")
+        self.assertEqual(rodada["categorias_falha"], ["falha_infraestrutura"])
+        self.assertEqual(sessao["status"], "falha_infraestrutura")
+        self.assertEqual(diagnostico["containers"][0]["id"], "c001")
+        self.assertEqual(
+            diagnostico["containers"][0]["logs_tail_50"]["comando"][:4],
+            ["docker", "logs", "--tail", "50"],
+        )
 
     def test_interrupcao_registra_sessao_e_limpa_rodada(self):
         self.respostas["wait", "c001"] = KeyboardInterrupt()
@@ -607,6 +890,10 @@ class TesteSessao(unittest.TestCase):
         consulta = ("ps", "-a", "-q", "--filter", self.FILTRO, "--filter", "status=exited")
         self.respostas[consulta] = (0, "c001\n", "")
         self.assertEqual(self.executar_sessao(), 1)
+        rodada = json.loads((self.rodada / "resultado_rodada.json").read_text())
+        sessao = json.loads((self.sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(rodada["status"], "falha_workload")
+        self.assertEqual(sessao["status"], "falha_workload")
         self.assertNotIn(self.PRONTIDAO, self.comandos)
         self.assertNotIn(("kill", self.GUARDA), self.comandos)
         self.assertIn("encerrou antes da liberacao", (self.rodada / "estado_rodada.txt").read_text())
@@ -635,6 +922,10 @@ class TesteSessao(unittest.TestCase):
         self.respostas[self.INSPECIONAR_VOLUME] = (0, '[{"Name": "%s"}]' % self.VOLUME, "")
         self.assertEqual(self.executar_sessao(), 1)
         self.assertIn(self.VOLUME, (self.rodada / "limpeza_pendente.txt").read_text())
+        resultado = json.loads((self.rodada / "resultado_rodada.json").read_text())
+        self.assertEqual(resultado["status"], "falha_infraestrutura")
+        self.assertEqual(resultado["categorias_falha"], ["falha_infraestrutura"])
+        self.assertTrue((self.rodada / "diagnostico_falha.json").is_file())
         self.verificar_limpeza(("c001",))
 
     def test_volume_ausente_confirmado_pelo_daemon(self):
@@ -656,7 +947,9 @@ class TesteSessao(unittest.TestCase):
         self.preflight.side_effect = RuntimeError("backend divergente")
         self.assertEqual(self.executar_sessao(), 1)
         self.assertEqual((self.sessao / "erro_preflight.txt").read_text(), "backend divergente")
-        self.assertEqual(self.comandos, [])
+        self.assertEqual(self.comandos, [("version",), ("version",)])
+        resultado = json.loads((self.sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "falha_instrumentacao")
 
 
 if __name__ == "__main__":

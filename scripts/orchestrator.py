@@ -35,6 +35,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,7 +103,7 @@ COLUNAS = ["rodada", "containers_na_rodada", "repeticao", "bloco",
            "status", "codigo_saida", "eventos_por_segundo_diagnostico",
            "total_eventos", "tempo_sysbench_s", "quantidade_relatorios",
            "t_inicio_vm_epoch", "relatorios_janela", "eps_medio_janela",
-           "intervalos_ausentes", "intervalos_duplicados"]
+           "intervalos_ausentes", "intervalos_duplicados", "categoria_falha"]
 
 
 def salvar_json(caminho, dados):
@@ -115,13 +116,165 @@ class FalhaInstrumentacaoRodada(Exception):
     """Interrompe uma rodada quando o baseline oficial impede a carga."""
 
 
+class FalhaDocker(RuntimeError):
+    """Comando Docker falhou ou não pôde ser consultado."""
+
+
+class FalhaWorkloadRodada(RuntimeError):
+    """Worker ou sincronização da carga falhou."""
+
+
+class FalhaInfraestruturaRodada(RuntimeError):
+    """A infraestrutura da rodada não atingiu um estado utilizável."""
+
+
+class DockerNaoResponsivo(FalhaDocker):
+    """A verificação de saúde do daemon expirou ou falhou."""
+
+
 def executar_docker(*argumentos, limite=60, verificar=True):
     """Executa um comando docker e devolve o resultado, incluindo erros."""
     resultado = subprocess.run(["docker", *argumentos], capture_output=True,
                                text=True, timeout=limite)
     if verificar and resultado.returncode != 0:
-        raise RuntimeError(resultado.stderr.strip() or "Docker retornou erro")
+        raise FalhaDocker(resultado.stderr.strip() or "Docker retornou erro")
     return resultado
+
+
+def verificar_saude_docker():
+    """Confirma que o daemon responde antes de iniciar uma medição."""
+    try:
+        resultado = executar_docker("version", limite=15, verificar=False)
+    except (OSError, subprocess.TimeoutExpired) as erro:
+        raise DockerNaoResponsivo(f"docker version não respondeu em 15 s: {erro}") from erro
+    if resultado.returncode != 0:
+        detalhe = resultado.stderr.strip() or f"código {resultado.returncode}"
+        raise DockerNaoResponsivo(f"docker version falhou: {detalhe}")
+    return resultado.stdout.strip()
+
+
+def _resultado_comando_diagnostico(comando, *, docker=False):
+    try:
+        if docker:
+            resultado = executar_docker(*comando[1:], limite=10, verificar=False)
+        else:
+            resultado = subprocess.run(
+                comando, capture_output=True, text=True, timeout=10
+            )
+    except subprocess.TimeoutExpired as erro:
+        return {
+            "comando": comando,
+            "estado": "expirado",
+            "erro": str(erro),
+            "stdout": "",
+            "stderr": "",
+        }
+    except OSError as erro:
+        return {
+            "comando": comando,
+            "estado": "falhou",
+            "erro": f"{type(erro).__name__}: {erro}",
+            "stdout": "",
+            "stderr": "",
+        }
+    return {
+        "comando": comando,
+        "estado": "ok" if resultado.returncode == 0 else "falhou",
+        "codigo_saida": resultado.returncode,
+        "stdout": resultado.stdout,
+        "stderr": resultado.stderr,
+    }
+
+
+def capturar_diagnostico_falha(pasta_rodada, rotulo, nome_guarda, criados):
+    """Salva consultas de melhor esforço sem fazer a limpeza depender delas."""
+    comando_ps = [
+        "docker", "ps", "-a", "--filter", f"label={rotulo}",
+        "--format", "{{.ID}} {{.Names}}",
+    ]
+    consulta_ps = _resultado_comando_diagnostico(comando_ps, docker=True)
+    containers = {}
+    if consulta_ps["estado"] == "ok":
+        for linha in consulta_ps["stdout"].splitlines():
+            campos = linha.split(None, 1)
+            if campos:
+                container_id = campos[0]
+                containers[container_id] = {
+                    "id": container_id,
+                    "nome": campos[1] if len(campos) == 2 else None,
+                }
+
+    por_nome = {item["nome"]: item["id"] for item in containers.values()}
+    for _, container_id in criados:
+        if container_id and container_id not in containers:
+            containers[container_id] = {"id": container_id, "nome": None}
+    alvo_guarda = por_nome.get(nome_guarda, nome_guarda)
+    containers.setdefault(alvo_guarda, {"id": alvo_guarda, "nome": nome_guarda})
+
+    detalhes = []
+    for container_id, identidade in containers.items():
+        inspect = _resultado_comando_diagnostico(
+            ["docker", "inspect", "--format", "{{json .State}}", container_id],
+            docker=True,
+        )
+        logs = _resultado_comando_diagnostico(
+            ["docker", "logs", "--tail", "50", container_id], docker=True,
+        )
+        detalhes.append({
+            **identidade,
+            "inspect_estado": inspect,
+            "logs_tail_50": logs,
+        })
+
+    free = _resultado_comando_diagnostico(["free", "-h"])
+    swapon = _resultado_comando_diagnostico(["swapon", "--show"])
+    free["stdout"] = "\n".join(free["stdout"].splitlines()[:20])
+    swapon["stdout"] = "\n".join(swapon["stdout"].splitlines()[:20])
+    diagnostico = {
+        "horario_utc": datetime.now(timezone.utc).isoformat(),
+        "rotulo_rodada": rotulo,
+        "docker_ps": consulta_ps,
+        "containers": detalhes,
+        "memoria_host": {"free_h": free, "swapon_show": swapon},
+    }
+    salvar_json(Path(pasta_rodada) / "diagnostico_falha.json", diagnostico)
+    return diagnostico
+
+
+def _iniciar_diagnostico_falha(pasta_rodada, rotulo, nome_guarda, criados):
+    def capturar():
+        try:
+            capturar_diagnostico_falha(pasta_rodada, rotulo, nome_guarda, criados)
+        except OSError as erro:
+            print(f"  AVISO: falha ao salvar diagnostico_falha.json: {erro}", flush=True)
+
+    thread = threading.Thread(target=capturar, name="diagnostico-falha", daemon=True)
+    thread.start()
+    return thread
+
+
+def _comando_docker_da_falha(erro):
+    if isinstance(erro, FalhaDocker):
+        return True
+    comando = getattr(erro, "cmd", None)
+    if isinstance(comando, (list, tuple)) and comando:
+        return comando[0] == "docker"
+    return isinstance(erro, OSError) and getattr(erro, "filename", None) == "docker"
+
+
+def _categoria_falha_erro(erro):
+    if isinstance(erro, (FalhaDocker, FalhaInfraestruturaRodada)):
+        return "falha_infraestrutura"
+    if isinstance(erro, FalhaWorkloadRodada):
+        return "falha_workload"
+    if _comando_docker_da_falha(erro):
+        return "falha_infraestrutura"
+    return "falha_instrumentacao"
+
+
+def _adicionar_categoria(categorias, categoria):
+    if categoria not in categorias:
+        categorias.append(categoria)
 
 
 # Cada linha tem um indice em segundos e as metricas daquele intervalo.
@@ -355,6 +508,43 @@ def conferir_ambiente():
             "processos_kvm": processos_kvm}
 
 
+def conferir_backend_sem_criar_container():
+    """Conferência curta do backend para baselines, sem usar o pré-voo com docker run."""
+    if AMBIENTE not in AMBIENTES_VALIDOS:
+        raise RuntimeError(f"AMBIENTE {AMBIENTE!r} invalido. Use um de {AMBIENTES_VALIDOS}.")
+    if not sys.platform.startswith("linux"):
+        raise RuntimeError("Esta versao so sabe conferir o backend no Linux.")
+    try:
+        contexto = executar_docker("context", "show", limite=15).stdout.strip()
+        info = json.loads(executar_docker(
+            "info", "--format", "{{json .}}", limite=15
+        ).stdout)
+    except (FalhaDocker, OSError, subprocess.TimeoutExpired) as erro:
+        raise DockerNaoResponsivo(f"consulta do backend não respondeu: {erro}") from erro
+    if contexto != "desktop-linux":
+        raise RuntimeError(f"Contexto atual: {contexto!r}; esperado: 'desktop-linux'")
+    if info.get("OperatingSystem") != "Docker Desktop":
+        raise RuntimeError(
+            f"Esperado 'Docker Desktop', mas o docker diz: "
+            f"{info.get('OperatingSystem')!r} (Docker Engine nativo?)."
+        )
+    if info.get("NCPU") != VCPUS_ESPERADAS or info.get("OSType") != "linux":
+        raise RuntimeError(f"Esperada uma VM Docker Linux com {VCPUS_ESPERADAS} CPUs.")
+    processos_kvm = listar_processos_kvm()
+    backend_ok, mensagem = avaliar_backend(processos_kvm, AMBIENTE)
+    if not backend_ok:
+        raise RuntimeError(mensagem)
+    return {
+        "contexto": contexto,
+        "sistema_docker": info.get("OperatingSystem"),
+        "kernel_vm": info.get("KernelVersion"),
+        "cpus_vm": info["NCPU"],
+        "backend_declarado": AMBIENTE,
+        "backend_conferido": mensagem,
+        "processos_kvm": processos_kvm,
+    }
+
+
 def salvar_logs_de_diagnostico(criados, pasta_rodada):
     """Se a barreira falhar, guarda o log de cada container para ver o que houve."""
     for indice, container_id in criados:
@@ -367,13 +557,20 @@ def salvar_erro_parcial(pasta_rodada, motivo, criados):
     """Preserva diagnosticos antes de remover os containers da rodada."""
     (pasta_rodada / "estado_rodada.txt").write_text(
         f"{datetime.now(timezone.utc).isoformat()} | {motivo}\n", encoding="utf-8")
+    falhas = []
     for indice, cid in criados:
         try:
             logs = executar_docker("logs", cid, verificar=False, limite=15)
             (pasta_rodada / f"parcial_{indice:03d}.log").write_text(
                 logs.stdout + logs.stderr, encoding="utf-8")
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+            if logs.returncode != 0:
+                falhas.append(f"docker logs {cid}: código {logs.returncode}: {logs.stderr.strip()}")
+        except (OSError, subprocess.TimeoutExpired) as erro:
+            falhas.append(f"docker logs {cid}: {type(erro).__name__}: {erro}")
+    if falhas:
+        with (pasta_rodada / "estado_rodada.txt").open("a", encoding="utf-8") as arquivo:
+            arquivo.write("\n".join(falhas) + "\n")
+    return falhas
 
 
 def limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada):
@@ -434,6 +631,7 @@ def limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada):
 
 def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
     """Sincroniza N workers, valida janela 11..70, guarda logs e limpa."""
+    verificar_saude_docker()
     bloco = repeticao
     id_rodada = f"bloco{bloco:02d}_pos{posicao:02d}_N{n}"
     pasta_rodada = pasta / id_rodada
@@ -450,11 +648,14 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
     janela_completa = False
     erro_recuperacao = None
     interrupcao_recuperacao = False
+    diagnostico_thread = None
     baseline_host = {
         "baseline_rodada": None,
         "recuperacao": None,
     }
     falhas_instrumentacao = []
+    falhas_workload = []
+    categorias_falha = []
     resultado_rodada = {
         "rodada": id_rodada,
         "categoria": categoria,
@@ -466,6 +667,8 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
         "valida": False,
         "dados_preservados": True,
         "falhas_instrumentacao": falhas_instrumentacao,
+        "falhas_workload": falhas_workload,
+        "categorias_falha": categorias_falha,
     }
 
     try:
@@ -494,10 +697,15 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
                         "--network", "none", "-v", f"{volume}:/sync",
                         "--entrypoint", "flock", IMAGEM, "-F", "-x", "/sync/lock",
                         "sh", "-c", "touch /sync/locked; exec sleep 86400", limite=120)
-        esperar_ate(lambda: executar_docker(
-            "exec", nome_guarda, "test", "-e", "/sync/locked",
-            verificar=False).returncode == 0,
-            LIMITE_GUARDA_S, "o guarda trancar a porta")
+        try:
+            esperar_ate(lambda: executar_docker(
+                "exec", nome_guarda, "test", "-e", "/sync/locked",
+                verificar=False).returncode == 0,
+                LIMITE_GUARDA_S, "o guarda trancar a porta")
+        except RuntimeError as erro:
+            if str(erro).startswith("Tempo esgotado"):
+                raise FalhaInfraestruturaRodada(str(erro)) from erro
+            raise
 
         for indice in range(1, n + 1):
             nome = f"dvmm_basico_{uuid4().hex[:12]}"
@@ -514,13 +722,18 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
             morreu = executar_docker("ps", "-a", "-q", "--filter", f"label={rotulo}",
                                      "--filter", "status=exited", verificar=False)
             if morreu.stdout.split():
-                raise RuntimeError("Um container encerrou antes da liberacao")
+                raise FalhaWorkloadRodada("Um container encerrou antes da liberacao")
             prontos = executar_docker("exec", nome_guarda, "sh", "-c",
                                       "ls /sync/ready 2>/dev/null | wc -l", verificar=False)
             return prontos.returncode == 0 and prontos.stdout.strip() == str(n)
 
-        esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
-                    f"os {n} containers chegarem na barreira")
+        try:
+            esperar_ate(todos_na_porta, LIMITE_PRONTOS_BASE_S + 2 * n,
+                        f"os {n} containers chegarem na barreira")
+        except RuntimeError as erro:
+            if str(erro).startswith("Tempo esgotado"):
+                raise FalhaWorkloadRodada(str(erro)) from erro
+            raise
         print(f"  Todos os {n} na barreira. Soltando...", flush=True)
         carga_iniciada = True
         coletor.registrar("janela_carga_inicio")
@@ -563,10 +776,23 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
                        and dados["eventos_por_segundo_diagnostico"] is not None
                        and dados["t_inicio_vm_epoch"] is not None)
             ok = ok_base and dados["janela_valida"]
+            categoria_falha = None
             if dados["t_inicio_vm_epoch"] is not None:
                 inicios.append(dados["t_inicio_vm_epoch"])
             if not ok:
                 falhas += 1
+                if espera.returncode != 0 or logs.returncode != 0:
+                    categoria_falha = "falha_infraestrutura"
+                    _adicionar_categoria(categorias_falha, categoria_falha)
+                else:
+                    categoria_falha = "falha_workload"
+                    _adicionar_categoria(categorias_falha, categoria_falha)
+                    falhas_workload.append({
+                        "worker": indice,
+                        "codigo_saida": codigo,
+                        "janela_valida": dados["janela_valida"],
+                        "relatorios_janela": dados["relatorios_janela"],
+                    })
                 (pasta_rodada / f"erro_{indice:03d}.txt").write_text(
                     f"codigo={codigo} | janela_valida={dados['janela_valida']} "
                     f"| ausentes={dados['intervalos_ausentes']} "
@@ -580,6 +806,7 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
                 "posicao_no_bloco": posicao, "container": indice,
                 "status": "ok_tecnico" if ok else "incompleto",
                 "codigo_saida": codigo,
+                "categoria_falha": categoria_falha,
                 **{k: dados[k] for k in COLUNAS if k in dados},
             })
             parsed.append(dados if ok else None)
@@ -627,7 +854,9 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
     except FalhaInstrumentacaoRodada as erro:
         resultado_rodada["status"] = "falha_instrumentacao"
         resultado_rodada["motivo"] = str(erro)
+        _adicionar_categoria(categorias_falha, "falha_instrumentacao")
     except KeyboardInterrupt as erro:
+        _adicionar_categoria(categorias_falha, "falha_instrumentacao")
         falhas_instrumentacao.append({
             "etapa": "rodada",
             "estado": "interrompida",
@@ -635,14 +864,46 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
         })
         motivo = "SIGTERM" if isinstance(erro, TerminoSolicitado) else "Ctrl+C"
         try:
-            salvar_erro_parcial(pasta_rodada, f"interrompida ({motivo})", criados)
+            falhas_parciais = salvar_erro_parcial(
+                pasta_rodada, f"interrompida ({motivo})", criados
+            )
+            if falhas_parciais:
+                _adicionar_categoria(categorias_falha, "falha_infraestrutura")
         except Exception as exc:
             print(f"  AVISO: falha ao salvar diagnóstico da interrupção: {exc}", flush=True)
         raise
     except Exception as exc:
         resultado_rodada["status"] = "falha_execucao"
         resultado_rodada["erro_execucao"] = f"{type(exc).__name__}: {exc}"
-        salvar_erro_parcial(pasta_rodada, f"falha: {type(exc).__name__}: {exc}", criados)
+        comando = getattr(exc, "cmd", None)
+        if (
+            isinstance(exc, subprocess.TimeoutExpired)
+            and isinstance(comando, (list, tuple))
+            and len(comando) > 1
+            and comando[0] == "docker"
+            and comando[1] == "wait"
+        ):
+            _adicionar_categoria(categorias_falha, "falha_infraestrutura")
+            diagnostico_thread = _iniciar_diagnostico_falha(
+                pasta_rodada, rotulo, nome_guarda, criados
+            )
+        elif isinstance(exc, FalhaInfraestruturaRodada) or _comando_docker_da_falha(exc):
+            _adicionar_categoria(categorias_falha, "falha_infraestrutura")
+        elif isinstance(exc, FalhaWorkloadRodada):
+            _adicionar_categoria(categorias_falha, "falha_workload")
+            falhas_workload.append({"erro": str(exc)})
+        else:
+            _adicionar_categoria(categorias_falha, "falha_instrumentacao")
+            falhas_instrumentacao.append({
+                "etapa": "rodada",
+                "estado": "falha",
+                "motivo": f"{type(exc).__name__}: {exc}",
+            })
+        falhas_parciais = salvar_erro_parcial(
+            pasta_rodada, f"falha: {type(exc).__name__}: {exc}", criados
+        )
+        if falhas_parciais:
+            _adicionar_categoria(categorias_falha, "falha_infraestrutura")
         raise
     finally:
         interrupcao_em_curso = isinstance(sys.exc_info()[1], KeyboardInterrupt)
@@ -655,8 +916,21 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
                 limpeza_ok = limpar_rodada(criados, nome_guarda, volume, rotulo, pasta_rodada)
             except Exception as exc:
                 erro_limpeza = exc
+                _adicionar_categoria(categorias_falha, "falha_infraestrutura")
                 if interrupcao_em_curso:
                     print(f"  AVISO: falha na limpeza Docker após interrupção: {exc}", flush=True)
+            if not limpeza_ok:
+                _adicionar_categoria(categorias_falha, "falha_infraestrutura")
+                if diagnostico_thread is None:
+                    try:
+                        capturar_diagnostico_falha(
+                            pasta_rodada, rotulo, nome_guarda, criados
+                        )
+                    except OSError as exc:
+                        print(f"  AVISO: falha ao salvar diagnostico_falha.json: {exc}",
+                              flush=True)
+            if diagnostico_thread is not None:
+                diagnostico_thread.join()
             if not interrupcao_em_curso and limpeza_ok and coletor_iniciado and carga_iniciada:
                 try:
                     baseline_host["recuperacao"] = capturar_janela(
@@ -703,11 +977,7 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
                 if interrupcao_em_curso:
                     print(f"  AVISO: falha ao parar o coletor após interrupção: {exc}", flush=True)
             if erro_limpeza:
-                falhas_instrumentacao.append({
-                    "etapa": "limpeza",
-                    "estado": "falha",
-                    "motivo": str(erro_limpeza),
-                })
+                resultado_rodada["erro_limpeza"] = f"{type(erro_limpeza).__name__}: {erro_limpeza}"
             if erro_coletor or (coletor_iniciado and codigo_coletor != 0):
                 falhas_instrumentacao.append({
                     "etapa": "coletor",
@@ -736,11 +1006,9 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
                         "motivos": baseline_host["suficiencia_amostral_host"].get("motivos", []),
                     })
                 if not limpeza_ok:
-                    falhas_instrumentacao.append({
-                        "etapa": "limpeza",
-                        "estado": "não_confirmada",
-                        "motivo": f"consulte limpeza_pendente.txt em {pasta_rodada}",
-                    })
+                    resultado_rodada["limpeza_confirmada"] = False
+                else:
+                    resultado_rodada["limpeza_confirmada"] = True
                 if erro_recuperacao is not None and not interrupcao_recuperacao:
                     baseline_host["recuperacao"] = {
                         "estado": "falha_instrumentacao",
@@ -779,11 +1047,19 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
                     raise
         resultado_rodada["falhas_instrumentacao"] = falhas_instrumentacao
         if falhas_instrumentacao:
+            _adicionar_categoria(categorias_falha, "falha_instrumentacao")
+        if falhas_workload:
+            _adicionar_categoria(categorias_falha, "falha_workload")
+        if "falha_infraestrutura" in categorias_falha:
+            resultado_rodada["status"] = "falha_infraestrutura"
+        elif "falha_instrumentacao" in categorias_falha:
             resultado_rodada["status"] = "falha_instrumentacao"
+        elif "falha_workload" in categorias_falha:
+            resultado_rodada["status"] = "falha_workload"
         elif resultado_rodada["status"] != "falha_execucao":
             resultado_rodada["status"] = "ok_tecnico" if janela_completa else "incompleta"
         resultado_rodada["valida"] = (
-            not falhas_instrumentacao and janela_completa and limpeza_ok
+            not categorias_falha and janela_completa and limpeza_ok
             and codigo_coletor == 0
         )
         try:
@@ -797,16 +1073,151 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
     return {
         "falhas_clientes": falhas,
         "falhas_instrumentacao": len(falhas_instrumentacao),
+        "categorias_falha": categorias_falha,
         "status": resultado_rodada["status"],
         "valida": resultado_rodada["valida"],
     }
 
 
+def coletar_baselines(quantidade, estado_resource_saver):
+    """Coleta referências consecutivas sem executar carga ou criar containers."""
+    base = RAIZ / "dados" / "piloto" / "calibracao"
+    pasta = base / (
+        datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6]
+    )
+    pasta.mkdir(parents=True)
+    coletados = []
+    backend_info = None
+
+    def salvar_resumo(status, erro=None):
+        dados = {
+            "status": status,
+            "backend_declarado": AMBIENTE,
+            "backend_conferido": backend_info,
+            "resource_saver": estado_resource_saver,
+            "quantidade_solicitada": quantidade,
+            "baselines_coletados": coletados,
+        }
+        if erro is not None:
+            dados["erro"] = f"{type(erro).__name__}: {erro}"
+        salvar_json(pasta / "resumo.json", dados)
+
+    for indice in range(1, quantidade + 1):
+        try:
+            verificar_saude_docker()
+        except DockerNaoResponsivo as erro:
+            salvar_resumo("docker_nao_responsivo", erro)
+            salvar_json(pasta / "resultado_sessao.json", {
+                "codigo": 1,
+                "status": "docker_nao_responsivo",
+                "categoria": "piloto",
+                "categorias_falha": ["falha_infraestrutura"],
+                "etapa": f"baseline_{indice:02d}",
+                "erro": f"{type(erro).__name__}: {erro}",
+            })
+            print(f"ERRO: {erro}")
+            return 1
+
+        if backend_info is None:
+            try:
+                backend_info = conferir_backend_sem_criar_container()
+            except DockerNaoResponsivo as erro:
+                salvar_resumo("docker_nao_responsivo", erro)
+                salvar_json(pasta / "resultado_sessao.json", {
+                    "codigo": 1,
+                    "status": "docker_nao_responsivo",
+                    "categoria": "piloto",
+                    "categorias_falha": ["falha_infraestrutura"],
+                    "etapa": "conferencia_backend",
+                    "erro": f"{type(erro).__name__}: {erro}",
+                })
+                print(f"ERRO: {erro}")
+                return 1
+            except RuntimeError as erro:
+                salvar_resumo("falha_preflight", erro)
+                salvar_json(pasta / "resultado_sessao.json", {
+                    "codigo": 1,
+                    "status": "falha_preflight",
+                    "categoria": "piloto",
+                    "etapa": "conferencia_backend",
+                    "erro": f"{type(erro).__name__}: {erro}",
+                })
+                print(f"ERRO: {erro}")
+                return 1
+
+        nome = f"baseline_{indice:02d}"
+        pasta_bruta = pasta / f"brutos_{nome}"
+        pasta_bruta.mkdir()
+        coletor = ColetorHost(pasta_bruta, nome)
+        processos = {}
+        janela = None
+        codigo_coletor = None
+        try:
+            coletor.iniciar()
+            processos["inicio"] = capturar_processos()
+            janela = capturar_janela(
+                coletor, pasta_bruta, nome, DURACAO_BASELINE_SESSAO_S
+            )
+            processos["fim"] = capturar_processos()
+        except KeyboardInterrupt as erro:
+            salvar_resumo("interrompida", erro)
+            raise
+        except Exception as erro:
+            salvar_resumo("falha_execucao", erro)
+            raise
+        finally:
+            codigo_coletor = coletor.parar()
+
+        baseline = {
+            "indice": indice,
+            "horario_utc": datetime.now(timezone.utc).isoformat(),
+            "backend": backend_info["backend_declarado"],
+            "backend_conferido": backend_info["backend_conferido"],
+            "resource_saver": estado_resource_saver,
+            "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,
+            "resumo": janela["resumo"],
+            "suficiencia": janela["suficiencia"],
+            "processos_top15": processos,
+            "codigo_coletor": codigo_coletor,
+            "arquivos_brutos": str(pasta_bruta.relative_to(pasta)),
+        }
+        salvar_json(pasta / f"{nome}.json", baseline)
+        coletados.append({
+            "arquivo": f"{nome}.json",
+            "suficiencia": janela["suficiencia"].get("estado"),
+            "codigo_coletor": codigo_coletor,
+        })
+        salvar_resumo("coletando")
+
+    insuficientes = [
+        item for item in coletados
+        if item["suficiencia"] is not True or item["codigo_coletor"] != 0
+    ]
+    status = "coletada_com_baselines_insuficientes" if insuficientes else "concluida"
+    salvar_resumo(status)
+    salvar_json(pasta / "resultado_sessao.json", {
+        "codigo": int(bool(insuficientes)),
+        "status": status,
+        "categoria": "piloto",
+        "baselines_coletados": len(coletados),
+    })
+    print(f"Baselines coletados em: {pasta}")
+    return int(bool(insuficientes))
+
+
 def main(
     categoria="piloto", estado_resource_saver="desconhecido",
     metadados_sessao=None, niveis=(1,), repeticoes=1, semente=None,
+    somente_baseline=None,
 ):
     """Roda todas as rodadas. Devolve o total de containers com falha."""
+    if somente_baseline is not None:
+        if categoria != "piloto":
+            raise ValueError("--somente-baseline só pode ser usado na categoria piloto.")
+        if isinstance(somente_baseline, bool) or somente_baseline < 1:
+            raise ValueError("K de --somente-baseline deve ser positivo.")
+        return coletar_baselines(somente_baseline, estado_resource_saver)
+
     metadados_sessao = validar_metadados_sessao(
         categoria, **(metadados_sessao or {})
     )
@@ -859,6 +1270,20 @@ def main(
         })
         print(motivo)
         return 1
+    try:
+        verificar_saude_docker()
+    except DockerNaoResponsivo as erro:
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "docker_nao_responsivo",
+            "categoria": categoria,
+            "categorias_falha": ["falha_infraestrutura"],
+            "etapa": "baseline_sessao",
+            "erro": f"{type(erro).__name__}: {erro}",
+        })
+        print(f"ERRO: {erro}")
+        return 1
+
     coletor_sessao = ColetorHost(pasta, "baseline_sessao")
     processos = {}
     try:
@@ -881,11 +1306,30 @@ def main(
         (pasta / "erro_baseline.txt").write_text(
             f"{type(erro).__name__}: {erro}\n", encoding="utf-8"
         )
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "falha_instrumentacao",
+            "categoria": categoria,
+            "categorias_falha": ["falha_instrumentacao"],
+            "etapa": "baseline_sessao",
+            "erro": f"{type(erro).__name__}: {erro}",
+        })
         raise
     finally:
         codigo_coletor_sessao = coletor_sessao.parar()
     if codigo_coletor_sessao != 0:
-        raise RuntimeError(f"Coletor do baseline de sessão encerrou com código {codigo_coletor_sessao}.")
+        erro = RuntimeError(
+            f"Coletor do baseline de sessão encerrou com código {codigo_coletor_sessao}."
+        )
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "falha_instrumentacao",
+            "categoria": categoria,
+            "categorias_falha": ["falha_instrumentacao"],
+            "etapa": "baseline_sessao",
+            "erro": str(erro),
+        })
+        raise erro
 
     suf_baseline = janela_baseline["suficiencia"]
     gate = avaliar_gate_sessao(
@@ -914,18 +1358,40 @@ def main(
         return 1
 
     try:
+        verificar_saude_docker()
         parametros["ambiente"] = conferir_ambiente()
         parametros["monitoramento_host"] = configuracao_host()
     except KeyboardInterrupt as erro:
         registrar_interrupcao(pasta, erro)
         raise
+    except DockerNaoResponsivo as erro:
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "docker_nao_responsivo",
+            "categoria": categoria,
+            "categorias_falha": ["falha_infraestrutura"],
+            "etapa": "preflight",
+            "erro": f"{type(erro).__name__}: {erro}",
+        })
+        print(f"ERRO: {erro}")
+        return 1
     except Exception as erro:
         (pasta / "erro_preflight.txt").write_text(str(erro), encoding="utf-8")
+        categoria_falha = _categoria_falha_erro(erro)
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": categoria_falha,
+            "categoria": categoria,
+            "categorias_falha": [categoria_falha],
+            "etapa": "preflight",
+            "erro": f"{type(erro).__name__}: {erro}",
+        })
         raise
     salvar_json(pasta / "configuracao_usada.json", parametros)
 
     total_falhas = 0
     total_falhas_instrumentacao = 0
+    categorias_falha_sessao = []
     estatisticas = {}
     with (pasta / "resultados.csv").open("w", newline="", encoding="utf-8") as f:
         escritor = csv.DictWriter(f, fieldnames=COLUNAS)
@@ -948,6 +1414,19 @@ def main(
                         resultado_rodada = testar_rodada(
                             n, repeticao, pasta, escritor, categoria, posicao=posicao
                         )
+                    except DockerNaoResponsivo as erro:
+                        contagem["invalidas"] += 1
+                        salvar_json(pasta / "resultado_sessao.json", {
+                            "codigo": 1,
+                            "status": "docker_nao_responsivo",
+                            "categoria": categoria,
+                            "categorias_falha": ["falha_infraestrutura"],
+                            "etapa": f"rodada_{repeticao:02d}_pos{posicao:02d}_N{n}",
+                            "erro": f"{type(erro).__name__}: {erro}",
+                            "por_celula": estatisticas,
+                        })
+                        print(f"ERRO: {erro}")
+                        return 1
                     except KeyboardInterrupt:
                         contagem["invalidas"] += 1
                         contagem["falhas_instrumentacao"] += 1
@@ -965,6 +1444,8 @@ def main(
                     total_falhas_instrumentacao += (
                         resultado_rodada["falhas_instrumentacao"]
                     )
+                    for categoria_falha in resultado_rodada["categorias_falha"]:
+                        _adicionar_categoria(categorias_falha_sessao, categoria_falha)
                     f.flush()
         except KeyboardInterrupt as erro:
             registrar_interrupcao(pasta, erro)
@@ -977,10 +1458,12 @@ def main(
             })
             raise
         except Exception as erro:
+            categoria_falha = _categoria_falha_erro(erro)
             salvar_json(pasta / "resultado_sessao.json", {
                 "codigo": 1,
-                "status": "falha_execucao",
+                "status": categoria_falha,
                 "categoria": categoria,
+                "categorias_falha": [categoria_falha],
                 "erro": f"{type(erro).__name__}: {erro}",
                 "por_celula": estatisticas,
             })
@@ -991,11 +1474,14 @@ def main(
               f"{total_falhas_instrumentacao} falha(s) de instrumentação. "
               "Veja a coluna 'status' do resultados.csv e os arquivos erro_*.txt.")
     print("ATENCAO: dados diagnósticos, fora do artigo.")
-    codigo_saida = int(bool(total_falhas or total_falhas_instrumentacao))
+    codigo_saida = int(bool(
+        total_falhas or total_falhas_instrumentacao or categorias_falha_sessao
+    ))
     salvar_json(pasta / "resultado_sessao.json", {
         "codigo": codigo_saida,
         "status": "concluida_com_falhas" if codigo_saida else "concluida",
         "categoria": categoria,
+        "categorias_falha": categorias_falha_sessao,
         "rodadas_tentadas": sum(c["tentadas"] for c in estatisticas.values()),
         "rodadas_validas": sum(c["validas"] for c in estatisticas.values()),
         "rodadas_invalidas": sum(c["invalidas"] for c in estatisticas.values()),
@@ -1035,7 +1521,17 @@ def principal(argv=None):
     parser.add_argument("--niveis", type=int, nargs="+", default=[1])
     parser.add_argument("--repeticoes", type=int, default=1)
     parser.add_argument("--semente", type=int)
+    parser.add_argument(
+        "--somente-baseline",
+        type=int,
+        metavar="K",
+        help="coleta K baselines consecutivos de 60 s sem executar carga",
+    )
     args = parser.parse_args(argv or [])
+    if args.somente_baseline is not None and args.categoria != "piloto":
+        parser.error("--somente-baseline só pode ser usado na categoria piloto")
+    if args.somente_baseline is not None and args.somente_baseline < 1:
+        parser.error("K de --somente-baseline deve ser positivo")
 
     def interromper(numero, _):
         raise TerminoSolicitado() if numero == signal.SIGTERM else KeyboardInterrupt()
@@ -1055,6 +1551,7 @@ def principal(argv=None):
             args.niveis,
             args.repeticoes,
             args.semente,
+            args.somente_baseline,
         )
     except KeyboardInterrupt as erro:
         term = isinstance(erro, TerminoSolicitado)

@@ -1,0 +1,241 @@
+"""Gera uma proposta local de limiares a partir de baselines sem carga."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+
+BACKENDS = ("L-DVMM", "L-QEMU")
+QUANTIDADE_BASELINES = 8
+FATOR_LIMITE_SUPERIOR = 1.25
+FOLGA_CPU_PCT = 1.0
+FOLGA_SWAP_PAGINAS = 100
+FATOR_RAM_MINIMA = 0.90
+METRICAS_CPU = (
+    "cpu_total_media_pct",
+    "cpu_total_desvio_pct",
+    "cpu_logica_max_media_pct",
+)
+
+
+def _numero(valor, campo, *, inteiro=False):
+    tipos = (int,) if inteiro else (int, float)
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, tipos)
+        or (isinstance(valor, float) and not math.isfinite(valor))
+        or valor < 0
+    ):
+        raise ValueError(f"métrica ausente ou inválida: {campo}")
+    return valor
+
+
+def extrair_metricas(baseline, backend, nome="baseline"):
+    if not isinstance(baseline, dict) or baseline.get("backend") != backend:
+        raise ValueError(f"{nome}: backend ausente ou diferente de {backend}")
+    if baseline.get("codigo_coletor") != 0:
+        raise ValueError(f"{nome}: coletor não encerrou com código 0")
+    if not isinstance(baseline.get("suficiencia"), dict) or (
+        baseline["suficiencia"].get("estado") is not True
+    ):
+        raise ValueError(f"{nome}: baseline sem amostragem suficiente")
+
+    resumo = baseline.get("resumo")
+    if not isinstance(resumo, dict):
+        raise ValueError(f"{nome}: resumo ausente")
+    cpu = resumo.get("cpu_pct")
+    if not isinstance(cpu, dict):
+        raise ValueError(f"{nome}: métricas de CPU ausentes")
+    total = cpu.get("cpu_total_pct")
+    if not isinstance(total, dict):
+        raise ValueError(f"{nome}: CPU total ausente")
+    logicas = sorted(
+        (
+            campo for campo in cpu
+            if campo.startswith("cpu") and campo.endswith("_pct")
+            and campo != "cpu_total_pct"
+        ),
+        key=lambda campo: int(campo[3:-4]),
+    )
+    if not logicas:
+        raise ValueError(f"{nome}: topologia lógica ausente")
+    medias_logicas = [
+        _numero(cpu[campo].get("media"), campo)
+        for campo in logicas
+        if isinstance(cpu.get(campo), dict)
+    ]
+    if len(medias_logicas) != len(logicas):
+        raise ValueError(f"{nome}: média de CPU lógica ausente")
+
+    memoria = resumo.get("ram_disponivel_kib")
+    if not isinstance(memoria, dict):
+        raise ValueError(f"{nome}: RAM disponível ausente")
+    recursos = baseline.get("resource_saver")
+    if recursos not in ("ativo", "inativo"):
+        raise ValueError(f"{nome}: Resource Saver deve ser declarado")
+    return {
+        "cpu_total_media_pct": _numero(total.get("media"), "cpu_total_media_pct"),
+        "cpu_total_desvio_pct": _numero(total.get("desvio_padrao"), "cpu_total_desvio_pct"),
+        "cpu_logica_max_media_pct": max(medias_logicas),
+        "ram_disponivel_min_kib": _numero(
+            memoria.get("minimo"), "ram_disponivel_min_kib"
+        ),
+        "pswpin_total": _numero(
+            resumo.get("pswpin_delta_paginas"), "pswpin_total", inteiro=True
+        ),
+        "pswpout_total": _numero(
+            resumo.get("pswpout_delta_paginas"), "pswpout_total", inteiro=True
+        ),
+        "cpu_logicas": logicas,
+        "resource_saver_esperado": recursos,
+    }
+
+
+def _calcular_limiares(amostras):
+    maxima = {
+        campo: max(amostra[campo] for amostra in amostras)
+        for campo in METRICAS_CPU
+    }
+    return {
+        "cpu_total_media_pct_max": (
+            maxima["cpu_total_media_pct"] * FATOR_LIMITE_SUPERIOR + FOLGA_CPU_PCT
+        ),
+        "cpu_total_desvio_pct_max": (
+            maxima["cpu_total_desvio_pct"] * FATOR_LIMITE_SUPERIOR + FOLGA_CPU_PCT
+        ),
+        "cpu_logica_mais_ocupada_media_pct_max": (
+            maxima["cpu_logica_max_media_pct"] * FATOR_LIMITE_SUPERIOR
+            + FOLGA_CPU_PCT
+        ),
+        "ram_disponivel_min_kib": (
+            min(amostra["ram_disponivel_min_kib"] for amostra in amostras)
+            * FATOR_RAM_MINIMA
+        ),
+        "pswpin_max_paginas": (
+            max(amostra["pswpin_total"] for amostra in amostras)
+            * FATOR_LIMITE_SUPERIOR + FOLGA_SWAP_PAGINAS
+        ),
+        "pswpout_max_paginas": (
+            max(amostra["pswpout_total"] for amostra in amostras)
+            * FATOR_LIMITE_SUPERIOR + FOLGA_SWAP_PAGINAS
+        ),
+        "cpu_logicas": amostras[0]["cpu_logicas"],
+        "resource_saver_esperado": amostras[0]["resource_saver_esperado"],
+    }
+
+
+def _motivos_reprovacao(amostra, limiares):
+    motivos = []
+    comparacoes = (
+        ("cpu_total_media_pct", "cpu_total_media_pct_max"),
+        ("cpu_total_desvio_pct", "cpu_total_desvio_pct_max"),
+        ("cpu_logica_max_media_pct", "cpu_logica_mais_ocupada_media_pct_max"),
+        ("pswpin_total", "pswpin_max_paginas"),
+        ("pswpout_total", "pswpout_max_paginas"),
+    )
+    for metrica, limite in comparacoes:
+        if amostra[metrica] > limiares[limite]:
+            motivos.append(metrica)
+    if amostra["ram_disponivel_min_kib"] < limiares["ram_disponivel_min_kib"]:
+        motivos.append("ram_disponivel_min_kib")
+    if amostra["cpu_logicas"] != limiares["cpu_logicas"]:
+        motivos.append("cpu_logicas")
+    if amostra["resource_saver_esperado"] != limiares["resource_saver_esperado"]:
+        motivos.append("resource_saver_esperado")
+    return motivos
+
+
+def gerar_proposta(baselines, backend):
+    if backend not in BACKENDS:
+        raise ValueError(f"backend inválido: {backend}")
+    if len(baselines) != QUANTIDADE_BASELINES:
+        raise ValueError(
+            f"a regra v1 exige exatamente {QUANTIDADE_BASELINES} baselines"
+        )
+
+    amostras = [
+        extrair_metricas(item, backend, f"baseline_{indice:02d}")
+        for indice, item in enumerate(baselines, 1)
+    ]
+    topologias = {tuple(amostra["cpu_logicas"]) for amostra in amostras}
+    resource_savers = {amostra["resource_saver_esperado"] for amostra in amostras}
+    if len(topologias) != 1:
+        raise ValueError("topologia lógica diverge entre os baselines")
+    if len(resource_savers) != 1:
+        raise ValueError("Resource Saver diverge entre os baselines")
+
+    limiares = _calcular_limiares(amostras)
+    leave_one_out = []
+    for indice, amostra in enumerate(amostras):
+        treino = amostras[:indice] + amostras[indice + 1:]
+        motivos = _motivos_reprovacao(amostra, _calcular_limiares(treino))
+        leave_one_out.append({
+            "baseline": indice + 1,
+            "reprovado": bool(motivos),
+            "motivos": motivos,
+        })
+    reprovadas = sum(item["reprovado"] for item in leave_one_out)
+
+    return {
+        "tipo": "proposta_nao_oficial",
+        "regra": "v1",
+        "backend": backend,
+        "k": len(amostras),
+        "quantidade_baselines_exigida": QUANTIDADE_BASELINES,
+        "limiares_propostos": limiares,
+        "regra_calculo": {
+            "limites_superiores": "máximo observado × 1,25 + folga",
+            "folga_cpu_pontos_percentuais": FOLGA_CPU_PCT,
+            "folga_swap_paginas": FOLGA_SWAP_PAGINAS,
+            "limite_inferior_ram": "mínimo observado × 0,90",
+        },
+        "leave_one_out": {
+            "reprovadas": reprovadas,
+            "total": len(amostras),
+            "taxa_falsa_reprovacao": reprovadas / len(amostras),
+            "resultados": leave_one_out,
+        },
+        "processos_top15": {
+            "uso": "registrados nos baselines; não entram nos limiares nem no gate",
+        },
+    }
+
+
+def carregar_baselines(diretorio, backend):
+    diretorio = Path(diretorio)
+    caminhos = sorted(diretorio.glob("baseline_*.json"))
+    if len(caminhos) != QUANTIDADE_BASELINES:
+        raise ValueError(
+            f"{diretorio}: encontrados {len(caminhos)} baselines; "
+            f"a regra v1 exige exatamente {QUANTIDADE_BASELINES}"
+        )
+    baselines = []
+    for caminho in caminhos:
+        try:
+            baselines.append(json.loads(caminho.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError) as erro:
+            raise ValueError(f"{caminho}: não foi possível ler JSON: {erro}") from erro
+    return gerar_proposta(baselines, backend)
+
+
+def principal(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=BACKENDS, required=True)
+    parser.add_argument("--diretorio", type=Path, required=True)
+    parser.add_argument("--saida", type=Path)
+    args = parser.parse_args(argv)
+    destino = args.saida or args.diretorio / "proposta_calibracao.json"
+    try:
+        proposta = carregar_baselines(args.diretorio, args.backend)
+        with destino.open("x", encoding="utf-8") as arquivo:
+            json.dump(proposta, arquivo, indent=2, ensure_ascii=False)
+            arquivo.write("\n")
+    except (OSError, ValueError) as erro:
+        parser.error(str(erro))
+    print(f"Proposta de calibração salva em: {destino}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(principal())

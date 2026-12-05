@@ -178,6 +178,21 @@ class TestBaseline(unittest.TestCase):
 
         self.assertEqual(resultado, {"estado": "aprovado", "motivos": []})
 
+    def test_gate_nao_usa_media_de_cpu_de_processos(self):
+        resumo = self.resumo_valido()
+        resumo["processos_top15"] = {
+            "metodo_cpu_processo": "média desde o início do processo",
+            "top15_cpu_media_desde_inicio": [
+                {"cpu_pct_media_desde_inicio": 100_000}
+            ],
+        }
+
+        resultado = baseline.avaliar_gate_sessao(
+            resumo, {"estado": True}, "inativo", self.calibracao_valida(),
+        )
+
+        self.assertEqual(resultado, {"estado": "aprovado", "motivos": []})
+
     def test_gate_reprova_separadamente_cada_limite_agregado(self):
         casos = (
             ("CPU total média acima do limite", {"cpu_total_media_pct_max": 12},
