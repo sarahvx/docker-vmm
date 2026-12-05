@@ -27,7 +27,7 @@ def _linha_free(ambiente, prefixo, indice):
         return None
     for linha in item.get("valor") or []:
         campos = linha.split()
-        if campos and campos[0].rstrip(":") == prefixo and len(campos) > indice:
+        if campos and campos[0].rstrip(":.") == prefixo and len(campos) > indice:
             try:
                 return int(campos[indice])
             except ValueError:
