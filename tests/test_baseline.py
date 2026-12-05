@@ -294,7 +294,12 @@ class TestBaseline(unittest.TestCase):
 
     @patch.object(baseline.subprocess, "run")
     def test_cpu_de_processos_e_rotulada_como_media_desde_inicio(self, executar):
-        saida = "123 processo 12.5 2048\n"
+        saida = (
+            "123 12.5 2048 Web Content\n"
+            "124 3.2 512 Isolated Web Co\n"
+            "125 0.5 256 DOM Worker\n"
+            "126 1.0 1024 renderer (GPU)\n"
+        )
         executar.side_effect = (
             subprocess.CompletedProcess(["ps"], 0, saida, ""),
             subprocess.CompletedProcess(["ps"], 0, saida, ""),
@@ -307,8 +312,33 @@ class TestBaseline(unittest.TestCase):
             resultado["top15_cpu_media_desde_inicio"][0]["cpu_pct_media_desde_inicio"],
             12.5,
         )
+        self.assertEqual(
+            resultado["top15_cpu_media_desde_inicio"][0]["comando"],
+            "Web Content",
+        )
+        self.assertEqual(
+            [processo["comando"] for processo in resultado["top15_cpu_media_desde_inicio"]],
+            ["Web Content", "Isolated Web Co", "DOM Worker", "renderer (GPU)"],
+        )
+        self.assertEqual(
+            [processo["rss_kib"] for processo in resultado["top15_ram"]],
+            [2048, 512, 256, 1024],
+        )
         self.assertNotIn("top15_cpu", resultado)
         self.assertEqual(len(executar.call_args_list), 2)
+        self.assertEqual(
+            executar.call_args_list[0].args[0],
+            ["ps", "-eo", "pid=,%cpu=,rss=,comm=", "--sort=-%cpu"],
+        )
+
+    @patch.object(baseline.subprocess, "run")
+    def test_capturar_processos_rejeita_linha_com_menos_de_quatro_campos(self, executar):
+        executar.return_value = subprocess.CompletedProcess(
+            ["ps"], 0, "123 12.5 2048\n", ""
+        )
+
+        with self.assertRaisesRegex(ValueError, "Linha inesperada"):
+            baseline.capturar_processos()
 
     def test_piloto_e_oficial_usam_diretorios_separados(self):
         piloto = baseline.pasta_categoria(self.pasta, "piloto", "testes_basicos")

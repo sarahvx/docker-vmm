@@ -84,7 +84,7 @@ def identidade_codigo(raiz, arquivos):
 def capturar_processos():
     def listar(ordenacao):
         resultado = subprocess.run(
-            ["ps", "-eo", "pid=,comm=,%cpu=,rss=", f"--sort=-{ordenacao}"],
+            ["ps", "-eo", "pid=,%cpu=,rss=,comm=", f"--sort=-{ordenacao}"],
             capture_output=True, text=True, timeout=10,
         )
         if resultado.returncode:
@@ -96,9 +96,9 @@ def capturar_processos():
                 raise ValueError(f"Linha inesperada na saída de ps: {linha!r}")
             processos.append({
                 "pid": int(campos[0]),
-                "comando": campos[1],
-                "cpu_pct_media_desde_inicio": float(campos[2]),
-                "rss_kib": int(campos[3]),
+                "cpu_pct_media_desde_inicio": float(campos[1]),
+                "rss_kib": int(campos[2]),
+                "comando": campos[3],
             })
         return processos[:15]
 
