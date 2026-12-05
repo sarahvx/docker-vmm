@@ -222,7 +222,16 @@ class TesteAmbienteHost(unittest.TestCase):
             if comando == ["swapon", "--show"]:
                 return CompletedProcess(comando, 0, "NAME TYPE SIZE USED PRIO\n", "")
             if comando == ["free", "-k"]:
-                return CompletedProcess(comando, 0, "Mem: 1000 500\n", "")
+                return CompletedProcess(
+                    comando, 0,
+                    "Mem: 1000 500 100 0 100 400\nSwap: 200 50 150\n", "",
+                )
+            if comando == ["free", "-h"]:
+                return CompletedProcess(comando, 0, "Mem: 1Gi 500Mi\n", "")
+            if comando == ["powerprofilesctl", "get"]:
+                return CompletedProcess(comando, 0, "balanced\n", "")
+            if comando == ["systemd-inhibit", "--list"]:
+                return CompletedProcess(comando, 0, "WHO UID USER PID COMM WHAT WHY\n", "")
             if comando == [
                 "ps", "-eo", "pid=,lstart=,rss=,args=", "--sort=-rss",
             ]:
@@ -252,6 +261,12 @@ class TesteAmbienteHost(unittest.TestCase):
 
         with (
             patch.object(o.subprocess, "run", side_effect=simular),
+            patch.object(o, "capturar_energia_sysfs", return_value={
+                "alimentacao_ac": {"estado": "indisponivel", "valor": None},
+                "governors_cpufreq": {"estado": "indisponivel", "valor": []},
+                "intel_pstate_no_turbo": {"estado": "indisponivel", "valor": None},
+                "thermal_zones": {"estado": "indisponivel", "valor": []},
+            }),
             redirect_stdout(io.StringIO()) as terminal,
         ):
             ambiente = o.capturar_ambiente_host("2026-12-05T10:00:00-03:00")
@@ -281,6 +296,8 @@ class TesteAmbienteHost(unittest.TestCase):
         self.assertEqual(ambiente["docker_desktop_dpkg"]["valor"], "4.40.0")
         self.assertEqual(ambiente["virtualbox_7_2_dpkg"]["valor"], "7.2.22")
         self.assertEqual(ambiente["qemu_system_x86_dpkg"]["valor"], "1:9.2.0")
+        self.assertEqual(ambiente["powerprofilesctl_get"]["valor"], "balanced")
+        self.assertEqual(ambiente["systemd_inhibitors"]["estado"], "ok")
         self.assertTrue(ambiente["hipervisor_concorrente_detectado"])
         self.assertEqual(ambiente["journalctl_kernel"]["estado"], "sem permissao")
         self.assertIn("VirtualBox detectado", terminal)
@@ -290,6 +307,47 @@ class TesteAmbienteHost(unittest.TestCase):
         )
         self.assertTrue(all(timeout in (5, 10) for _, timeout in chamadas))
         self.assertFalse(any(comando[0] == "docker" for comando, _ in chamadas))
+
+    def test_parser_registra_aplicativos_pesados_sem_confundir_threads_kernel(self):
+        linhas = (
+            "2695 2 Sat Dec 5 21:48:27 2026 "
+            "kworker/R-iprt- [kworker/R-iprt-VBoxWQueue]\n"
+            "321 1 Sat Dec 5 21:48:27 2026 /usr/lib/firefox/firefox\n"
+            "322 1 Sat Dec 5 21:48:28 2026 /usr/bin/code --no-sandbox\n"
+        )
+
+        processos = o._parsear_processos_hipervisores(linhas)["processos"]
+
+        self.assertEqual([p["pid"] for p in processos], [321, 322])
+        self.assertTrue(all(p["aplicativo_pesado"] for p in processos))
+        self.assertFalse(any(p["virtualbox_usuario"] for p in processos))
+
+    def test_leitura_sysfs_registra_energia_governor_turbo_e_temperatura(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            raiz = Path(temporario)
+            arquivos = {
+                "class/power_supply/AC/type": "Mains\n",
+                "class/power_supply/AC/online": "1\n",
+                "devices/system/cpu/cpu0/cpufreq/scaling_governor": "schedutil\n",
+                "devices/system/cpu/intel_pstate/no_turbo": "0\n",
+                "class/thermal/thermal_zone0/type": "x86_pkg_temp\n",
+                "class/thermal/thermal_zone0/temp": "48000\n",
+            }
+            for relativo, conteudo in arquivos.items():
+                caminho = raiz / relativo
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                caminho.write_text(conteudo, encoding="utf-8")
+
+            energia = o.capturar_energia_sysfs(raiz)
+
+        self.assertTrue(energia["alimentacao_ac"]["valor"])
+        self.assertEqual(
+            energia["governors_cpufreq"]["valor"][0]["governor"], "schedutil"
+        )
+        self.assertEqual(energia["intel_pstate_no_turbo"]["valor"], "0")
+        self.assertEqual(
+            energia["thermal_zones"]["valor"][0]["temperatura_celsius"], 48.0
+        )
 
     def test_threads_kernel_vbox_exatas_nao_sao_processo_virtualbox_usuario(self):
         linhas_processos = (

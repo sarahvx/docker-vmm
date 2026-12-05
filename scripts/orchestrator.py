@@ -250,7 +250,14 @@ def _parsear_processos_ps(saida, *, rss=False):
 
 def _parsear_processos_hipervisores(saida):
     padrao_registro = re.compile(
-        r"(?:VBox|VirtualBox|qemu|virt-manager|libvirt|vagrant|gnome-boxes)",
+        r"(?:VBox|VirtualBox|qemu|virt-manager|libvirt|vagrant|gnome-boxes|"
+        r"firefox|chrome|chromium|code|claude-desktop|copilot-runtime|"
+        r"discord|slack|spotify|teams)",
+        re.IGNORECASE,
+    )
+    padrao_aplicativos = re.compile(
+        r"(?:firefox|chrome|chromium|code|claude-desktop|copilot-runtime|"
+        r"discord|slack|spotify|teams)",
         re.IGNORECASE,
     )
     executaveis_virtualbox = {
@@ -283,6 +290,7 @@ def _parsear_processos_hipervisores(saida):
             "inicio": " ".join(campos[2:7]),
             "comando": comando,
             "virtualbox_usuario": executavel.casefold() in executaveis_virtualbox,
+            "aplicativo_pesado": bool(padrao_aplicativos.search(comando)),
         })
     return {"processos": processos, "linhas_invalidas": invalidas}
 
@@ -291,6 +299,109 @@ def _parsear_top15_rss(saida):
     resultado = _parsear_processos_ps(saida, rss=True)
     resultado["processos"] = resultado["processos"][:15]
     return resultado
+
+
+def capturar_energia_sysfs(sysfs=Path("/sys")):
+    """Lê alimentação, governor, turbo e zonas térmicas sem alterar o host."""
+    energia = {}
+    fontes = []
+    erros_fontes = []
+    try:
+        for pasta in sorted((sysfs / "class/power_supply").glob("*")):
+            caminho_tipo = pasta / "type"
+            caminho_online = pasta / "online"
+            if not caminho_tipo.is_file() or not caminho_online.is_file():
+                continue
+            try:
+                tipo = caminho_tipo.read_text(encoding="utf-8").strip()
+                online = caminho_online.read_text(encoding="utf-8").strip()
+            except OSError as erro:
+                erros_fontes.append(f"{pasta.name}: {erro}")
+                continue
+            if online in ("0", "1"):
+                fontes.append({
+                    "nome": pasta.name,
+                    "tipo": tipo,
+                    "online": online == "1",
+                })
+    except OSError as erro:
+        erros_fontes.append(str(erro))
+    energia["alimentacao_ac"] = {
+        "estado": "ok" if fontes else "indisponivel",
+        "valor": any(f["online"] for f in fontes) if fontes else None,
+        "fontes": fontes,
+        "erro": "; ".join(erros_fontes) or None,
+    }
+
+    governors = []
+    erros_governor = []
+    try:
+        caminhos = sorted(
+            (sysfs / "devices/system/cpu").glob(
+                "cpu[0-9]*/cpufreq/scaling_governor"
+            )
+        )
+    except OSError as erro:
+        caminhos = []
+        erros_governor.append(str(erro))
+    for caminho in caminhos:
+        try:
+            governors.append({
+                "cpu": caminho.parts[-3],
+                "governor": caminho.read_text(encoding="utf-8").strip(),
+            })
+        except OSError as erro:
+            erros_governor.append(f"{caminho}: {erro}")
+            continue
+    energia["governors_cpufreq"] = {
+        "estado": "ok" if governors else "indisponivel",
+        "valor": governors,
+        "erro": "; ".join(erros_governor) or None,
+    }
+
+    caminho_turbo = sysfs / "devices/system/cpu/intel_pstate/no_turbo"
+    try:
+        turbo = caminho_turbo.read_text(encoding="utf-8").strip()
+        energia["intel_pstate_no_turbo"] = {
+            "estado": "ok",
+            "valor": turbo,
+        }
+    except OSError as erro:
+        energia["intel_pstate_no_turbo"] = {
+            "estado": "indisponivel",
+            "valor": None,
+            "erro": str(erro),
+        }
+
+    zonas = []
+    try:
+        caminhos_zonas = sorted((sysfs / "class/thermal").glob("thermal_zone*"))
+    except OSError as erro:
+        caminhos_zonas = []
+        erro_zonas = str(erro)
+    else:
+        erro_zonas = None
+    for caminho in caminhos_zonas:
+        try:
+            tipo = (caminho / "type").read_text(encoding="utf-8").strip()
+            temperatura = int(
+                (caminho / "temp").read_text(encoding="utf-8").strip()
+            )
+        except (OSError, ValueError) as erro:
+            erro_zonas = f"{caminho}: {erro}"
+            continue
+        zonas.append({
+            "zona": caminho.name,
+            "tipo": tipo,
+            "temperatura_millicelsius": temperatura,
+            "temperatura_celsius": temperatura / 1000,
+        })
+    energia["thermal_zones"] = {
+        "estado": "ok" if zonas else "indisponivel",
+        "valor": zonas,
+        "erro": erro_zonas,
+    }
+    return energia
 
 
 def _inicio_rodada_para_journal(pasta_rodada):
@@ -396,6 +507,9 @@ def capturar_ambiente_host(inicio_rodada=None, erro_inicio_rodada=None):
         "free_k": _item_ambiente(
             ["free", "-k"], lambda saida: saida.splitlines()[:20]
         ),
+        "free_h": _item_ambiente(
+            ["free", "-h"], lambda saida: saida.splitlines()[:20]
+        ),
         "top15_rss": topo_rss,
         "docker_desktop_dpkg": _item_ambiente(
             ["dpkg-query", "-W", "-f=${Version}", "docker-desktop"],
@@ -409,6 +523,14 @@ def capturar_ambiente_host(inicio_rodada=None, erro_inicio_rodada=None):
             ["dpkg-query", "-W", "-f=${Version}", "qemu-system-x86"],
             lambda saida: saida.strip(),
         ),
+        "powerprofilesctl_get": _item_ambiente(
+            ["powerprofilesctl", "get"], lambda saida: saida.strip()
+        ),
+        "systemd_inhibitors": _item_ambiente(
+            ["systemd-inhibit", "--list"],
+            lambda saida: saida.splitlines()[:30],
+        ),
+        "energia_sysfs": capturar_energia_sysfs(),
         "hipervisor_concorrente_detectado": concorrente,
         "journalctl_kernel": journal,
     }
