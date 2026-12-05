@@ -155,4 +155,5 @@ class TesteCarregamentoCalibracao(unittest.TestCase):
             "<add>", "<-->", "<config/limiares_L-DVMM.json>",
             "<commit>", "<-m>",
             "<calibracao-baseline(L-DVMM): registrar limiares v1>",
+            "<-->", "<config/limiares_L-DVMM.json>",
         ])

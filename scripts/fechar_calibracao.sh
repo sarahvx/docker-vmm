@@ -19,4 +19,4 @@ fi
 
 cd "$repo_root"
 git add -- "$arquivo"
-git commit -m "calibracao-baseline($backend): registrar limiares v1"
+git commit -m "calibracao-baseline($backend): registrar limiares v1" -- "$arquivo"
