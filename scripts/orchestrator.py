@@ -99,6 +99,7 @@ FERRAMENTAS_IMAGEM = ("flock", "sysbench", "date", "sleep", "touch", "ls", "wc",
 
 RAIZ = Path(__file__).resolve().parent.parent
 REPO_RAIZ = RAIZ
+PASTA_SESSAO_ATUAL = None
 COLUNAS = ["rodada", "containers_na_rodada", "repeticao", "bloco",
            "posicao_no_bloco", "container",
            "status", "codigo_saida", "eventos_por_segundo_diagnostico",
@@ -1470,11 +1471,13 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
 
 def coletar_baselines(quantidade, estado_resource_saver):
     """Coleta referências consecutivas sem executar carga ou criar containers."""
+    global PASTA_SESSAO_ATUAL
     base = RAIZ / "dados" / "piloto" / "calibracao"
     pasta = base / (
         datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6]
     )
     pasta.mkdir(parents=True)
+    PASTA_SESSAO_ATUAL = pasta
     coletados = []
     backend_info = None
     ambiente_pre_sessao = None
@@ -1599,7 +1602,7 @@ def coletar_baselines(quantidade, estado_resource_saver):
     return int(bool(insuficientes))
 
 
-def main(
+def _executar_main(
     categoria="piloto", estado_resource_saver="desconhecido",
     metadados_sessao=None, niveis=(1,), repeticoes=1, semente=None,
     somente_baseline=None,
@@ -1624,6 +1627,8 @@ def main(
     pasta = raiz_dados / (
         datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6])
     pasta.mkdir(parents=True)
+    global PASTA_SESSAO_ATUAL
+    PASTA_SESSAO_ATUAL = pasta
     if metadados_sessao["sessao_id"] is None:
         metadados_sessao["sessao_id"] = pasta.name
     cronograma_sha256 = salvar_json_com_sha256(
@@ -1921,6 +1926,44 @@ def main(
         "por_celula": estatisticas,
     })
     return codigo_saida
+
+
+def gerar_sha256sums(pasta):
+    pasta = Path(pasta)
+    manifesto = pasta / "SHA256SUMS"
+    linhas = []
+    for caminho in sorted(p for p in pasta.rglob("*") if p.is_file() and p != manifesto):
+        digest = hashlib.sha256()
+        with caminho.open("rb") as arquivo:
+            for bloco in iter(lambda: arquivo.read(1024 * 1024), b""):
+                digest.update(bloco)
+        linhas.append(f"{digest.hexdigest()}  {caminho.relative_to(pasta).as_posix()}")
+    manifesto.write_text("\n".join(linhas) + "\n", encoding="ascii")
+    return manifesto
+
+
+def main(
+    categoria="piloto", estado_resource_saver="desconhecido",
+    metadados_sessao=None, niveis=(1,), repeticoes=1, semente=None,
+    somente_baseline=None,
+):
+    """Executa a sessão e grava hashes de todos os artefatos ao sair."""
+    global PASTA_SESSAO_ATUAL
+    PASTA_SESSAO_ATUAL = None
+    try:
+        return _executar_main(
+            categoria, estado_resource_saver, metadados_sessao, niveis,
+            repeticoes, semente, somente_baseline,
+        )
+    finally:
+        if PASTA_SESSAO_ATUAL is not None:
+            erro_em_curso = sys.exc_info()[0] is not None
+            try:
+                gerar_sha256sums(PASTA_SESSAO_ATUAL)
+            except OSError as erro:
+                print(f"ERRO: não foi possível gravar SHA256SUMS: {erro}", flush=True)
+                if not erro_em_curso:
+                    raise
 
 
 class TerminoSolicitado(KeyboardInterrupt):

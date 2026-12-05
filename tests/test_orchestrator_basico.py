@@ -1,5 +1,6 @@
 """Testes sem Docker real: python3 -B -m unittest discover -s tests -v."""
 import csv
+import hashlib
 import io
 import json
 import signal
@@ -41,8 +42,19 @@ def ler_csv(caminho):
         return list(csv.DictReader(arquivo))
 
 
-def capturar_janela_simulada(coletor, _pasta, nome, duracao):
+def capturar_janela_simulada(coletor, pasta, nome, duracao):
+    pasta = Path(pasta)
+    if not (pasta / "host.csv").exists():
+        (pasta / "host.csv").write_text(
+            "tipo_amostra,monotonic_ns\nperiodica,1\n", encoding="utf-8"
+        )
+    eventos = pasta / "eventos_host.csv"
+    if not eventos.exists():
+        with eventos.open("w", newline="", encoding="utf-8") as arquivo:
+            csv.writer(arquivo).writerow(CAMPOS_EVENTO)
+    registrar_evento(pasta, nome, f"{nome}_inicio")
     coletor.registrar(f"{nome}_inicio")
+    registrar_evento(pasta, nome, f"{nome}_fim")
     coletor.registrar(f"{nome}_fim")
     return {
         "duracao_nominal_s": duracao,
@@ -597,6 +609,21 @@ class TesteSessao(unittest.TestCase):
             self.assertEqual(
                 (self.rodada / f"container_{indice:03d}.log").read_text(), saida_sysbench(indice)
             )
+        manifesto = self.sessao / "SHA256SUMS"
+        entradas_hash = {
+            linha.split("  ", 1)[1]: linha.split("  ", 1)[0]
+            for linha in manifesto.read_text(encoding="ascii").splitlines()
+        }
+        for caminho in (
+            *(self.rodada / f"container_{indice:03d}.log" for indice in range(1, n + 1)),
+            self.rodada / "host.csv",
+            self.rodada / "eventos_host.csv",
+        ):
+            relativo = caminho.relative_to(self.sessao).as_posix()
+            self.assertEqual(
+                entradas_hash[relativo],
+                hashlib.sha256(caminho.read_bytes()).hexdigest(),
+            )
         linhas = ler_csv(self.rodada / "throughput_janela.csv")
         self.assertEqual([int(linha["segundo"]) for linha in linhas], list(range(11, 71)))
         self.assertEqual([float(linha["eps_agregado"]) for linha in linhas],
@@ -756,6 +783,9 @@ class TesteSessao(unittest.TestCase):
         sessao, = (self.raiz / "dados" / "oficial" / "testes_basicos").iterdir()
         resultado = json.loads((sessao / "resultado_sessao.json").read_text())
         self.assertEqual(resultado["status"], "docker_nao_responsivo")
+        manifesto = sessao / "SHA256SUMS"
+        self.assertTrue(manifesto.is_file())
+        self.assertIn("resultado_sessao.json", manifesto.read_text(encoding="ascii"))
         self.coletor_sessao.iniciar.assert_not_called()
         self.assertEqual(self.comandos, [])
 
