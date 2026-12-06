@@ -96,13 +96,30 @@ secundária principal. Secundária adicional: GET/s por par (M1 ÷ N), análogo 
 - Descritivos por par: **mediana dos p99 dos pares** e **p99 do pior par**
   (máximo). Servem para mostrar desigualdade entre pares, não substituem o
   agregado.
-- Conferência obrigatória: para cada par, o p50/p99 calculado do `.hgrm` tem de
-  bater com o do JSON do memtier (5 % ou 0,01 ms). Se não bater, a latência da
-  rodada fica `latencia_confiavel = False` (não invalida a rodada; a latência
-  dessa rodada fica fora da análise de latência e é relatada).
-- **[HIPÓTESE]** Nomes dos arquivos `.hgrm` do memtier 2.5.1 (`…_GET_…` ou
-  `…FULL_RUN…`) e unidade em ms. A conferência acima detecta erro de unidade.
-  **[PENDENTE]** conferir num resultado real do notebook.
+- O histograma cobre **só a medição de 60 s**: aquecimento e medição são duas
+  execuções do memtier, cada uma com o seu prefixo (`aquecimento-latencia`,
+  `medicao-latencia`), e só o `medicao-latencia*` é lido. Entra a execução
+  inteira de 60 s do memtier (inclusive a abertura das 16 conexões).
+- **O p99 somado é aproximado**, não exato: o `.hgrm` traz só a grade impressa
+  (granularidade 10 por metade da distância até 100 %, valores com 3 casas em
+  ms). Cada contagem vai para o valor da linha (limite superior do
+  intervalo), então o p99 somado nunca fica abaixo do exato da grade e fica, no
+  máximo, uma linha acima.
+- Conferência obrigatória, **dentro da resolução**: para cada par, o p50/p99 do
+  JSON do memtier tem de cair entre o valor da linha anterior da grade e o da
+  linha que alcança a posição do percentil (± 0,001 ms de arredondamento).
+  **Regra: se não cair, só a LATÊNCIA daquela rodada é inválida**
+  (`latencia_confiavel = False`, colunas de latência vazias no CSV, valores
+  guardados no `resultado_rodada.json`). A rodada continua válida e o
+  throughput entra na análise. **[VERIFICADO em teste]**, inclusive com fixture
+  N = 1 (a "soma" de um histograma reproduz o p50/p99 do JSON).
+- **[VERIFICADO no código-fonte do memtier 2.5.1]** Arquivos
+  `<prefixo>_FULL_RUN_1.hgrm` e `<prefixo>_GET_command_run_1.hgrm`
+  (run_stats.cpp:821 e 859); valores gravados em µs e impressos em ms
+  (`run_stats_types.h`: `LATENCY_HDR_RESULTS_MULTIPLIER 1000`,
+  `LATENCY_HDR_GRANULARITY 10`, 3 dígitos significativos); o JSON usa
+  `hdr_value_at_percentile(…)/1000` com `%.3f` (run_stats.cpp:1301-1309).
+  **[PENDENTE]** ver um arquivo real no notebook.
 
 ### 4.3 Host (RQ3)
 
@@ -133,22 +150,33 @@ Nunca se invalida pelo valor medido.
    recuperação; coletor encerrado com código 0.
 7. Limpeza confirmada (nenhum container, volume ou rede da rodada sobrando).
 8. Nenhum sinal recebido durante a rodada.
+9. **[PROPOSTA, novo]** Freio de memória não acionado (seção 6.2).
 
 Categorias: `falha_workload` (3, 4, 5 e erro de execução), `falha_instrumentacao`
-(6 e interrupção), `falha_infraestrutura` (7 e Docker sem resposta).
-Limpeza não confirmada ou Docker sem resposta **encerra a sessão** (as rodadas
-seguintes poderiam ser contaminadas).
+(6 e interrupção), `falha_infraestrutura` (7 e Docker sem resposta),
+`freio_memoria` (9, junto com `falha_workload`).
+Limpeza não confirmada, Docker sem resposta ou freio de memória **encerram a
+sessão** (as rodadas seguintes poderiam ser contaminadas ou derrubar o Docker).
+
+Latência que não confere com o JSON (seção 4.2) **não** invalida a rodada: só
+a latência dela fica fora da análise.
+
+Equivalente Redis de "worker sem os 60 relatórios" do Sysbench: um par que não
+completa a medição sai com código ≠ 0 (critério 1), não gera JSON válido de
+60 s ± 1 s (critério 3) ou tem GETs do Redis ≠ GETs do memtier (critério 4).
+O memtier não grava relatório por segundo no nosso comando; a duração real de
+cada medição vem do relógio da VM (`duracao_real_ms`).
 
 ## 6. Níveis de N e piloto de capacidade
 
 ### 6.1 Opções de níveis
 
-| Opção | Pares (containers) | Prós | Contras | Campanha [ESTIMATIVA] |
+| Opção | Pares (containers) | Prós | Contras | Campanha [ESTIMATIVA, seção 6.3] |
 |---|---|---|---|---|
-| N-A | 1, 2, 4, 8 (2–16) | Mais curta; contínua com o protótipo; pouco risco de saturar a VM | Não chega a N alto, que o professor pediu | ~11 h |
-| N-B | 1, 4, 16, 64 (2–128) | Cobre de 2 a 128 containers (o teto do Sysbench) com 4 níveis; razão 4 | Pode passar da capacidade; níveis espaçados | ~17 h |
-| N-C | 1, 2, 4, 8, 16 (2–32) | Dobra a cada nível, como o Sysbench | 5 níveis = sessões mais longas; não chega ao teto | ~15 h |
-| N-D | potências de 2 até o N máximo do piloto | Usa toda a capacidade medida | Duração só se sabe depois do piloto | 11–27 h |
+| N-A | 1, 2, 4, 8 (2–16) | Mais curta; contínua com o protótipo; pouco risco de saturar a VM | Não chega a N alto, que o professor pediu | 9,8–10,1 h |
+| N-B | 1, 4, 16, 64 (2–128) | Cobre de 2 a 128 containers (o teto do Sysbench) com 4 níveis; razão 4 | Pode passar da capacidade; níveis espaçados; 64 pares = o N que falhou no Sysbench L-DVMM | 10,7–12,4 h |
+| N-C | 1, 2, 4, 8, 16 (2–32) | Dobra a cada nível, como o Sysbench | 5 níveis = sessões mais longas; não chega ao teto | 12,2–12,8 h |
+| N-D | potências de 2 até o N máximo do piloto | Usa toda a capacidade medida | Duração só se sabe depois do piloto | 9,8–20,2 h |
 
 **Recomendação:** decidir **depois do piloto**, com uma regra fixada antes
 dele: 4 níveis, de 1 até o maior N aprovado nos **dois** backends, espaçados
@@ -164,34 +192,74 @@ Em cada backend, depois do reboot, checklist, 300 s e preflight: N = 1, 2, 4,
 
 - alguma das 2 rodadas inválida; ou
 - memória livre da VM depois de criar os containers < 20 %; ou
-- Docker sem resposta, limpeza não confirmada ou interrupção (PARE).
+- Docker sem resposta, limpeza não confirmada ou interrupção (PARE);
+- **freio de memória** (abaixo).
 
 Saída: tabela por backend e N (válidas, duração, dispersão, memória livre,
 GET/s) e o maior N aprovado nos dois backends (`scripts/redis_capacidade.py`).
-[ESTIMATIVA] ~70 min por backend se todos os N passarem.
+[ESTIMATIVA] ~50 min por backend se todos os N passarem (seção 6.3).
 
-### 6.3 Duração da campanha
+**O que acontece se N = 64 falhar no L-DVMM** (como o Sysbench com 128
+containers): rodada inválida → o N = 64 é **reprovado**, o bloco escreve
+"N=64 reprovado no piloto", **não** dá PARE, imprime a tabela e o N máximo
+aprovado passa a ser 32. Se a falha for o Docker parar de responder, a
+sessão termina como `docker_nao_responsivo` e o bloco dá **PARE**.
+**[VERIFICADO em teste com stubs]**
 
-Modelo: duração da rodada = a + b·N. **[HIPÓTESE]** a ≈ 135 s (20 + 3 + 12 +
-62 + 30 + ~8 de chamadas Docker) e b ≈ 5 s por par (criação e início de 2
-containers, pré-carga, cópia e remoção). O piloto mede a e b de verdade e o
-bloco RP refaz a tabela.
+**Freio de memória [PROPOSTA]** — para a escalada **antes** de derrubar o Docker:
 
-Sessão = ~15 min de preparo (reboot, checklist, 300 s, preflight) + 60 s de
-baseline + 15 blocos. Campanha = 4 sessões (2 por backend).
-
-| Níveis | Bloco | Sessão | Campanha (4 sessões) |
+| Onde | O que confere | Limite | Efeito |
 |---|---|---|---|
-| 1, 2, 4, 8 | ~10 min | ~2,8 h | ~11 h |
-| 1, 4, 16 | ~9 min | ~2,4 h | ~10 h |
-| 1, 2, 4, 8, 16 | ~14 min | ~3,7 h | ~15 h |
-| 1, 4, 16, 64 | ~16 min | ~4,3 h | ~17 h |
-| 1, 2, 4, 8, 16, 32 | ~19 min | ~5,0 h | ~20 h |
-| 1, 2, …, 64 | ~26 min | ~6,9 h | ~27 h |
+| Driver, antes de criar recursos | `MemAvailable` do host (`/proc/meminfo`) | ≥ 2 GiB | rodada inválida (`freio_memoria`) sem criar containers; sessão encerrada |
+| Driver, durante a criação | `MemAvailable/MemTotal` da VM a cada 8 servidores iniciados e no último | ≥ 15 % | para antes da carga, limpa, rodada inválida, sessão encerrada |
+| Driver, depois de criar os 2N | idem | ≥ 15 % | idem |
+| Bloco RP, entre níveis | VM livre projetada para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado |
+| Bloco RP, por nível | VM livre mínima depois de criar os 2N | ≥ 20 % | nível reprovado (critério já existente) |
 
-Mais ~2,5 h de pilotos (dois backends). Com a janela "segunda à tarde até
-terça", cabem com folga as opções de até ~17 h, desde que pelo menos uma
-sessão rode de madrugada sem operadora (o bloco RE só é rodado de manhã).
+No RP, sessão encerrada pelo freio = nível reprovado (sem PARE). No RD, o
+BLOCO RE dá **PARE** com `freio_memoria` (não continuar sem o revisor).
+**[VERIFICADO em teste]** com Docker simulado e stubs; **[HIPÓTESE]** o
+`/proc/meminfo` de dentro do container é o da VM.
+
+### 6.3 Duração da campanha (refeita com os tempos medidos do Sysbench)
+
+**Fonte [VERIFICADO]:** piloto de capacidade do Sysbench
+(PROTOCOLO_SYSBENCH.md §10.2, 1 rodada por N). Atenção: a segunda coluna
+passada na rodada 2 (1,5; 20,7; 40,8; 121,0; 583,7 e 0,8; 24,7; 74,6; 243,9;
+753,6) é o **skew de início em ms**, não logs + limpeza. Logs + limpeza
+medidos: 0,5–6,1 s (L-DVMM) e 0,7–7,7 s (L-QEMU).
+
+**Modelo [HIPÓTESE]:** rodada Redis com N pares ≈ rodada Sysbench com 2N
+containers (que já inclui baseline de 20 s, 3 s, criação, carga e recuperação
+de 30 s) + logs/limpeza + 2 s (a rodada Redis nominal é 127 s; a do Sysbench,
+125 s). Abaixo de 8 containers usa o valor de 8. Faixa pessimista: + 1,2 s por
+par (≈ 6 `docker exec` a mais por par, em série: PING, INFO server, pré-carga,
+DBSIZE e 3 × INFO stats). Sessão = 15 min de preparo + 60 s de baseline + 15
+blocos; campanha = 2 sessões por backend. Reproduzir com
+`python3 -B -m scripts.redis_capacidade --referencia-sysbench --conjuntos 1,4,16,32 1,4,16,64`.
+
+| Pares (containers) | L-DVMM (s) | L-QEMU (s) | Fórmula antiga 135 + 5·N (s) | Erro da antiga |
+|---|---|---|---|---|
+| 1 (2) | 129,8 | 131,9 | 140 | +6 a +8 % |
+| 4 (8) | 129,8 | 131,9 | 155 | +18 a +19 % |
+| 16 (32) | 136,7 | 142,8 | 215 | +51 a +57 % |
+| 32 (64) | 146,9 | 158,2 | 295 | +86 a +101 % |
+| 64 (128) | 168,4 | 188,8 | 455 | +141 a +170 % |
+
+| Níveis | Bloco DVMM / QEMU | Sessão DVMM / QEMU | Campanha (4 sessões) | Pessimista | Fórmula antiga |
+|---|---|---|---|---|---|
+| 1, 4, 16, 32 | 9,1 / 9,4 min | 2,5 / 2,6 h | **10,3 h** | 11,4 h | 14,5 h |
+| 1, 4, 16, 64 | 9,4 / 9,9 min | 2,6 / 2,75 h | **10,7 h** | 12,4 h | 17,1 h |
+
+- A fórmula antiga **superestimava**: ~5 s por par contra ~0,6–0,8 s por par
+  medidos no Sysbench (0,28 s por container no L-DVMM e 0,42 s no L-QEMU).
+  Na campanha, sobrava +40 % (1, 4, 16, 32) e +60 % (1, 4, 16, 64).
+- **Risco:** 64 pares = 128 containers, exatamente o N em que o Sysbench teve a
+  rodada inválida no L-DVMM. A duração de 64 pares no L-DVMM vem dessa rodada
+  inválida (n = 1).
+- Mais os pilotos: ~50 min por backend se tudo passar (7 níveis × 2 rodadas,
+  ~31 min de rodadas + ~20 min de preparo). O piloto mede a reta de verdade e o
+  bloco RP refaz a estimativa **por backend**.
 
 ## 7. Imagens: o `.deb` do memtier e o mesmo ID nos dois backends
 
@@ -245,14 +313,42 @@ agregado das rodadas com `latencia_confiavel`.
 
 | # | Decisão | Opções | Recomendação |
 |---|---|---|---|
-| DR1 | Métrica primária | M1, M2, M3 (seção 4.1) | M1 |
+| DR1 | Métrica primária | M1, M2, M3 (seção 4.1) | M1 (só faz sentido com P1; ver DR9) |
 | DR2 | Níveis de N | N-A a N-D (seção 6.1) | regra "4 níveis até o N máximo do piloto" |
 | DR3 | Critérios do piloto | 2 rodadas por N; memória da VM ≥ 20 % | como está |
 | DR4 | Semente mestra Redis R | qualquer inteiro ≠ 20261206, registrado antes do sorteio | escolha da Sarah |
 | DR5 | Imagens | I1 a I4 (seção 7) | I1 agora, I2 depois |
 | DR6 | Reaproveitar a calibração do Sysbench | sim / refazer K=8 | sim (mesmo código de medição) |
 | DR7 | Limite de dispersão em N alto | manter 250 ms / ajustar pelo piloto, antes da sessão 1 | decidir com a tabela do piloto |
-| DR8 | Latência não confiável | fora da análise de latência / invalida a rodada | fora da análise de latência, relatada |
+| DR8 | Latência não confiável | só a latência fica fora / invalida a rodada | só a latência fica fora (implementado) |
+| DR9 | Modelo de carga | P1, P2, P3 (seção 10.1) | **sem recomendação: decisão da Sarah** |
+| DR10 | Limites do freio de memória | host ≥ 2 GiB; VM ≥ 15 % (driver); projeção ≥ 25 % (RP) | decidir antes do piloto |
+
+### 10.1 DR9 — modelo de carga (opções, sem decisão)
+
+**[VERIFICADO no código-fonte do memtier 2.5.1]** `--rate-limiting=NUMBER` é
+"The max number of requests to make per second from an individual connection"
+(memtier_benchmark.cpp:2662-2665): o limite é **por conexão**. Com 1 thread e
+16 conexões, a taxa por par é 16 × r. O valor é um inteiro ≥ 1
+(memtier_benchmark.cpp:2070-2071). A resolução é de pelo menos 50 eventos/s:
+o memtier manda `ceil(r/50)` requisições a cada intervalo
+(memtier_benchmark.cpp:4791-4799), então a taxa efetiva pode ficar alguns %
+abaixo de r (ex.: r = 101 → ~99/s). Se r não puder ser atingido, "memtier will
+do as many requests as possible" (mesmas linhas 2662-2665). O JSON grava
+`rate_limit` (linha 721). **[HIPÓTESE, leitura de shard_connection.cpp:1357-1440]**
+é um teto por conexão, não um agendamento aberto: com pipeline 1, uma
+resposta lenta atrasa as próximas e o atraso não vira fila medida.
+
+| | P1 — loop fechado (atual) | P2 — taxa fixa por par (mesmo r para todo N) | P3 — carga total fixa dividida entre os N pares |
+|---|---|---|---|
+| O que é | 16 conexões por par, sem limite: cada par faz o máximo que consegue | `--rate-limiting r`: cada par faz 16·r GET/s; total = 16·r·N, cresce com N | total R fixo; cada conexão faz R/(16·N) GET/s |
+| Pergunta respondida | quanto cada backend aguenta (throughput) sob disputa | como a latência e a CPU mudam com N com a mesma carga por serviço | quanto custa espalhar o mesmo trabalho em N serviços |
+| Métrica primária | GET/s (M1) | GET/s fica fixo por desenho: primária vira p99 ou CPU do host (DR1 muda) | idem P2 |
+| Custo em tempo de código | nenhum (já implementado e testado) | ~1–2 h: parâmetro no driver e no cliente, registro de r, critério de "taxa atingida", testes | igual a P2, mais a divisão por N |
+| Custo em tempo de notebook | nenhum além do piloto | r só pode ser escolhido depois do piloto P1 (capacidade no N máximo, no backend mais lento) + ~30 min por backend de confirmação de r no N máximo | piloto P1 + confirmação em N = 1 (um só memtier com 1 thread precisa dar R) e no N máximo, ~30–40 min por backend |
+| Duração da rodada | igual (60 s) | igual | igual |
+| Riscos | latência medida sob saturação, com cargas diferentes nos dois backends (a latência compara situações diferentes); em N alto a latência mistura fila e contenção de CPU | se r ficar alto, no N máximo o backend mais lento não atinge 16·r·N e vira P1 sem avisar → precisa de critério pré-declarado de taxa atingida (ex.: ≥ 95 % do alvo), que é critério sobre valor medido (decisão da Sarah); se r ficar baixo, N baixo fica ocioso e as diferenças somem | R ≤ capacidade de 1 par (N = 1) → em N alto a carga fica muito leve; R/(16·N) tem de ser inteiro para todos os N (para 1, 4, 16, 64: R múltiplo de 1024); taxa por conexão baixa (ex.: 20/s) fica perto da resolução de 50 eventos/s |
+| Comparabilidade com o Sysbench | igual (Sysbench também é loop fechado, saturando CPU) | diferente | diferente |
 
 ## 11. Limitações
 
@@ -272,7 +368,8 @@ envolve Docker foi testado com simulação. **[PENDENTE]** no notebook:
 1. Rodada real em cada backend com N = 1 (o primeiro passo do BLOCO RP).
 2. N alto: memória da VM, tempo de criação por par (o b da seção 6.3) e
    dispersão do início das medições com 2N containers em 4 vCPUs.
-3. Nomes dos `.hgrm` do memtier 2.5.1 e a conferência `.hgrm` × JSON
+3. Um `.hgrm` real do memtier 2.5.1 (nomes e unidade já conferidos no
+   código-fonte) e a conferência `.hgrm` × JSON
    (unidade em ms).
 4. `/proc/meminfo` dentro do container mostrando a memória da VM.
 5. `docker save`/`docker load` entre os backends com o **mesmo ID**

@@ -31,8 +31,8 @@ python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
 OK se aparecer: `OK` no fim dos testes. **Não faça merge** com
 `v0.6-baseline`. Para voltar ao Sysbench: `git switch v0.6-baseline`.
 
-Se o `git fetch` não achar o branch (o push não foi feito), use o bundle que o
-Claude Code entregou:
+Se o `git fetch` não achar o branch (o push não foi feito), use o bundle
+`redis.bundle` (confira o SHA-256 que veio junto antes de usar):
 
 ```bash
 cd ~/docker-vmm
@@ -74,16 +74,17 @@ imagens faltarem, o bloco confere o SHA-256 do tar e faz o `docker load`.
 | Quando | O que fazer | Tempo |
 |---|---|---|
 | Fim do Sysbench | Seção 0 e 1; trocar para **Docker VMM**; fechar tudo; reboot | 15 min |
-| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` → mandar a tabela | ~1h15 |
-| Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU` → mandar a tabela (agora com os dois backends) | ~1h15 |
+| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` → mandar a tabela | ~50 min |
+| Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU` → mandar a tabela (agora com os dois backends) | ~50 min |
 | Com o revisor | Seção 4: níveis, semente R e sorteio; commit | 15 min |
-| Trocar para o backend da sessão 1; reboot | `bloco_RD.sh 1`; no fim `bloco_RE.sh 1` | 2,5–4,5 h |
-| Reboot (trocar se o RE mandar) | `bloco_RD.sh 2` … `bloco_RE.sh 2` | 2,5–4,5 h |
-| Reboot | `bloco_RD.sh 3` … `bloco_RE.sh 3` | 2,5–4,5 h |
-| Reboot (trocar se o RE mandar) | `bloco_RD.sh 4` … `bloco_RE.sh 4` | 2,5–4,5 h |
+| Trocar para o backend da sessão 1; reboot | `bloco_RD.sh 1`; no fim `bloco_RE.sh 1` | 2,5–3,2 h |
+| Reboot (trocar se o RE mandar) | `bloco_RD.sh 2` … `bloco_RE.sh 2` | 2,5–3,2 h |
+| Reboot | `bloco_RD.sh 3` … `bloco_RE.sh 3` | 2,5–3,2 h |
+| Reboot (trocar se o RE mandar) | `bloco_RD.sh 4` … `bloco_RE.sh 4` | 2,5–3,2 h |
 
-O BLOCO RE sempre imprime o próximo passo (sessão seguinte, continuação ou
-extras).
+Tempos pela seção 6.3 do protocolo (tempos medidos do Sysbench; níveis 1, 4,
+16, 32 ou 1, 4, 16, 64): campanha de 10,3–12,4 h de sessões. O BLOCO RE sempre
+imprime o próximo passo (sessão seguinte, continuação ou extras).
 
 ## 4. Decisões depois do piloto (antes da sessão 1)
 
@@ -111,8 +112,10 @@ O sorteio é feito **uma vez**. Não sorteie de novo.
 - **BLOCO RP** — `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` (ou `L-QEMU`):
   checklist do Sysbench, imagens (cria ou confere o manifesto; carrega o tar se
   faltar), captura só de leitura, 300 s, preflight oficial e piloto N = 1, 2, 4,
-  8, 16, 32, 64 (2 rodadas cada) até o primeiro N reprovado. Imprime a tabela
-  e as estimativas de duração. Recusa repetir o piloto do mesmo backend.
+  8, 16, 32, 64 (2 rodadas cada) até o primeiro N reprovado ou até o **freio
+  de memória** (VM livre projetada para o próximo N < 25 %, ou freio do
+  driver). Imprime a tabela e as estimativas de duração. Recusa repetir o
+  piloto do mesmo backend.
   OK se aparecer: `BLOCO RP CONCLUÍDO` e `N máximo aprovado em todos os backends: …`.
 - **BLOCO RD** — `bash ~/campanha_blocos_redis/bloco_RD.sh K` (ou `K continuacao`,
   ou `K extra X`): confere branch, sorteio e níveis, calibração do backend
@@ -122,7 +125,8 @@ O sorteio é feito **uma vez**. Não sorteie de novo.
 - **BLOCO RE** — `bash ~/campanha_blocos_redis/bloco_RE.sh K`: confere que a
   sessão terminou, o `SHA256SUMS`, que nenhum recurso Redis sobrou, as
   contagens por N do backend (para se alguma condição passar de 10 % de
-  inválidas) e diz o próximo passo.
+  inválidas; dá PARE se a sessão terminou pelo freio de memória) e diz o
+  próximo passo.
 
 O texto completo dos blocos está nos arquivos; o `SHA256SUMS` garante que a
 cópia em `~/campanha_blocos_redis/` é idêntica à do branch.
@@ -135,7 +139,7 @@ segundo sinal. Mande ao revisor a saída desde a etapa indicada e o arquivo
 
 ## 7. O que só se valida no notebook real
 
-Ver a lista no fim do [PROTOCOLO_REDIS.md](PROTOCOLO_REDIS.md) e na resposta do
-Claude Code de 06/12: Docker Desktop real nos dois backends, N alto (memória e
-alinhamento), nomes e unidade dos `.hgrm`, `/proc/meminfo` da VM, `docker
-save/load` com o mesmo ID, sinal real com containers reais.
+Ver a lista no fim do [PROTOCOLO_REDIS.md](PROTOCOLO_REDIS.md): Docker Desktop
+real nos dois backends, N alto (memória e alinhamento), um `.hgrm` real,
+`/proc/meminfo` da VM, `docker save/load` com o mesmo ID, sinal real com
+containers reais, freio de memória com valores reais.
