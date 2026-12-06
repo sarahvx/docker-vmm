@@ -204,3 +204,148 @@ coletado sob a regra anterior. O texto das seções 1–7 fica como estava; a ta
 - Esta emenda não muda código. O container de conferência que o próprio
   orquestrador cria no início de cada sessão oficial, depois do baseline de
   sessão, continua como está (código congelado).
+
+## 9. Emenda 2 — tentativas de calibração (06/12/2026 ~12h45, antes de qualquer dado de sessão)
+
+Declarada depois do 1º K=8 do L-DVMM e **antes** de qualquer piloto novo ou
+sessão oficial. Não muda as margens nem a regra de aprovação (D1/D2), nem o
+código. Tag local: `protocolo-sysbench-emenda-2`.
+
+- **(a) Regra de tentativas.** Se o leave-one-out de um K=8 reprovar (LOO
+  diferente de 0/8), a tentativa fica registrada como **calibração
+  reprovada**: dados e proposta preservados, nunca aprovados. Em seguida:
+  investigar a causa, reboot, K=8 completo de novo. Máximo de **2 tentativas
+  por backend**. Se a 2ª reprovar, a campanha para e é reavaliada com o
+  revisor. Todas as tentativas são reportadas no TCC.
+- **(b) Tentativa 1 do L-DVMM: reprovada.** K=8 de 06/12 12:21:51–12:30:21
+  (`dados/piloto/calibracao/20261206_122151_bbe9a7`), proposta
+  `config/propostas/limiares_L-DVMM_20261206T153021Z.json` (SHA-256
+  `1ff473a9eb448f3e4fc880721ae5b99aa70bfdbc237b22652ec9c7dfa82e6ab2`), LOO
+  1/8. Só a baseline 1 reprovou (CPU média, desvio e CPU lógica mais ocupada).
+  Causa provável [HIPÓTESE, confiança alta]: o GNOME escureceu e bloqueou a
+  tela por inatividade (`idle-delay` 300 s, igual à espera de assentamento da
+  emenda 1).
+- **(c) Mitigação de tela** (escurecer e bloquear desligados com `gsettings`,
+  sem sudo, reversível, com os valores anteriores registrados em
+  `~/campanha_logs/mitigacao_tela.txt`). Ela vale a partir do momento em que a
+  operadora a aplica, **antes** da tentativa 2 do L-DVMM. Daí em diante, o
+  checklist a exige em todo K=8 e em toda sessão, nos dois backends. A
+  tentativa 1 do L-DVMM foi feita sem ela; isso fica registrado. Se a
+  operadora não aplicar, nenhum bloco a exige, e isso também fica registrado.
+- A tentativa usada pelo modo oficial é sempre a última aprovada (LOO 0/8).
+
+## 10. Emenda 3 — N alto, recuperação e nova ordem (06/12/2026 ~17h, antes de qualquer dado oficial)
+
+Declarada depois dos pilotos de capacidade e **antes** de qualquer calibração
+aprovada e de qualquer sessão oficial. Decisões da operadora e do revisor.
+Tag local: `protocolo-sysbench-emenda-3`. Código congelado de novo na tag
+`pre-k8-codigo-congelado-3`.
+
+### 10.1 Motivo e exceção ao congelamento
+
+- O professor considerou N = 1, 2, 4 pouco e pediu N alto (meta: até 128).
+- Para testar N > 4 foi preciso mudar o código (o orquestrador só aceitava
+  1, 2 e 4). A exceção à regra de congelamento foi aprovada porque **não
+  existe calibração aprovada** (a tentativa 1 do L-DVMM foi reprovada, emenda
+  2). Commit `77a385d`: N ∈ {1, 2, 4, 8, 16, 32, 64, 128} e cronograma com os
+  níveis informados. `host_monitor.py` e `baseline.py` não mudaram.
+- **D16 substituída:** os dois backends ficam calibrados e aprovados antes da
+  sessão 1. Ordem: L-QEMU (K=8 + aprovação + pilotos), depois a tentativa 2
+  do L-DVMM, depois a sessão 1. O sorteio ABBA e as sementes não mudam.
+
+### 10.2 Pilotos de capacidade (categoria piloto, sem calibração, 1 rodada por N)
+
+BLOCO P, 06/12/2026, com a mitigação de tela ativa
+(`~/campanha_logs/capacidade_L-DVMM.txt` e `capacidade_L-QEMU.txt`).
+
+| Backend | N | Válida | Workers 60/60 | Duração da rodada (s) | Logs + limpeza (s) | Skew de início (ms) | RAM disp. mín. host (MiB) | Swap in/out |
+|---|---|---|---|---|---|---|---|---|
+| L-DVMM | 8 | sim | 8/8 | 127,3 | 0,5 | 1,5 | 7851 | 0/0 |
+| L-DVMM | 16 | sim | 16/16 | 129,1 | 0,8 | 20,7 | 7723 | 0/0 |
+| L-DVMM | 32 | sim | 32/32 | 133,1 | 1,6 | 40,8 | 7370 | 0/0 |
+| L-DVMM | 64 | sim | 64/64 | 141,8 | 3,1 | 121,0 | 6881 | 0/0 |
+| L-DVMM | 128 | **não** (falha_workload) | 127/128 | 160,3 | 6,1 | 583,7 | 5819 | 0/0 |
+| L-QEMU | 8 | sim | 8/8 | 129,2 | 0,7 | 0,8 | 7741 | 0/0 |
+| L-QEMU | 16 | sim | 16/16 | 132,3 | 1,0 | 24,7 | 7589 | 0/0 |
+| L-QEMU | 32 | sim | 32/32 | 138,9 | 1,9 | 74,6 | 7340 | 0/0 |
+| L-QEMU | 64 | sim | 64/64 | 152,5 | 3,7 | 244,0 | 6890 | 0/0 |
+| L-QEMU | 128 | sim | 128/128 | 179,1 | 7,7 | 753,6 | 6043 | 0/0 |
+
+- No N=128 do L-DVMM, o worker 16 terminou com código 0, mas o relatório
+  `[11s]` faltou e o `[12s]` veio duplicado (também `[13s]`/`[14s]`): a thread
+  de relatório do Sysbench atrasou sob disputa. Pela regra pré-declarada, a
+  rodada é inválida (janela 11–70 incompleta).
+- O skew de início entre o primeiro e o último worker cresce com N (≈0,1–0,25
+  s em N=64; ≈0,6–0,75 s em N=128). A janela é por índice de cada worker, não
+  por relógio global; o skew é registrado em toda rodada e entra como
+  limitação.
+- Estes resultados são **exploratórios** (n=1 por backend e N) e não entram
+  nas comparações primárias. O N=128 é relatado no TCC só como observação.
+
+### 10.3 D24 — níveis oficiais
+
+- **N = 1, 4, 16, 64.** Cada sessão tem 15 blocos completos aleatorizados de 4
+  rodadas (60 rodadas). ABBA mantido. 30 repetições válidas por condição.
+- Total: 2 backends × 4 N × 30 = **240 rodadas válidas** (mais a reserva da
+  D21, que continua valendo: continuação, até 3 blocos extras por backend,
+  parada com mais de 10 % de inválidas). O último bloco iniciado só conta
+  como concluído se as 4 rodadas forem válidas.
+- Piloto funcional do L-QEMU (D10): 1 bloco com N = 1, 4, 16, 64, porque o
+  piloto de capacidade já exercitou o L-QEMU de 8 a 128.
+- **Desvio em relação à meta "até 128" (justificativa):**
+  - **validade:** o N=128 já teve 1 rodada inválida em 1 tentativa no L-DVMM,
+    por perda de relatório, e o skew de início chega a 0,6–0,75 s. O risco de
+    passar de 10 % de inválidas (D21e) e de parar a campanha é alto;
+  - **tempo:** a rodada de N=128 dura 160–179 s, contra ~126 s em N ≤ 4;
+  - a progressão ×4 (1, 4, 16, 64) mantém a cobertura de baixo a alto e
+    vai até 16 containers por vCPU.
+- **Plano de análise (ajuste da seção 6):**
+  - comparações primárias: L-DVMM vs L-QEMU dentro de cada N, **4 por
+    métrica**, com correção de Holm (k = 4);
+  - **RQ4:** tendência do EPS (e das métricas do host) em N de 1 a 64 dentro
+    de cada backend, descritiva, com IC por nível;
+  - o resto da seção 6 não muda.
+
+### 10.4 D25 — recuperação decidida pelos dados
+
+Análise só de leitura do `host.csv` das rodadas N = 32, 64 e 128 dos dois
+pilotos. Critério: o primeiro segundo, a partir do fim da carga, em que a CPU
+total fica ≤ (média do baseline de 20 s da rodada + 0,5 p.p.) por 10 s
+seguidos.
+
+| Backend | N | Baseline 20 s (%) | Limite (%) | Início da recuperação (s após o fim da carga) | Retorno sustentado (s após o fim da carga) | Dentro dos 30 s de recuperação | Média dos 30 s (%) |
+|---|---|---|---|---|---|---|---|
+| L-DVMM | 32 | 1,03 | 1,53 | 1,6 | 3,5 | 1,9 s | 0,91 |
+| L-DVMM | 64 | 0,91 | 1,41 | 3,1 | 10,2 | 7,1 s | 2,64 |
+| L-DVMM | 128 | 0,83 | 1,33 | 6,1 | 10,8 | 4,7 s | 4,99 |
+| L-QEMU | 32 | 0,75 | 1,25 | 1,9 | 14,9 | 13,0 s | 1,62 |
+| L-QEMU | 64 | 0,65 | 1,15 | 3,7 | 5,2 | 1,5 s | 1,61 |
+| L-QEMU | 128 | 0,71 | 1,21 | 7,7 | 25,6 | 17,9 s | 3,27 |
+
+- A média dos 30 s fica alta em N ≥ 64 porque os 1–5 primeiros segundos
+  ainda pegam a cauda da carga (CPU de 30–45 %). Depois disso, a CPU fica no
+  nível do baseline, com picos isolados de 1–3,7 % parecidos com os do próprio
+  baseline (por isso o L-QEMU N=32 e N=128 demoram mais pelo critério estrito).
+- No pior caso de N=64, a CPU volta em 7,1 s dos 30 s. Mesmo no N=128 volta
+  dentro da recuperação.
+- **Decisão: a recuperação de 30 s é mantida.** `baseline.py` não muda.
+- O baseline de 20 s da rodada **não** é comparado com os limites
+  calibrados: o código só confere a suficiência das amostras. No modo
+  oficial, baseline insuficiente torna **aquela rodada** inválida
+  (`falha_instrumentacao`), sem espera nem nova tentativa, e a sessão segue.
+  O gate com os limites só vale para o baseline de sessão de 60 s e, se
+  reprovar, bloqueia a sessão antes da 1ª rodada.
+
+### 10.5 D26 — logs e limpeza
+
+Nenhuma otimização de logs ou de limpeza nesta campanha (nenhum código novo
+arriscado). Os tempos medidos (≤ 3,7 s em N=64) não pedem mudança.
+
+### 10.6 Nova estimativa de tempo [ESTIMATIVA]
+
+- Rodada medida: ~126 s em N=1 e 4; 129–132 s em N=16; 142–153 s em N=64.
+  Um bloco leva ~524 s no L-DVMM e ~538 s no L-QEMU.
+- Sessão: 15 blocos ≈ 2h11 (L-DVMM) a 2h15 (L-QEMU), mais ~12 min de
+  checklist, espera de 300 s, preflight e baseline de sessão: ~2h25 por sessão.
+- Campanha: 4 sessões ≈ 9h40, mais a preparação dos dois backends (K=8,
+  aprovação e pilotos: ~1h30 sem contar as revisões).

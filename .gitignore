@@ -25,5 +25,5 @@ __pycache__/
 
 # Artefatos de execução gerados no diretório atual ou em config/
 /lancamento_*.log
-/cronograma_15blocos_*.json*
+/cronograma_*blocos_*.json*
 /config/historico/
