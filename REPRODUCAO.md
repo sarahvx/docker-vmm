@@ -191,11 +191,23 @@ worktree; preserve-os e distribua-os separadamente com seus hashes.
 
    **[NÃO VERIFICADO nesta auditoria]** A proposta não foi gerada nem aprovada.
    O arquivo ativo `config/limiares_L-QEMU.json` não existia no checkout
-   inspecionado. **[VERIFICADO]** A worktree de origem também tem alterações
-   preexistentes em `scripts/orchestrator.py` e `tests/test_orchestrator_basico.py`;
-   não foram incluídas neste commit de documentação. Resolva essas alterações de
-   forma deliberada antes de tentar a calibração, pois o fluxo exige worktree
-   limpa.
+   inspecionado. Antes de aprovar, confirme que `git status --short` não mostra
+   alterações, pois o fluxo exige worktree limpa.
+
+## Checagem retrospectiva
+
+Para comparar um baseline antigo com uma proposta, sem aprovar ou gravar
+limiares:
+
+```bash
+python3 -B scripts/checagem_retrospectiva_gate.py \
+  <proposta.json> <baseline_sessao.json> --rotulo "indicativo, outro backend"
+```
+
+O script imprime as seis métricas, limites e vereditos. Identidade de código
+ou Resource Saver ausentes são informados, não inferidos; valores necessários
+ausentes resultam em `INDETERMINADO`. A checagem não substitui calibração,
+aprovação nem o gate oficial.
 
 ## Piloto e ordem de sessões
 
