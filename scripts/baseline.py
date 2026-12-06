@@ -489,7 +489,11 @@ def carregar_calibracao_baseline(backend, caminho=None):
                 f"backend da proposta diverge: {documento.get('backend')}"
             ]
             return base
-        if documento.get("regra") != "v1" or documento.get("k") != 8:
+        if (
+            documento.get("regra") != "v1"
+            or type(documento.get("k")) is not int
+            or documento["k"] != 8
+        ):
             base["motivos"] = [
                 "proposta deve declarar regra v1 e exatamente 8 baselines"
             ]
@@ -508,7 +512,8 @@ def carregar_calibracao_baseline(backend, caminho=None):
         leave_one_out = documento.get("leave_one_out")
         if (
             not isinstance(leave_one_out, dict)
-            or leave_one_out.get("total") != 8
+            or type(leave_one_out.get("total")) is not int
+            or leave_one_out["total"] != 8
             or type(leave_one_out.get("reprovadas")) is not int
             or leave_one_out.get("reprovadas") != 0
             or not isinstance(leave_one_out.get("resultados"), list)
@@ -534,18 +539,10 @@ def carregar_calibracao_baseline(backend, caminho=None):
         base["regra"] = "v1"
         limiares = documento.get("limiares_propostos")
     else:
-        base["versao"] = documento.get("versao")
-        base["regra"] = documento.get("regra")
-        conjuntos = documento.get("conjuntos")
-        if (not isinstance(base["versao"], str) or not base["versao"]
-                or not isinstance(base["regra"], str) or not base["regra"]
-                or not isinstance(conjuntos, dict)):
-            base["motivos"] = ["metadados ou conjuntos de calibração incompletos"]
-            return base
-        if backend not in conjuntos:
-            base["motivos"] = [f"backend sem conjunto de calibração: {backend}"]
-            return base
-        limiares = conjuntos[backend]
+        base["motivos"] = [
+            "formato legado 'conjuntos' não é aceito; use proposta v1 aprovada"
+        ]
+        return base
     erro_limiares = _validar_limiares(limiares)
     if erro_limiares:
         base["motivos"] = [erro_limiares]

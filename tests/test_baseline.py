@@ -30,10 +30,31 @@ class TestBaseline(unittest.TestCase):
         }
         limiares.update(overrides or {})
         caminho = self.pasta / "calibracao.json"
+        identidade = {
+            "commit": "abc123",
+            "worktree_limpo": True,
+            "arquivos_sha256": {
+                arquivo: "a" * 64
+                for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+            },
+            "versao_python": "Python 3.12.0",
+        }
         proposta = {
-            "versao": "1",
-            "regra": "gate-agregado-baseline-v1",
-            "conjuntos": {backend: limiares},
+            "tipo": "proposta_nao_oficial",
+            "regra": "v1",
+            "backend": backend,
+            "k": 8,
+            "identidade_codigo_coleta": identidade,
+            "identidade_codigo_proposta": identidade,
+            "limiares_propostos": limiares,
+            "leave_one_out": {
+                "total": 8,
+                "reprovadas": 0,
+                "resultados": [
+                    {"baseline": indice, "reprovado": False, "motivos": []}
+                    for indice in range(1, 9)
+                ],
+            },
         }
         proposta_original = json.dumps(proposta, indent=2, ensure_ascii=False)
         documento = {
@@ -289,7 +310,41 @@ class TestBaseline(unittest.TestCase):
             "L-DVMM", self.pasta / "nao_existe.json"
         )
         caminho = self.pasta / "sem_backend.json"
-        proposta = {"versao": "1", "regra": "v1", "conjuntos": {}}
+        identidade = {
+            "commit": "abc123",
+            "worktree_limpo": True,
+            "arquivos_sha256": {
+                arquivo: "a" * 64
+                for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+            },
+            "versao_python": "Python 3.12.0",
+        }
+        proposta = {
+            "tipo": "proposta_nao_oficial",
+            "regra": "v1",
+            "backend": "L-DVMM",
+            "k": 8,
+            "identidade_codigo_coleta": identidade,
+            "identidade_codigo_proposta": identidade,
+            "limiares_propostos": {
+                "cpu_total_media_pct_max": 15,
+                "cpu_total_desvio_pct_max": 3,
+                "cpu_logica_mais_ocupada_media_pct_max": 40,
+                "ram_disponivel_min_kib": 1_000_000,
+                "pswpin_max_paginas": 0,
+                "pswpout_max_paginas": 0,
+                "resource_saver_esperado": "inativo",
+                "cpu_logicas": ["cpu0_pct"],
+            },
+            "leave_one_out": {
+                "total": 8,
+                "reprovadas": 0,
+                "resultados": [
+                    {"baseline": indice, "reprovado": False, "motivos": []}
+                    for indice in range(1, 9)
+                ],
+            },
+        }
         proposta_original = json.dumps(proposta)
         caminho.write_text(json.dumps({
             **proposta,
@@ -314,9 +369,40 @@ class TestBaseline(unittest.TestCase):
         self.assertIsNone(ausente["sha256"])
         self.assertIn("arquivo de calibração ausente", ausente["motivos"])
         self.assertEqual(sem_backend["estado"], "nao_calibrado")
-        self.assertIn("backend sem conjunto", sem_backend["motivos"][0])
+        self.assertIn("backend da proposta diverge", sem_backend["motivos"][0])
         self.assertEqual(incompleta["estado"], "nao_calibrado")
         self.assertIn("limiar inválido", incompleta["motivos"][0])
+
+    def test_formato_legado_conjuntos_com_aprovacao_falsa_nao_calibra(self):
+        caminho = self.pasta / "legado.json"
+        proposta = {
+            "versao": "1",
+            "regra": "gate-agregado-baseline-v1",
+            "conjuntos": {"L-DVMM": {"cpu_total_media_pct_max": 15}},
+        }
+        proposta_original = json.dumps(proposta)
+        documento = {
+            **proposta,
+            "proposta_original_json": proposta_original,
+            "aprovacao": {
+                "status": "aprovada",
+                "aprovado_por": "teste",
+                "aprovado_em": "2026-01-01T00:00:00+00:00",
+                "sha256_proposta": hashlib.sha256(
+                    proposta_original.encode("utf-8")
+                ).hexdigest(),
+                "commit_codigo": "abc123",
+                "worktree_limpa": True,
+                "k": 8,
+                "loo_reprovacoes": 0,
+            },
+        }
+        caminho.write_text(json.dumps(documento), encoding="utf-8")
+
+        resultado = baseline.carregar_calibracao_baseline("L-DVMM", caminho)
+
+        self.assertEqual(resultado["estado"], "nao_calibrado")
+        self.assertIn("formato legado", resultado["motivos"][0])
 
     def test_calibracao_registra_sha256_do_arquivo(self):
         calibracao = self.calibracao_valida()
@@ -326,7 +412,7 @@ class TestBaseline(unittest.TestCase):
             calibracao["sha256"],
             hashlib.sha256(caminho.read_bytes()).hexdigest(),
         )
-        self.assertEqual(calibracao["versao"], "1")
+        self.assertEqual(calibracao["versao"], "v1")
 
     def test_linha_final_truncada_e_ignorada(self):
         self.gravar_janela()
