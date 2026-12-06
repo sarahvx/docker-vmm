@@ -1,0 +1,283 @@
+# Protocolo Redis (Linux) — RASCUNHO
+
+**Estado:** RASCUNHO de 06/12/2026, preparado no branch `redis`, a partir de
+`v0.6-baseline` (commit `1bdb21c`). **Nada aqui está aprovado.** Tudo é
+**[PROPOSTA]**, salvo quando outro rótulo aparece. As decisões são da Sarah
+(operadora e responsável) e do revisor. Este arquivo não muda o
+[PROTOCOLO_SYSBENCH.md](PROTOCOLO_SYSBENCH.md), que continua congelado. A
+operação está em [roteiro_redis.md](roteiro_redis.md).
+
+Rótulos: **[VERIFICADO]** conferido no código ou em teste; **[HIPÓTESE]**
+plausível, ainda não conferido; **[PROPOSTA]** sugestão para decisão;
+**[PENDENTE]** depende de algo que não foi feito; **[ESTIMATIVA]** tempo
+previsto, não medido.
+
+## 1. Desenho
+
+- **Backends:** L-DVMM e L-QEMU, o mesmo notebook e a mesma VM do Sysbench
+  (4 vCPU, ~3,87 GiB, 1 GiB de swap). **[RELATADO]**
+- **Fator:** N = número de **pares** cliente/servidor. Cada par tem um
+  servidor Redis e um cliente memtier; **cada N cria 2N containers**.
+  O código aceita N em {1, 2, 4, 8, 16, 32, 64} (64 pares = 128 containers, o
+  mesmo teto de containers do Sysbench). **[VERIFICADO no código]**
+- **Unidade experimental:** a rodada. 30 rodadas válidas por condição
+  (backend × N). Pares, conexões e segundos não são repetições.
+- **Sessões:** 4, em ABBA ou BAAB (A = L-DVMM, B = L-QEMU, como a D14), sorteio
+  com `scripts/sortear_sessoes.py` e uma **semente mestra Redis R própria**,
+  escolhida pela Sarah (diferente de 20261206). Cada sessão tem 15 blocos; cada
+  bloco roda uma vez cada N, em ordem aleatorizada pela semente da sessão
+  (R+K). 2 sessões × 15 blocos = 30 rodadas por condição.
+- **Sorteio dos blocos:** o mesmo algoritmo do Sysbench
+  (`random.Random(semente).shuffle` por bloco; o driver Redis chama a própria
+  `gerar_cronograma` do orquestrador). **[VERIFICADO em teste]**
+
+## 2. Carga e rodada
+
+- **Imagens:** `redis:8.2.11-bookworm` (servidor) e
+  `docker-vmm-memtier:2.5.1` (cliente, Debian bookworm com o pacote
+  `memtier-benchmark 2.5.1~bookworm`, SHA-256 fixo no Dockerfile).
+  **[VERIFICADO no código]** As duas imagens precisam ter **o mesmo ID nos dois
+  backends** (seção 7).
+- **Servidor:** sem persistência (`--save ""`, `--appendonly no`, `/data` em
+  tmpfs), rede bridge `--internal`, sem porta publicada. Pré-carga de 10 000
+  chaves `piloto:1..10000` com valores de 256 bytes (SET via RESP), conferida
+  por `DBSIZE`. **[VERIFICADO no código]**
+- **Cliente:** memtier GET-only (`--ratio 0:1`), `--key-pattern R:R`,
+  1 thread, 16 conexões, pipeline 1, percentis 50/95/99, JSON
+  (`--json-out-file`) e histogramas HDR (`--hdr-file-prefix`).
+  **[VERIFICADO no código]**
+- **Barreira:** cada cliente espera um arquivo de liberação num volume
+  compartilhado; o alvo é o relógio monotônico da VM + 2 s. Aquecimento de
+  10 s e medição de 60 s são duas execuções do memtier, liberadas em
+  sequência. **[VERIFICADO no código]**
+- **Rodada nominal:** baseline de 20 s + 3 s + criação dos 2N containers e
+  pré-carga (cresce com N) + 2 s + 10 s de aquecimento + 2 s + 60 s de medição +
+  limpeza + 30 s de recuperação. **Sessão:** baseline de 60 s + gate.
+- **Driver:** `python3 -B -m scripts.redis_sessao` (módulo novo; o
+  `orchestrator.py`, o `host_monitor.py` e o `baseline.py` não foram
+  alterados). **[VERIFICADO]**
+
+## 3. Calibração, gate e preflight
+
+- **[PROPOSTA]** Reaproveitar as calibrações K=8 do Sysbench
+  (`config/limiares_<backend>.json`). Motivo: o gate mede o host **antes** de
+  qualquer carga e só depende do `host_monitor.py` e do `baseline.py`, que
+  são idênticos no branch `redis`. O driver Redis recusa o modo oficial se os
+  SHA-256 desses dois arquivos divergirem da calibração (mesma função do
+  Sysbench). **[VERIFICADO no código]**
+- No modo oficial o driver exige: worktree limpa, Resource Saver inativo,
+  Docker respondendo, nenhum VirtualBox de usuário, gate do baseline de sessão
+  **aprovado**, backend conferido pelos processos KVM e IDs das imagens iguais
+  aos do manifesto. **[VERIFICADO em teste com Docker simulado]**
+- O preflight oficial é rodado pelo bloco, como no Sysbench, depois do reboot,
+  do checklist e da espera de 300 s (Emenda 1a). O driver também grava a
+  avaliação do preflight na configuração da sessão (só registro).
+
+## 4. Métricas (pré-definidas)
+
+### 4.1 Métrica primária — opções
+
+| Opção | O que é | Prós | Contras |
+|---|---|---|---|
+| **M1** | GET/s **agregado** = soma entre os pares dos GET bem-sucedidos na janela de 60 s, contados pelo **Redis** (delta de `keyspace_hits`) ÷ duração real de cada par | Contado no servidor; conferido contra o memtier (tem que bater exatamente); análogo ao "EPS agregado" do Sysbench | Ignora latência |
+| M2 | Soma do `Ops/sec` do JSON do memtier | Direto do cliente | Taxa arredondada pelo memtier; é o que M1 confere |
+| M3 | p99 agregado (seção 4.2) | Mostra a degradação que o throughput esconde em N alto | Mais variável; depende de histogramas corretos |
+
+**Recomendação:** M1 como primária; M2 só como conferência; latência (M3) como
+secundária principal. Secundária adicional: GET/s por par (M1 ÷ N), análogo ao
+"EPS por worker".
+
+### 4.2 Latência — sem média de percentis
+
+- Percentil não se soma nem se tira média. O **p50/p99 da rodada** é lido da
+  **soma dos histogramas HDR** de todos os pares (cada par pesa pelo número de
+  operações). Implementado em `scripts/redis_latencia.py`. **[VERIFICADO em
+  teste]**
+- Descritivos por par: **mediana dos p99 dos pares** e **p99 do pior par**
+  (máximo). Servem para mostrar desigualdade entre pares, não substituem o
+  agregado.
+- Conferência obrigatória: para cada par, o p50/p99 calculado do `.hgrm` tem de
+  bater com o do JSON do memtier (5 % ou 0,01 ms). Se não bater, a latência da
+  rodada fica `latencia_confiavel = False` (não invalida a rodada; a latência
+  dessa rodada fica fora da análise de latência e é relatada).
+- **[HIPÓTESE]** Nomes dos arquivos `.hgrm` do memtier 2.5.1 (`…_GET_…` ou
+  `…FULL_RUN…`) e unidade em ms. A conferência acima detecta erro de unidade.
+  **[PENDENTE]** conferir num resultado real do notebook.
+
+### 4.3 Host (RQ3)
+
+Na janela de carga (do início da medição, com os 2 s de antecedência, até o
+fim observado dos clientes) e no baseline de 20 s da própria rodada: CPU total
+do host (média), CPU por CPU lógica, RAM disponível (mínima e média), deltas
+de swap-in/swap-out e a diferença em relação ao baseline. Mesmo coletor e
+mesmas funções do Sysbench. Extra Redis, só descritivo: memória livre da VM
+(`MemAvailable` lido de `/proc/meminfo` dentro de um servidor) depois de criar
+os 2N containers. **[HIPÓTESE]** esse `/proc/meminfo` é o da VM.
+
+## 5. Rodada inválida — só critérios técnicos
+
+Uma rodada é **válida** só se todas as condições abaixo forem verdadeiras.
+Nunca se invalida pelo valor medido.
+
+1. Os 2N containers saem com código 0, sem `OOMKilled`.
+2. Pré-carga com 10 000 respostas, 0 erros e `DBSIZE` = 10 000 em cada servidor.
+3. memtier: JSON válido, não interrompido, duração de 60 s ± 1 s, 0 erros de
+   conexão, 0 misses, CSV de falhas vazio.
+4. Redis: 0 misses, 0 respostas de erro, e GETs contados pelo Redis =
+   GETs do memtier em cada par.
+5. Alinhamento: dispersão de início e de fim das medições ≤ 250 ms e
+   sobreposição ≥ 59 s; oscilação do offset do relógio da VM ≤ 50 ms.
+   **[PROPOSTA a revisar depois do piloto]**: em N alto a dispersão pode passar
+   de 250 ms; o piloto mostra o valor medido mesmo quando reprova.
+6. Coletor do host: amostragem suficiente no baseline da rodada, na carga e na
+   recuperação; coletor encerrado com código 0.
+7. Limpeza confirmada (nenhum container, volume ou rede da rodada sobrando).
+8. Nenhum sinal recebido durante a rodada.
+
+Categorias: `falha_workload` (3, 4, 5 e erro de execução), `falha_instrumentacao`
+(6 e interrupção), `falha_infraestrutura` (7 e Docker sem resposta).
+Limpeza não confirmada ou Docker sem resposta **encerra a sessão** (as rodadas
+seguintes poderiam ser contaminadas).
+
+## 6. Níveis de N e piloto de capacidade
+
+### 6.1 Opções de níveis
+
+| Opção | Pares (containers) | Prós | Contras | Campanha [ESTIMATIVA] |
+|---|---|---|---|---|
+| N-A | 1, 2, 4, 8 (2–16) | Mais curta; contínua com o protótipo; pouco risco de saturar a VM | Não chega a N alto, que o professor pediu | ~11 h |
+| N-B | 1, 4, 16, 64 (2–128) | Cobre de 2 a 128 containers (o teto do Sysbench) com 4 níveis; razão 4 | Pode passar da capacidade; níveis espaçados | ~17 h |
+| N-C | 1, 2, 4, 8, 16 (2–32) | Dobra a cada nível, como o Sysbench | 5 níveis = sessões mais longas; não chega ao teto | ~15 h |
+| N-D | potências de 2 até o N máximo do piloto | Usa toda a capacidade medida | Duração só se sabe depois do piloto | 11–27 h |
+
+**Recomendação:** decidir **depois do piloto**, com uma regra fixada antes
+dele: 4 níveis, de 1 até o maior N aprovado nos **dois** backends, espaçados
+geometricamente (por exemplo 1, 4, 16, 64 se 64 passar; 1, 2, 4, 8 se só 8
+passar). Os níveis vão para `protocolo/niveis_redis.json` (com SHA-256) antes
+da sessão 1.
+
+### 6.2 Piloto de capacidade (BLOCO RP)
+
+Em cada backend, depois do reboot, checklist, 300 s e preflight: N = 1, 2, 4,
+8, 16, 32, 64, em ordem crescente, **2 rodadas por N** (sessão piloto com
+`--ordem-fixa`). Para no primeiro N **reprovado**:
+
+- alguma das 2 rodadas inválida; ou
+- memória livre da VM depois de criar os containers < 20 %; ou
+- Docker sem resposta, limpeza não confirmada ou interrupção (PARE).
+
+Saída: tabela por backend e N (válidas, duração, dispersão, memória livre,
+GET/s) e o maior N aprovado nos dois backends (`scripts/redis_capacidade.py`).
+[ESTIMATIVA] ~70 min por backend se todos os N passarem.
+
+### 6.3 Duração da campanha
+
+Modelo: duração da rodada = a + b·N. **[HIPÓTESE]** a ≈ 135 s (20 + 3 + 12 +
+62 + 30 + ~8 de chamadas Docker) e b ≈ 5 s por par (criação e início de 2
+containers, pré-carga, cópia e remoção). O piloto mede a e b de verdade e o
+bloco RP refaz a tabela.
+
+Sessão = ~15 min de preparo (reboot, checklist, 300 s, preflight) + 60 s de
+baseline + 15 blocos. Campanha = 4 sessões (2 por backend).
+
+| Níveis | Bloco | Sessão | Campanha (4 sessões) |
+|---|---|---|---|
+| 1, 2, 4, 8 | ~10 min | ~2,8 h | ~11 h |
+| 1, 4, 16 | ~9 min | ~2,4 h | ~10 h |
+| 1, 2, 4, 8, 16 | ~14 min | ~3,7 h | ~15 h |
+| 1, 4, 16, 64 | ~16 min | ~4,3 h | ~17 h |
+| 1, 2, 4, 8, 16, 32 | ~19 min | ~5,0 h | ~20 h |
+| 1, 2, …, 64 | ~26 min | ~6,9 h | ~27 h |
+
+Mais ~2,5 h de pilotos (dois backends). Com a janela "segunda à tarde até
+terça", cabem com folga as opções de até ~17 h, desde que pelo menos uma
+sessão rode de madrugada sem operadora (o bloco RE só é rodado de manhã).
+
+## 7. Imagens: o `.deb` do memtier e o mesmo ID nos dois backends
+
+**[VERIFICADO no Git]** O `docker/Dockerfile.memtier` copia
+`memtier-benchmark_2.5.1~bookworm_amd64.deb`, que não está no repositório; um
+clone novo não consegue reconstruir a imagem.
+
+| Opção | Como | Prós | Contras |
+|---|---|---|---|
+| **I1** | Não reconstruir: `docker save` das duas imagens num tar, SHA-256 do tar e manifesto com IDs e camadas (`scripts/redis_imagens.py`); `docker load` no outro backend; o driver confere os IDs antes de cada sessão | Garante bytes idênticos nos dois backends; não depende de rede; já implementado e testado com simulação | O tar (algumas centenas de MB [ESTIMATIVA]) fica fora do Git; precisa ser guardado com o SHA-256 |
+| I2 | Dockerfile baixa o `.deb` da URL oficial com `ADD --checksum=sha256:00bfa678…` | Clone novo reconstrói, verificado pelo hash | **[PENDENTE]** URL não conferida (a rede desta nuvem bloqueou `packages.redis.io`); rebuild gera **outro ID**, então não serve para a campanha em curso |
+| I3 | Versionar o `.deb` no Git (ou Git LFS) | Autocontido | Binário no repositório; **[HIPÓTESE]** memtier é GPL-2.0: redistribuir o binário pede indicar a fonte |
+| I4 | Publicar a imagem num registry e usar por digest | Pull por digest em qualquer máquina | Conta, rede e exposição pública; mais uma dependência |
+
+**Recomendação:** I1 para a campanha (o bloco RP cria o manifesto no 1º
+backend e carrega o tar no 2º se as imagens faltarem) **e** registrar no texto
+o SHA-256 do `.deb` (`00bfa678…`) e do tar. I2 depois da campanha, só para
+reprodutibilidade, conferindo no notebook que o arquivo baixado tem o mesmo
+SHA-256.
+
+**[HIPÓTESE]** Com o *containerd image store* do Docker Desktop, o ID após
+`docker load` pode diferir do original mesmo com as mesmas camadas. O
+`redis_imagens conferir` distingue "mesmo conteúdo, ID diferente" e para; a
+decisão fica com a Sarah. **[PENDENTE]** saber se os dois backends do Docker
+Desktop compartilham o armazenamento de imagens (o bloco funciona nos dois
+casos).
+
+## 8. Parada, falhas e reserva
+
+- Parar com **um único** Ctrl+C ou um único `kill -INT -- -<PID>` (o PID do
+  launcher é o do `systemd-inhibit`). A limpeza da rodada corre com os sinais
+  bloqueados; **um segundo sinal só é registrado** (`sinal_recebido`) e não
+  interrompe a limpeza — diferença em relação à D23 do Sysbench.
+  **[VERIFICADO em teste com sinal real e Docker simulado]**
+- Mesmas regras da D21, com a semente Redis: continuação no mesmo backend com
+  semente R+10+k e só os blocos restantes (o último bloco iniciado só conta se
+  todas as suas rodadas forem válidas); até 3 blocos extras por backend com
+  semente R+20+k; todas as válidas entram; todas as tentativas são relatadas;
+  mais de 10 % de inválidas numa condição = parar e investigar.
+
+## 9. Plano de análise
+
+Como a D20, por condição (backend × N): média, DP, mediana, IC 95 % bootstrap
+por rodada (semente fixa registrada), diferença de médias com IC e diferença
+relativa. Comparação primária: L-DVMM × L-QEMU em cada N (correção de Holm
+para o número de níveis). Efeito de N dentro de cada backend. Sessão como
+bloco (sessões 1 e 4 × 2 e 3). Latência: mesmas estatísticas sobre o p99
+agregado das rodadas com `latencia_confiavel`.
+
+## 10. Decisões em aberto (para a Sarah)
+
+| # | Decisão | Opções | Recomendação |
+|---|---|---|---|
+| DR1 | Métrica primária | M1, M2, M3 (seção 4.1) | M1 |
+| DR2 | Níveis de N | N-A a N-D (seção 6.1) | regra "4 níveis até o N máximo do piloto" |
+| DR3 | Critérios do piloto | 2 rodadas por N; memória da VM ≥ 20 % | como está |
+| DR4 | Semente mestra Redis R | qualquer inteiro ≠ 20261206, registrado antes do sorteio | escolha da Sarah |
+| DR5 | Imagens | I1 a I4 (seção 7) | I1 agora, I2 depois |
+| DR6 | Reaproveitar a calibração do Sysbench | sim / refazer K=8 | sim (mesmo código de medição) |
+| DR7 | Limite de dispersão em N alto | manter 250 ms / ajustar pelo piloto, antes da sessão 1 | decidir com a tabela do piloto |
+| DR8 | Latência não confiável | fora da análise de latência / invalida a rodada | fora da análise de latência, relatada |
+
+## 11. Limitações
+
+As mesmas do Sysbench (um notebook, 2 sessões por backend, janela do host não
+alinhada ao segundo, frequência e temperatura não amostradas) e mais: em N
+alto os 2N containers disputam 4 vCPUs, então o efeito de N mistura
+contenção de CPU e de rede virtual; a criação sequencial dos pares deixa os
+primeiros servidores ociosos por mais tempo; a memória da VM só é lida uma vez
+por rodada.
+
+## 12. O que só pode ser validado no notebook
+
+Este branch foi preparado numa máquina **sem daemon Docker** (só o cliente
+`docker` 29.9.3 instalado) e sem acesso a `packages.redis.io`. Tudo que
+envolve Docker foi testado com simulação. **[PENDENTE]** no notebook:
+
+1. Rodada real em cada backend com N = 1 (o primeiro passo do BLOCO RP).
+2. N alto: memória da VM, tempo de criação por par (o b da seção 6.3) e
+   dispersão do início das medições com 2N containers em 4 vCPUs.
+3. Nomes dos `.hgrm` do memtier 2.5.1 e a conferência `.hgrm` × JSON
+   (unidade em ms).
+4. `/proc/meminfo` dentro do container mostrando a memória da VM.
+5. `docker save`/`docker load` entre os backends com o **mesmo ID**
+   (containerd image store) e se os backends compartilham imagens.
+6. Um Ctrl+C real (e o `kill -INT -- -<PID>` do launcher) com containers
+   reais: limpeza completa e `sinal_recebido` no `eventos_host.csv`.
+7. Duração real da rodada e da sessão (refazer a tabela da seção 6.3).
+8. O SHA-256 do `.deb` baixado da fonte oficial (para a opção I2).
