@@ -40,6 +40,34 @@ class TesteCronograma(unittest.TestCase):
                 destino.with_suffix(".json.sha256").read_text().split()[0],
                 esperado,
             )
+    def test_mostrar_cronograma_usa_niveis_e_repeticoes_informados(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            destino = Path(temporario) / "cronograma.json"
+            with patch("sys.stdout"):
+                codigo = orchestrator.principal([
+                    "--mostrar-cronograma", "--semente", "57",
+                    "--niveis", "1", "4", "16", "64", "128",
+                    "--repeticoes", "30",
+                    "--arquivo-cronograma", str(destino),
+                ])
+            self.assertEqual(codigo, 0)
+            cronograma = json.loads(destino.read_text(encoding="utf-8"))
+            self.assertEqual(cronograma["repeticoes"], 30)
+            self.assertEqual(len(cronograma["blocos"]), 30)
+            for bloco in cronograma["blocos"]:
+                self.assertCountEqual(bloco["ordem_niveis"], [1, 4, 16, 64, 128])
+
+    def test_mostrar_cronograma_recusa_nivel_invalido(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            destino = Path(temporario) / "cronograma.json"
+            with patch("sys.stderr"), self.assertRaises(SystemExit) as erro:
+                orchestrator.principal([
+                    "--mostrar-cronograma", "--semente", "57",
+                    "--niveis", "256", "--arquivo-cronograma", str(destino),
+                ])
+            self.assertEqual(erro.exception.code, 2)
+            self.assertFalse(destino.exists())
+
     def test_mostrar_cronograma_exige_semente(self):
         with self.assertRaises(SystemExit) as erro:
             orchestrator.principal(["--mostrar-cronograma"])

@@ -143,6 +143,17 @@ class TesteLeitor(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 o.validar_parametros_campanha(*args)
 
+    def test_validacao_aceita_niveis_altos_ate_128(self):
+        for niveis in ([8], [16], [32], [64], [128], [8, 16, 32, 64, 128],
+                       [1, 2, 4, 8, 16, 32, 64, 128]):
+            with self.subTest(niveis=niveis):
+                o.validar_parametros_campanha(niveis, 1, 1, "piloto")
+
+    def test_validacao_recusa_niveis_fora_da_lista_e_duplicados(self):
+        for niveis in ([3], [0], [256], [8, 8], [64, 128, 64], [-8]):
+            with self.subTest(niveis=niveis), self.assertRaises(ValueError):
+                o.validar_parametros_campanha(niveis, 1, 1, "piloto")
+
     def test_validacao_preserva_duracao_e_aquecimento_sysbench(self):
         for campo, valor in (
             ("DURACAO", 71),

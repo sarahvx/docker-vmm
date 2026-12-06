@@ -711,12 +711,17 @@ def extrair_resultados(saida):
     }
 
 
+NIVEIS_ACEITOS = (1, 2, 4, 8, 16, 32, 64, 128)
+
+
 def validar_parametros_campanha(niveis, repeticoes, semente, categoria):
     if not niveis or any(
-        isinstance(n, bool) or not isinstance(n, int) or n not in (1, 2, 4)
+        isinstance(n, bool) or not isinstance(n, int) or n not in NIVEIS_ACEITOS
         for n in niveis
     ):
-        raise ValueError("--niveis deve conter valores únicos entre 1, 2 e 4.")
+        raise ValueError(
+            "--niveis deve conter valores únicos entre 1, 2, 4, 8, 16, 32, 64 e 128."
+        )
     if len(set(niveis)) != len(niveis):
         raise ValueError("--niveis não pode repetir valores.")
     if isinstance(repeticoes, bool) or not isinstance(repeticoes, int) or not 1 <= repeticoes <= 30:
@@ -748,10 +753,11 @@ def gerar_cronograma(niveis, repeticoes, semente):
     }
 
 
-def mostrar_cronograma(semente, destino):
+def mostrar_cronograma(semente, destino, niveis=(1, 2, 4), repeticoes=15):
     if isinstance(semente, bool) or not isinstance(semente, int) or not 0 <= semente < 2**64:
         raise ValueError("--semente deve ser um inteiro entre 0 e 2^64-1.")
-    cronograma = gerar_cronograma([1, 2, 4], 15, semente)
+    validar_parametros_campanha(list(niveis), repeticoes, semente, "piloto")
+    cronograma = gerar_cronograma(list(niveis), repeticoes, semente)
     sha256 = salvar_json_com_sha256(destino, cronograma)
     print(json.dumps(cronograma, indent=2, ensure_ascii=False))
     print(f"Cronograma salvo em: {destino}")
@@ -2206,13 +2212,16 @@ def principal(argv=None):
     parser.add_argument("--sequencia", help="ordem de sessões A/B definida para a campanha")
     parser.add_argument("--posicao-sessao", type=int)
     parser.add_argument("--origem-sorteio", help="método/registro da origem da sequência")
-    parser.add_argument("--niveis", type=int, nargs="+", default=[1])
-    parser.add_argument("--repeticoes", type=int, default=1)
+    parser.add_argument("--niveis", type=int, nargs="+")
+    parser.add_argument("--repeticoes", type=int)
     parser.add_argument("--semente", type=int)
     parser.add_argument(
         "--mostrar-cronograma",
         action="store_true",
-        help="imprime e salva 15 blocos aleatorizados para N=1,2,4 sem executar a sessão",
+        help=(
+            "imprime e salva os blocos aleatorizados de --niveis e --repeticoes "
+            "(padrão: 15 blocos de N=1,2,4) sem executar a sessão"
+        ),
     )
     parser.add_argument("--arquivo-cronograma", type=Path)
     parser.add_argument(
@@ -2225,14 +2234,20 @@ def principal(argv=None):
     if args.mostrar_cronograma:
         if args.semente is None:
             parser.error("--mostrar-cronograma exige --semente")
+        niveis = args.niveis if args.niveis is not None else [1, 2, 4]
+        repeticoes = args.repeticoes if args.repeticoes is not None else 15
         destino = args.arquivo_cronograma or Path(
-            f"cronograma_15blocos_{args.semente}.json"
+            f"cronograma_{repeticoes}blocos_{args.semente}.json"
         )
         try:
-            mostrar_cronograma(args.semente, destino)
+            mostrar_cronograma(args.semente, destino, niveis, repeticoes)
         except (OSError, ValueError) as erro:
             parser.error(str(erro))
         return 0
+    if args.niveis is None:
+        args.niveis = [1]
+    if args.repeticoes is None:
+        args.repeticoes = 1
     if args.backend is None:
         parser.error("--backend é obrigatório para sessões e --somente-baseline")
     if args.arquivo_cronograma is not None:
