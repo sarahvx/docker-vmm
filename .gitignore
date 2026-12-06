@@ -3,6 +3,8 @@ logs/
 evidencias/
 dados/
 /config/propostas/
+/config/limiares_L-DVMM.json
+/config/limiares_L-QEMU.json
 
 # Arquivos temporários do Python
 __pycache__/

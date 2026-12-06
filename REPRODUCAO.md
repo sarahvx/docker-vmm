@@ -143,7 +143,9 @@ pois exige consultas Docker.
 
 Os limiares em `config/limiares_<backend>.json`, quando criados e aprovados,
 devem ser calibrados para o host que os produziu. Não reutilize os limiares de
-outra máquina.
+outra máquina. Os dois arquivos ativos de calibração são ignorados pelo Git
+para permitir manter as calibrações locais dos dois backends sem sujar a
+worktree; preserve-os e distribua-os separadamente com seus hashes.
 
 1. Confirme no Docker Desktop o backend que será estudado, Resource Saver
    inativo, alimentação AC e ausência de processos VirtualBox e aplicativos
