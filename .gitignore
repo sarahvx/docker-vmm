@@ -22,3 +22,8 @@ __pycache__/
 *.tmp
 *.swp
 .DS_Store
+
+# Artefatos de execução gerados no diretório atual ou em config/
+/lancamento_*.log
+/cronograma_15blocos_*.json*
+/config/historico/
