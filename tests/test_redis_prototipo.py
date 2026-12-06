@@ -405,10 +405,11 @@ class TestRedisPrototipo(unittest.TestCase):
         self.assertEqual(configuracao["codigo"]["commit"], "abc")
         self.assertIn("scripts/redis_prototipo.py", configuracao["codigo"]["arquivos_sha256"])
         self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
-        self.assertEqual(
-            configuracao["calibracao_baseline"]["estado"], "nao_calibrado"
-        )
-        self.assertIsNone(configuracao["calibracao_baseline"]["sha256"])
+        # O estado registrado é o do arquivo real (as calibrações foram
+        # comitadas em 1935767; antes disso o estado era nao_calibrado).
+        esperado = redis.carregar_calibracao_baseline("L-DVMM")
+        self.assertEqual(configuracao["calibracao_baseline"]["estado"], esperado["estado"])
+        self.assertEqual(configuracao["calibracao_baseline"]["sha256"], esperado["sha256"])
         self.assertEqual(
             configuracao["calibracao_baseline"]["arquivo"],
             "config/limiares_L-DVMM.json",
