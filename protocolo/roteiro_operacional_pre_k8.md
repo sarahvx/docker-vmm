@@ -1,5 +1,12 @@
 # Roteiro operacional por backend
 
+> **Substituído em 06/12/2026 por [roteiro_manual_campanha.md](roteiro_manual_campanha.md).**
+> Mantido como histórico. Não use para operar: os blocos abaixo contêm `exit`
+> (fecha o terminal interativo), lançam a sessão com `--repeticoes 30`
+> (30 blocos = 90 rodadas por sessão, o dobro do desenho de 15 blocos) e
+> chamam o launcher da raiz do repositório, onde o `lancamento_*.log` suja a
+> worktree e bloqueia o modo oficial.
+
 Este roteiro foi preparado, não executado. Os comandos de preflight oficial,
 K=8, aprovação, pilotos, manifesto e sessões dependem de autorização própria.
 Não os execute com o motor Docker sem a confirmação correspondente. Todos os
