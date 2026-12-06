@@ -192,10 +192,10 @@ faça o reboot.
 `~/campanha_blocos/` tem 4 arquivos e o `SHA256SUMS`:
 
 ```text
-a2fe53dcdb20584c96475fe3c60658e28b8cd224eda59d88fb5b188e9988ef94  bloco_B.sh
-14982764fb55926c6f85da9d465a12a6dc8a66c5d7289db1a7a1a16f09894869  bloco_C.sh
-192f135cca965f1a34b2ce62dd667ad5419df65165ef08cb986f23a901273b99  bloco_D.sh
-dcf39e57a6b0d7325200a88aa29ff5a3e6f0a00ce44d1c63434f0a293bf7e8f3  bloco_E.sh
+a339a7a8627dccb187cbfb4246dd53978d8f64f99dbd964cd8ec9e0d59964f3c  bloco_B.sh
+8f49bfaa8316de9b456c785257382e2e5cd98b82166bb18afa2f883208c5b4fc  bloco_C.sh
+47e67f0e0972e0c5cff90de99d264ddbad16a63358fdad1009a770462719d93f  bloco_D.sh
+04cf41bb1636d33e99e04de938cf9deaedef84ce9500cd319ff5da308dcddd93  bloco_E.sh
 ```
 
 Para conferir à mão: `(cd ~/campanha_blocos && sha256sum -c SHA256SUMS)`.
@@ -390,7 +390,9 @@ captura_leitura() {
     printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
     printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
     printf '\n== Imagem ==\n'
-    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+    # index não quebra com campo ausente (a imagem só tem ENTRYPOINT; PARE de 06/12 12:02).
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json (index .Config "Entrypoint")}}' dockervmm-benchmark:1.0
+    docker image inspect --format 'Cmd={{json (index .Config "Cmd")}}' dockervmm-benchmark:1.0 || printf 'Cmd=indisponível\n'
   } >"$CAPTURA" 2>&1
   grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
   if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
@@ -774,7 +776,9 @@ captura_leitura() {
     printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
     printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
     printf '\n== Imagem ==\n'
-    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+    # index não quebra com campo ausente (a imagem só tem ENTRYPOINT; PARE de 06/12 12:02).
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json (index .Config "Entrypoint")}}' dockervmm-benchmark:1.0
+    docker image inspect --format 'Cmd={{json (index .Config "Cmd")}}' dockervmm-benchmark:1.0 || printf 'Cmd=indisponível\n'
   } >"$CAPTURA" 2>&1
   grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
   if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
@@ -1269,7 +1273,9 @@ captura_leitura() {
     printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
     printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
     printf '\n== Imagem ==\n'
-    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+    # index não quebra com campo ausente (a imagem só tem ENTRYPOINT; PARE de 06/12 12:02).
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json (index .Config "Entrypoint")}}' dockervmm-benchmark:1.0
+    docker image inspect --format 'Cmd={{json (index .Config "Cmd")}}' dockervmm-benchmark:1.0 || printf 'Cmd=indisponível\n'
   } >"$CAPTURA" 2>&1
   grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
   if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
@@ -1698,7 +1704,9 @@ captura_leitura() {
     printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
     printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
     printf '\n== Imagem ==\n'
-    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+    # index não quebra com campo ausente (a imagem só tem ENTRYPOINT; PARE de 06/12 12:02).
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json (index .Config "Entrypoint")}}' dockervmm-benchmark:1.0
+    docker image inspect --format 'Cmd={{json (index .Config "Cmd")}}' dockervmm-benchmark:1.0 || printf 'Cmd=indisponível\n'
   } >"$CAPTURA" 2>&1
   grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
   if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
@@ -2009,6 +2017,18 @@ principal "$@"
   primeiro reboot.
 - 06/12/2026 ~11h25: `vboxdrv.service` ativo e habilitado no boot
   **[VERIFICADO]**. O checklist para o serviço a cada boot.
+- 06/12/2026 12:02:45: o `bloco_B.sh 1` (L-DVMM) parou com PARE na captura,
+  **antes** da espera de 300 s, do preflight e do K=8; nada foi medido. Causa
+  **[VERIFICADO]**: com o Docker 29.9.3, `docker image inspect --format
+  '... {{json .Config.Cmd}}'` falha ("map has no entry for key \"Cmd\""),
+  porque a imagem `dockervmm-benchmark:1.0` (ID 398307c0d127) só tem
+  ENTRYPOINT. Correção operacional, antes de qualquer dado (não muda o
+  protocolo): o format passou a usar `index .Config "Cmd"`, que dá `null`
+  sem erro, em uma linha separada. As strings e os campos que os blocos B–E
+  procuram foram conferidos no código e, onde havia arquivo, contra os dados
+  reais de 04–05/12. Os arquivos `PARE_bloco_B_20261206_120232.txt` e
+  `ambiente_L-DVMM_20261206_120245.txt` ficam em `~/campanha_logs`. Rodar o
+  `bloco_B.sh 1` de novo é permitido (não houve lançamento do K=8).
 
 ## Por que esta forma de parar
 
