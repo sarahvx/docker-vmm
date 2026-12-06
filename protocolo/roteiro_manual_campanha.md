@@ -7,7 +7,8 @@ que ficam como histórico.
 
 Como usar:
 
-- **BLOCO A** é colado no terminal (não usa `exit`). Os **BLOCOS B a E** são
+- **BLOCO A** é colado no terminal (não usa `exit`). Os **BLOCOS B a E** (e o
+  **BLOCO P**, piloto de capacidade, seção 9.1) são
   arquivos em `~/campanha_blocos/`, idênticos aos textos abaixo. Rode-os com
   `bash ~/campanha_blocos/bloco_X.sh K` num terminal comum. **Não cole** o
   texto de B a E no terminal.
@@ -189,17 +190,18 @@ faça o reboot.
 
 ## 5. Arquivos dos blocos
 
-`~/campanha_blocos/` tem 4 arquivos e o `SHA256SUMS`:
+`~/campanha_blocos/` tem 5 arquivos e o `SHA256SUMS`:
 
 ```text
 ea5036d8f066cfa80c61021299d041dbbf473b5f77d9be1c0618c0a759f35979  bloco_B.sh
 211d3c5ffa6c6d3488a6b587a608843c80070183363423e4827e389eb8f4ab96  bloco_C.sh
 0cd98229368d8a7b7d3193b1a3f3026ef00324498e3276dfb3754fc72ac4f48f  bloco_D.sh
 8eec31841ab721cd2ad1f381deae8007c7f58f82e9424c1e7e35f229ef0755c7  bloco_E.sh
+be66aa9bd7aec7a6b2209503becef5b2ae8b1aa66ce9ff8dea42571e547dfbd6  bloco_P.sh
 ```
 
 Para conferir à mão: `(cd ~/campanha_blocos && sha256sum -c SHA256SUMS)`.
-OK se aparecer: quatro linhas `OK`. SE FALHAR: não rode nenhum bloco; avise o
+OK se aparecer: cinco linhas `OK`. SE FALHAR: não rode nenhum bloco; avise o
 revisor.
 
 Os testes com stubs ficam em `~/campanha_blocos_testes/`, fora do repositório:
@@ -2193,6 +2195,493 @@ principal() {
 principal "$@"
 ```
 
+## 9.1 BLOCO P — `bash ~/campanha_blocos/bloco_P.sh L-DVMM` ou `L-QEMU`
+
+Piloto de capacidade para o plano de N alto (decisão de 06/12 ~15h; código em
+`77a385d`). Não precisa de calibração: na categoria piloto o gate fica
+`nao_calibrado` e só é registrado. A mitigação de tela (seção 6.1) é
+obrigatória. Ordem: L-DVMM primeiro; depois troca para QEMU, reboot e L-QEMU.
+
+O bloco:
+
+1. confere o `SHA256SUMS` e o backend informado;
+2. recusa se `~/campanha_logs/capacidade_<BACKEND>.txt` já existir;
+3. pede as duas confirmações manuais, roda o checklist (com a mitigação),
+   a espera de 300 s e o preflight oficial;
+4. confere que não há containers, volumes ou redes `dvmm.rodada`;
+5. lança pelo launcher, um N por vez e em ordem crescente (8, 16, 32, 64 e
+   128), `--categoria piloto --niveis N --repeticoes 1`; espera cada um
+   terminar (até 30 min, sem mandar sinal) e confere de novo os recursos;
+6. para no primeiro N que falhar (rodada inválida, worker sem 60/60, limpeza
+   não confirmada ou recursos sobrando);
+7. imprime e salva em `~/campanha_logs/capacidade_<BACKEND>.txt` uma tabela
+   com uma linha por N: status, workers 60/60, duração da rodada, tempo entre
+   o fim da carga e o início da recuperação (logs + limpeza), limpeza ok, skew,
+   RAM disponível mínima do host, swap in/out e a CPU total média nos 30 s de
+   recuperação comparada com a do baseline de 20 s da rodada.
+
+[ESTIMATIVA] ~25–30 min por backend, com a espera de 300 s.
+
+OK se aparecer: `BLOCO P CONCLUÍDO` e a tabela com 5 linhas.
+SE FALHAR: `PARE no BLOCO P`; mande ao revisor a tabela e o `PARE_*.txt`.
+
+```bash
+#!/usr/bin/env bash
+# Campanha Sysbench (Linux) — BLOCO P: piloto de capacidade sem calibração: checklist, espera de 300 s, preflight e N = 8, 16, 32, 64, 128 (1 rodada cada), parando no primeiro N que falhar.
+# Uso: bash ~/campanha_blocos/bloco_P.sh L-DVMM   |   bash ~/campanha_blocos/bloco_P.sh L-QEMU
+# Rode num terminal comum, com bash (não cole no terminal). Não edite:
+# o SHA256SUMS de ~/campanha_blocos confere este arquivo, que é idêntico ao
+# bloco do protocolo/roteiro_manual_campanha.md.
+BLOCO=P
+set -u
+
+REPO="$HOME/docker-vmm"
+LOGS="$HOME/campanha_logs"
+BLOCOS="$HOME/campanha_blocos"
+INICIO="$(date +%Y%m%d_%H%M%S)"
+ETAPA="início"
+RESUMO=()
+mkdir -p "$LOGS/prints"
+
+etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
+nota() { RESUMO+=("$*"); printf 'OK: %s\n' "$*"; }
+
+pare() {
+  local arquivo="$LOGS/PARE_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'PARE no BLOCO %s, etapa "%s" (%s)\n' "$BLOCO" "$ETAPA" "$(date '+%d/%m %H:%M:%S')"
+    printf 'Motivo: %s\n' "$*"
+    if ((${#RESUMO[@]})); then printf 'Já tinha passado:\n'; printf '  - %s\n' "${RESUMO[@]}"; fi
+  } | tee "$arquivo"
+  printf '\nCopie para o revisor a saída desde a etapa "%s" e o arquivo:\n  %s\n' "$ETAPA" "$arquivo"
+  printf 'Não rode este bloco de novo antes da resposta do revisor. Não mande sinais, não apague nada.\n'
+}
+
+concluido() {
+  local arquivo="$LOGS/resumo_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'BLOCO %s CONCLUÍDO (%s)\n' "$BLOCO" "$(date '+%d/%m %H:%M')"
+    printf -- '- %s\n' "${RESUMO[@]}"
+    printf 'Próximo: %s\n' "$*"
+  } >"$arquivo"
+  printf '\n==================================================\n'
+  cat "$arquivo"
+  printf '==================================================\n(resumo salvo em %s)\n' "$arquivo"
+}
+
+confirmar() {
+  local resposta
+  read -r -p "$1 [s/N] " resposta
+  [[ "$resposta" == s || "$resposta" == S ]]
+}
+
+conferir_blocos() {
+  etapa "Conferir os arquivos dos blocos (SHA256SUMS)"
+  if ! (cd "$BLOCOS" && sha256sum -c --quiet SHA256SUMS); then
+    pare "SHA256SUMS de $BLOCOS não confere: algum bloco foi alterado"
+    return 1
+  fi
+  printf 'blocos íntegros\n'
+}
+
+carregar_sorteio() {
+  local arquivo="$REPO/protocolo/sorteio_sessoes.json"
+  if ! (cd "$REPO/protocolo" && sha256sum -c --quiet sorteio_sessoes.json.sha256) >/dev/null 2>&1; then
+    pare "sorteio ausente ou SHA-256 divergente"
+    return 1
+  fi
+  S="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["semente"])' "$arquivo")"
+  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' "$arquivo")"
+  SHA_SORTEIO="$(sha256sum "$arquivo" | cut -d' ' -f1)"
+  if [[ "$S" != 20261206 || ( "$ORDEM" != ABBA && "$ORDEM" != BAAB ) ]]; then
+    pare "sorteio inesperado: S=$S ORDEM=$ORDEM"
+    return 1
+  fi
+}
+
+backend_sessao() {
+  case "${ORDEM:$(($1 - 1)):1}" in A) echo L-DVMM ;; B) echo L-QEMU ;; *) echo INVALIDO ;; esac
+}
+
+nome_no_docker_desktop() {
+  case "$1" in L-DVMM) echo "Docker VMM" ;; L-QEMU) echo "QEMU" ;; *) echo "?" ;; esac
+}
+
+ler_sessao() {
+  if [[ ! "${1:-}" =~ ^[1-4]$ ]]; then
+    pare "informe o número da sessão (1 a 4), por exemplo: bash $0 1"
+    return 1
+  fi
+  K="$1"
+  BACKEND="$(backend_sessao "$K")"
+  printf 'Sessão %s de %s: backend %s (%s no Docker Desktop); S=%s\n' \
+    "$K" "$ORDEM" "$BACKEND" "$(nome_no_docker_desktop "$BACKEND")" "$S"
+}
+
+worktree_limpa() {
+  [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
+}
+
+proposta_integra() {
+  # A proposta existe e o .sha256 dela confere.
+  [[ -n "${1:-}" && -f "$1" ]] && (cd "$(dirname "$1")" && sha256sum -c --quiet "$(basename "$1").sha256") >/dev/null 2>&1
+}
+
+loo_da_proposta() {
+  # Imprime "reprovadas total" do leave-one-out da proposta.
+  python3 -c 'import json,sys; l=json.load(open(sys.argv[1]))["leave_one_out"]; print(l["reprovadas"], l["total"])' "$1" 2>/dev/null
+}
+
+conferir_mitigacao_tela() {
+  # Emenda 2: só vale depois que a operadora aplica a mitigação (o arquivo
+  # $LOGS/mitigacao_tela.txt existe). A partir daí, todo checklist a exige.
+  [[ -f "$LOGS/mitigacao_tela.txt" ]] || { MITIGACAO="NÃO aplicada"; return 0; }
+  local v1 v2 v3
+  v1="$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null)"
+  v2="$(gsettings get org.gnome.desktop.screensaver lock-enabled 2>/dev/null)"
+  v3="$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim 2>/dev/null)"
+  if [[ "$v1" == "uint32 0" && "$v2" == false && "$v3" == false ]]; then
+    MITIGACAO="ativa"
+    return 0
+  fi
+  MITIGACAO="QUEBRADA (idle-delay=$v1 lock-enabled=$v2 idle-dim=$v3)"
+  return 1
+}
+
+conferir_backend_processos() {
+  # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
+  local qemus n_qemu
+  qemus="$(pgrep -a qemu || true)"
+  n_qemu="$(printf '%s' "$qemus" | grep -c . || true)"
+  case "$BACKEND" in
+    L-DVMM) [[ "$n_qemu" -eq 0 ]] ;;
+    L-QEMU) [[ "$n_qemu" -eq 1 && "$qemus" == *qemu-system*docker-desktop* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+checklist() {
+  etapa "Checklist ($BACKEND)"
+  local falhas=() valor abertos
+  valor="$(cat /sys/class/power_supply/A*/online 2>/dev/null | head -n 1)"
+  [[ "$valor" == 1 ]] || falhas+=("carregador não está ligado (online=$valor)")
+  valor="$(powerprofilesctl get 2>/dev/null)"
+  [[ "$valor" == balanced ]] || falhas+=("perfil de energia '$valor' (esperado balanced)")
+  valor="$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null)"
+  [[ "$valor" == "'nothing'" ]] || falhas+=("suspensão automática na tomada = $valor (esperado 'nothing')")
+  if dpkg -l 2>/dev/null | grep -qi claude-desktop; then
+    falhas+=("claude-desktop aparece no dpkg -l (rode o BLOCO A)")
+  fi
+  if [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" == active ]]; then
+    printf 'vboxdrv ativo: vou parar com sudo (pode pedir a sua senha).\n'
+    sudo systemctl stop vboxdrv.service || true
+  fi
+  [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" != active ]] || falhas+=("vboxdrv continua ativo")
+  if lsmod | grep -qE '^vbox'; then
+    falhas+=("módulo vbox carregado: $(lsmod | grep -E '^vbox' | cut -d' ' -f1 | tr '\n' ' ')")
+  fi
+  abertos="$(pgrep -a -x -i 'code|code-insiders|cursor|claude|claude-desktop|codex|copilot|firefox|firefox-bin|chrome|chromium|brave|discord|slack|virtualbox|virtualboxvm|vboxsvc|vboxheadless' || true)"
+  if [[ -n "$abertos" ]]; then
+    falhas+=("programas abertos: $(printf '%s\n' "$abertos" | awk '{print $2}' | sort -u | tr '\n' ' ')")
+  fi
+  worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
+  timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
+  conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  conferir_mitigacao_tela || falhas+=("mitigação de tela aplicada antes, mas $MITIGACAO (esperado 0, false, false)")
+  if [[ "$MITIGACAO" == "NÃO aplicada" ]]; then
+    printf 'AVISO: mitigação de tela (emenda 2) NÃO aplicada: a tela pode apagar e bloquear durante a medição.\n'
+  fi
+  if ((${#falhas[@]})); then
+    printf 'FALHOU: %s\n' "${falhas[@]}"
+    pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
+    return 1
+  fi
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa; mitigação de tela $MITIGACAO"
+}
+
+captura_leitura() {
+  etapa "Captura do ambiente, só leitura (emenda 1b)"
+  CAPTURA="$LOGS/ambiente_${BACKEND}_$(date +%Y%m%d_%H%M%S).txt"
+  {
+    printf 'capturado_em=%s backend_declarado=%s bloco=%s\n' "$(date --iso-8601=seconds)" "$BACKEND" "$BLOCO"
+    printf '\n== Python ==\n'; python3 --version
+    printf '\n== git ==\n'; git -C "$REPO" rev-parse HEAD
+    printf '\n== Docker version ==\n'; docker version
+    printf '\n== Docker info ==\n'
+    docker info | grep -E '^( Server Version| Operating System| Kernel Version| OSType| Architecture| CPUs| Total Memory):'
+    printf '\n== Kernel do host ==\n'; uname -a
+    printf '\n== Módulos KVM/VirtualBox ==\n'; lsmod | grep -E 'kvm|vbox' || printf 'nenhum\n'
+    printf '\n== Perfil de energia ==\n'; powerprofilesctl get
+    printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
+    printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
+    printf '\n== Imagem ==\n'
+    # index não quebra com campo ausente (a imagem só tem ENTRYPOINT; PARE de 06/12 12:02).
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json (index .Config "Entrypoint")}}' dockervmm-benchmark:1.0
+    docker image inspect --format 'Cmd={{json (index .Config "Cmd")}}' dockervmm-benchmark:1.0 || printf 'Cmd=indisponível\n'
+  } >"$CAPTURA" 2>&1
+  grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
+  if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
+     || ! grep -q 'CPUs: 4$' "$CAPTURA" || ! grep -q '^Id=sha256:' "$CAPTURA"; then
+    pare "captura incompleta (esperado Docker Desktop, CPUs: 4 e a imagem); arquivo: $CAPTURA"
+    return 1
+  fi
+  nota "captura só de leitura: $CAPTURA"
+}
+
+espera_assentamento() {
+  etapa "Espera de assentamento de 300 s (emenda 1a)"
+  printf 'NÃO toque no notebook até o preflight começar.\n'
+  local restante=300
+  while ((restante > 0)); do
+    printf '  faltam %3d s (%s)\n' "$restante" "$(date +%H:%M:%S)"
+    sleep 60
+    restante=$((restante - 60))
+  done
+  nota "espera de assentamento de 300 s cumprida ($(date +%H:%M))"
+}
+
+preflight() {
+  etapa "Preflight oficial"
+  mkdir -p "$REPO/dados/preflight"
+  local destino="$REPO/dados/preflight/preflight_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
+  local saida codigo
+  saida="$(cd "$REPO" && python3 -B scripts/preflight_ambiente.py --modo oficial \
+    --resource-saver inativo --saida "$destino" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || ! grep -q '^Resultado: PASS$' <<<"$saida"; then
+    pare "preflight sem PASS (código $codigo); relatório: $destino"
+    return 1
+  fi
+  nota "preflight oficial PASS: $(basename "$destino")"
+}
+
+lancar() {
+  # Uso: lancar ROTULO argumentos-do-launcher...  (sempre a partir de $LOGS)
+  local rotulo="$1" saida
+  shift
+  if ! saida="$(cd "$LOGS" && "$REPO/scripts/lancar_sessao.sh" "$@" 2>&1)"; then
+    printf '%s\n' "$saida"
+    pare "o launcher recusou o comando"
+    return 1
+  fi
+  LANCAMENTO="$LOGS/${rotulo}_$(date +%Y%m%d_%H%M%S)_lancamento.txt"
+  printf '%s\n' "$saida" | tee "$LANCAMENTO"
+  PID_ATUAL="$(sed -n 's/^PID: //p' <<<"$saida")"
+  LOG_ATUAL="$(sed -n 's/^Acompanhar: tail -f //p' <<<"$saida")"
+  if [[ ! "$PID_ATUAL" =~ ^[0-9]+$ || -z "$LOG_ATUAL" ]]; then
+    pare "não consegui ler o PID e o log na saída do launcher"
+    return 1
+  fi
+}
+
+esperar_fim() {
+  # Uso: esperar_fim PID LIMITE_EM_SEGUNDOS. Só espera; nunca manda sinal.
+  local pid="$1" limite="$2" decorrido=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((decorrido >= limite)); then return 1; fi
+    sleep 30
+    decorrido=$((decorrido + 30))
+    if ((decorrido % 600 == 0)); then printf '  ainda rodando (%d min)\n' $((decorrido / 60)); fi
+  done
+}
+
+contar_recursos() {
+  # Imprime "containers volumes redes" com o rótulo dvmm.rodada.
+  local tipo saida contagens=()
+  for tipo in "ps -aq" "volume ls -q" "network ls -q"; do
+    # shellcheck disable=SC2086
+    saida="$(docker $tipo --filter label=dvmm.rodada 2>&1)" || { printf 'ERRO'; return 1; }
+    contagens+=("$(printf '%s' "$saida" | grep -c . || true)")
+  done
+  printf '%s %s %s' "${contagens[@]}"
+}
+
+pasta_da_sessao() {
+  # Imprime a pasta oficial cujo sessao_id é $1 (só se houver exatamente uma).
+  python3 - "$REPO/dados/oficial/testes_basicos" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+base, alvo = Path(sys.argv[1]), sys.argv[2]
+achadas = []
+for conf in sorted(base.glob("*/configuracao_usada.json")) if base.is_dir() else []:
+    try:
+        d = json.loads(conf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if (d.get("sessao") or {}).get("sessao_id") == alvo:
+        achadas.append(conf.parent)
+if len(achadas) == 1:
+    print(achadas[0])
+sys.exit(0 if len(achadas) == 1 else 1)
+PY
+}
+
+ultima_posicao_do_backend() {
+  local i ultima=0
+  for i in 1 2 3 4; do [[ "$(backend_sessao "$i")" == "$1" ]] && ultima="$i"; done
+  printf '%s' "$ultima"
+}
+
+NIVEIS_CAPACIDADE=(8 16 32 64 128)
+
+linha_capacidade() {
+  # Uso: linha_capacidade N PASTA. Imprime uma linha da tabela; retorna 0 só
+  # se a rodada for válida, com 60/60 em todos os workers e limpeza confirmada.
+  python3 -B - "$1" "$2" <<'PY'
+import csv, json, sys
+from pathlib import Path
+n, pasta = int(sys.argv[1]), Path(sys.argv[2]) if sys.argv[2] else None
+
+def ler(p):
+    try:
+        return json.loads(Path(p).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+def f(v, fmt="{:.1f}"):
+    return "?" if v is None else fmt.format(v)
+
+sessao = (ler(pasta / "resultado_sessao.json") if pasta else None) or {}
+rodadas = sorted(pasta.glob(f"bloco*_N{n}")) if pasta and pasta.is_dir() else []
+if len(rodadas) != 1:
+    print(f"{n} | sem rodada (sessão {sessao.get('status', '?')}) | ? | ? | ? | ? | ? | ? | ? | ?")
+    sys.exit(1)
+r = rodadas[0]
+rr = ler(r / "resultado_rodada.json") or {}
+try:
+    with open(r / "resultados.csv" if (r / "resultados.csv").exists() else pasta / "resultados.csv",
+              encoding="utf-8", newline="") as arq:
+        linhas = [x for x in csv.DictReader(arq) if x.get("rodada") == r.name]
+except OSError:
+    linhas = []
+completos = sum(1 for x in linhas if x.get("relatorios_janela") == "60"
+                and not x.get("intervalos_ausentes") and not x.get("intervalos_duplicados"))
+eventos = {}
+try:
+    with open(r / "eventos_host.csv", encoding="utf-8", newline="") as arq:
+        for x in csv.DictReader(arq):
+            eventos.setdefault(x["evento"], int(x["epoch_ns"]))
+except (OSError, ValueError, KeyError):
+    pass
+def intervalo(a, b):
+    return (eventos[b] - eventos[a]) / 1e9 if a in eventos and b in eventos else None
+ram_min, swin, swout = None, 0, 0
+try:
+    with open(r / "host.csv", encoding="utf-8", newline="") as arq:
+        for x in csv.DictReader(arq):
+            if x.get("ram_disponivel_kib"):
+                v = int(x["ram_disponivel_kib"])
+                ram_min = v if ram_min is None else min(ram_min, v)
+            swin += int(x.get("pswpin_delta_paginas") or 0)
+            swout += int(x.get("pswpout_delta_paginas") or 0)
+except (OSError, ValueError):
+    ram_min, swin, swout = None, None, None
+sinc = ler(r / "sincronizacao.json") or {}
+bh = ler(r / "baseline_host.json") or {}
+def cpu(chave):
+    try:
+        return bh[chave]["resumo"]["cpu_pct"]["cpu_total_pct"]["media"]
+    except (KeyError, TypeError):
+        return None
+limpeza = rr.get("limpeza_confirmada")
+ok = (rr.get("valida") is True and limpeza is True and completos == n == len(linhas)
+      and sessao.get("codigo") == 0)
+print(" | ".join([
+    str(n),
+    f"{rr.get('status', '?')} válida={rr.get('valida')}",
+    f"{completos}/{n}",
+    f(intervalo("inicio_coleta", "fim_coleta")),
+    f(intervalo("janela_carga_fim", "recuperacao_inicio")),
+    "sim" if limpeza is True else f"NÃO ({limpeza})",
+    f(sinc.get("diferenca_primeiro_ultimo_inicio_ms"), "{:.2f}"),
+    f(ram_min / 1024 if ram_min is not None else None, "{:.0f}"),
+    f"{f(swin, '{}')}/{f(swout, '{}')}",
+    f"{f(cpu('recuperacao'), '{:.2f}')} vs {f(cpu('baseline_rodada'), '{:.2f}')}",
+]))
+sys.exit(0 if ok else 1)
+PY
+}
+
+principal() {
+  cd "$REPO" || { pare "não achei $REPO"; return 1; }
+  conferir_blocos || return 1
+  case "${1:-}" in
+    L-DVMM|L-QEMU) BACKEND="$1" ;;
+    *) pare "informe o backend: bash $0 L-DVMM   ou   bash $0 L-QEMU"; return 1 ;;
+  esac
+  local saida_tabela="$LOGS/capacidade_${BACKEND}.txt"
+
+  etapa "Conferências antes do piloto de capacidade ($BACKEND, N = ${NIVEIS_CAPACIDADE[*]})"
+  if [[ -e "$saida_tabela" ]]; then
+    pare "já existe $saida_tabela: o piloto de capacidade de $BACKEND já rodou; não repita sem o revisor"
+    return 1
+  fi
+  if [[ ! -f "$LOGS/mitigacao_tela.txt" ]]; then
+    pare "a mitigação de tela é obrigatória no BLOCO P: aplique os 3 gsettings do roteiro (seção 6.1) e crie $LOGS/mitigacao_tela.txt"
+    return 1
+  fi
+  confirmar "O Docker Desktop está aberto, 'running', com $(nome_no_docker_desktop "$BACKEND") selecionado?" \
+    || { pare "Docker Desktop não confirmado pela operadora"; return 1; }
+  confirmar "Carregador ligado, tampa ABERTA, Resource Saver INATIVO e print salvo em $LOGS/prints?" \
+    || { pare "condições manuais não confirmadas"; return 1; }
+  nota "piloto de capacidade de $BACKEND (sem calibração; gate registrado como nao_calibrado, não bloqueia o piloto)"
+
+  checklist || return 1
+  espera_assentamento || return 1
+  preflight || return 1
+
+  local recursos
+  recursos="$(contar_recursos)"
+  if [[ "$recursos" != "0 0 0" ]]; then
+    pare "já havia recursos dvmm.rodada antes do piloto (containers volumes redes = $recursos)"
+    return 1
+  fi
+
+  local n pasta linha codigo falhou="" tabela=()
+  for n in "${NIVEIS_CAPACIDADE[@]}"; do
+    etapa "Piloto de capacidade N=$n (60 s de baseline + 1 rodada). Não toque no notebook."
+    lancar "capacidade_${BACKEND}_N${n}" --backend "$BACKEND" --categoria piloto \
+      --resource-saver inativo --niveis "$n" --repeticoes 1 || { falhou="N=$n: launcher"; break; }
+    if ! esperar_fim "$PID_ATUAL" 1800; then
+      pare "N=$n ainda roda depois de 30 min; NÃO mande sinal; espere e avise o revisor"
+      return 1
+    fi
+    tail -n 5 "$LOG_ATUAL"
+    pasta="$(sed -n 's/^.*Arquivos em: //p' "$LOG_ATUAL" | tail -n 1)"
+    linha="$(linha_capacidade "$n" "$pasta")"
+    codigo=$?
+    recursos="$(contar_recursos)"
+    if [[ "$recursos" != "0 0 0" ]]; then
+      linha="$linha | SOBRARAM recursos ($recursos)"
+      codigo=1
+    fi
+    tabela+=("$linha")
+    printf '%s\n' "$linha"
+    if ((codigo != 0)) || grep -q 'failed with exit status' "$LOG_ATUAL"; then
+      falhou="N=$n (pasta: ${pasta:-não informada}; log: $LOG_ATUAL)"
+      break
+    fi
+    nota "N=$n OK: $pasta"
+  done
+
+  etapa "Tabela de capacidade ($BACKEND)"
+  {
+    printf 'Piloto de capacidade %s, %s (categoria piloto, 1 rodada por N, sem calibração)\n' "$BACKEND" "$(date --iso-8601=seconds)"
+    printf 'N | status | workers 60/60 | duração da rodada (s) | fim da carga até a recuperação: logs+limpeza (s) | limpeza ok | skew (ms) | RAM disp. mín. host (MiB) | swap in/out (páginas) | CPU total média: recuperação 30 s vs baseline 20 s (%%)\n'
+    if ((${#tabela[@]})); then printf '%s\n' "${tabela[@]}"; fi
+    if [[ -n "$falhou" ]]; then printf 'PAROU em %s\n' "$falhou"; fi
+  } | tee "$saida_tabela"
+  if [[ -n "$falhou" ]]; then
+    pare "piloto de capacidade falhou em $falhou; os N maiores não foram rodados. Mande a tabela ($saida_tabela) ao revisor"
+    return 1
+  fi
+  concluido "mande a tabela ($saida_tabela) ao revisor."
+}
+
+principal "$@"
+```
+
 ## O que fazer se falhar
 
 1. **Pare.** Não relance a mesma sessão e não troque a ordem. As únicas
@@ -2208,6 +2697,12 @@ principal "$@"
 4. Mande ao revisor o arquivo `PARE_*.txt` e a saída do bloco.
 
 ## Histórico do ambiente
+
+- 06/12/2026 ~15h: decisão da operadora e do revisor de testar N alto. Ordem
+  nova: código mínimo (`77a385d`, níveis até 128) → BLOCO P nos dois backends,
+  sem calibração → escolha dos níveis → emenda 3 + tag → calibrações (L-QEMU
+  primeiro, depois a tentativa 2 do L-DVMM) → sessão 1. Exceção à regra de
+  congelamento aprovada porque não há calibração aprovada.
 
 - 06/12/2026 ~10h30: o app Claude Desktop (Linux beta) estava instalado; o
   Cowork desse app usa VM QEMU/KVM. Em 06/12 ~10h50 o pacote
