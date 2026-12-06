@@ -192,10 +192,10 @@ faça o reboot.
 `~/campanha_blocos/` tem 4 arquivos e o `SHA256SUMS`:
 
 ```text
-a339a7a8627dccb187cbfb4246dd53978d8f64f99dbd964cd8ec9e0d59964f3c  bloco_B.sh
-8f49bfaa8316de9b456c785257382e2e5cd98b82166bb18afa2f883208c5b4fc  bloco_C.sh
-47e67f0e0972e0c5cff90de99d264ddbad16a63358fdad1009a770462719d93f  bloco_D.sh
-04cf41bb1636d33e99e04de938cf9deaedef84ce9500cd319ff5da308dcddd93  bloco_E.sh
+ea5036d8f066cfa80c61021299d041dbbf473b5f77d9be1c0618c0a759f35979  bloco_B.sh
+211d3c5ffa6c6d3488a6b587a608843c80070183363423e4827e389eb8f4ab96  bloco_C.sh
+0cd98229368d8a7b7d3193b1a3f3026ef00324498e3276dfb3754fc72ac4f48f  bloco_D.sh
+8eec31841ab721cd2ad1f381deae8007c7f58f82e9424c1e7e35f229ef0755c7  bloco_E.sh
 ```
 
 Para conferir à mão: `(cd ~/campanha_blocos && sha256sum -c SHA256SUMS)`.
@@ -205,7 +205,7 @@ revisor.
 Os testes com stubs ficam em `~/campanha_blocos_testes/`, fora do repositório:
 a fonte, `stubs.py`, `teste_blocos.py` e o resultado.
 
-## 6. BLOCO B — `bash ~/campanha_blocos/bloco_B.sh K`
+## 6. BLOCO B — `bash ~/campanha_blocos/bloco_B.sh K` (ou `K tentativa2`)
 
 Depois do reboot, com o Docker Desktop aberto e "running" e um só terminal.
 K é a sessão que o backend abre: **1** para o L-DVMM e **2** para o L-QEMU no
@@ -229,6 +229,47 @@ OK se aparecer: `BLOCO B CONCLUÍDO` e `LOO: 0/8 reprovadas`. Mande a tabela ao
 revisor **antes** de aprovar.
 SE FALHAR: siga o que o `PARE` diz. Não repita o K=8 sem o revisor: o bloco
 recusa se o K=8 daquele backend já foi lançado.
+
+**Tentativa 2 (emenda 2).** Se o LOO reprovar, o bloco grava
+`~/campanha_logs/calibracao_reprovada_<backend>_t1.txt` e para. Mande a tabela
+ao revisor, investigue a causa, faça o reboot e rode
+`bash ~/campanha_blocos/bloco_B.sh K tentativa2`. O bloco só aceita se a
+proposta da tentativa 1 do mesmo backend existir, conferir com o `.sha256` e
+tiver LOO maior que 0. Ele grava `k8_<backend>_t2_*` e `proposta_<backend>_t2.txt`
+sem tocar nos arquivos da tentativa 1. `tentativa3` é recusada. Se a 2ª também
+reprovar: PARE a campanha e reavalie com o revisor.
+
+**Mitigação de tela (emenda 2, desligada até a Sarah aplicar).** Enquanto
+`~/campanha_logs/mitigacao_tela.txt` não existir, o checklist só avisa. Depois
+que o bloco "Mitigação de tela" (seção 6.1) for colado uma vez, todo
+checklist (B, C e D, nos dois backends) exige `idle-delay 0`,
+`lock-enabled false` e `idle-dim false`.
+
+### 6.1 Mitigação de tela — colar uma vez, se a Sarah aprovar (sem sudo)
+
+```text
+mitigacao_tela() {
+  local f=~/campanha_logs/mitigacao_tela.txt k
+  local chaves=("org.gnome.desktop.session idle-delay" "org.gnome.desktop.screensaver lock-enabled" "org.gnome.settings-daemon.plugins.power idle-dim")
+  mkdir -p ~/campanha_logs
+  if [[ ! -e "$f" ]]; then
+    { printf 'mitigacao_tela (emenda 2) aplicada em %s\nvalores ANTES:\n' "$(date --iso-8601=seconds)"
+      for k in "${chaves[@]}"; do printf '  %s = %s\n' "$k" "$(gsettings get $k)"; done; } >"$f"
+  fi
+  gsettings set org.gnome.desktop.session idle-delay 0
+  gsettings set org.gnome.desktop.screensaver lock-enabled false
+  gsettings set org.gnome.settings-daemon.plugins.power idle-dim false
+  printf 'valores DEPOIS:\n' | tee -a "$f"
+  for k in "${chaves[@]}"; do printf '  %s = %s\n' "$k" "$(gsettings get $k)" | tee -a "$f"; done
+}
+mitigacao_tela
+```
+
+OK se aparecer: `valores DEPOIS:` com `uint32 0`, `false` e `false`.
+SE FALHAR: copie a saída para o revisor. Para desfazer depois da campanha:
+`gsettings reset org.gnome.desktop.session idle-delay`,
+`gsettings reset org.gnome.desktop.screensaver lock-enabled` e
+`gsettings reset org.gnome.settings-daemon.plugins.power idle-dim`.
 
 ```bash
 #!/usr/bin/env bash
@@ -327,6 +368,32 @@ worktree_limpa() {
   [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
 }
 
+proposta_integra() {
+  # A proposta existe e o .sha256 dela confere.
+  [[ -n "${1:-}" && -f "$1" ]] && (cd "$(dirname "$1")" && sha256sum -c --quiet "$(basename "$1").sha256") >/dev/null 2>&1
+}
+
+loo_da_proposta() {
+  # Imprime "reprovadas total" do leave-one-out da proposta.
+  python3 -c 'import json,sys; l=json.load(open(sys.argv[1]))["leave_one_out"]; print(l["reprovadas"], l["total"])' "$1" 2>/dev/null
+}
+
+conferir_mitigacao_tela() {
+  # Emenda 2: só vale depois que a operadora aplica a mitigação (o arquivo
+  # $LOGS/mitigacao_tela.txt existe). A partir daí, todo checklist a exige.
+  [[ -f "$LOGS/mitigacao_tela.txt" ]] || { MITIGACAO="NÃO aplicada"; return 0; }
+  local v1 v2 v3
+  v1="$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null)"
+  v2="$(gsettings get org.gnome.desktop.screensaver lock-enabled 2>/dev/null)"
+  v3="$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim 2>/dev/null)"
+  if [[ "$v1" == "uint32 0" && "$v2" == false && "$v3" == false ]]; then
+    MITIGACAO="ativa"
+    return 0
+  fi
+  MITIGACAO="QUEBRADA (idle-delay=$v1 lock-enabled=$v2 idle-dim=$v3)"
+  return 1
+}
+
 conferir_backend_processos() {
   # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
   local qemus n_qemu
@@ -366,12 +433,16 @@ checklist() {
   worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
   timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
   conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  conferir_mitigacao_tela || falhas+=("mitigação de tela aplicada antes, mas $MITIGACAO (esperado 0, false, false)")
+  if [[ "$MITIGACAO" == "NÃO aplicada" ]]; then
+    printf 'AVISO: mitigação de tela (emenda 2) NÃO aplicada: a tela pode apagar e bloquear durante a medição.\n'
+  fi
   if ((${#falhas[@]})); then
     printf 'FALHOU: %s\n' "${falhas[@]}"
     pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
     return 1
   fi
-  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa; mitigação de tela $MITIGACAO"
 }
 
 captura_leitura() {
@@ -530,15 +601,41 @@ principal() {
   conferir_blocos || return 1
   carregar_sorteio || return 1
   ler_sessao "${1:-}" || return 1
+  local tentativa=1 sufixo="" proposta_t1 loo
+  case "${2:-}" in
+    "") ;;
+    tentativa2) tentativa=2; sufixo="_t2" ;;
+    *)
+      pare "argumento '${2}' inválido. Só existe 'tentativa2': a emenda 2 permite no máximo 2 tentativas de K=8 por backend; depois da 2ª reprovada, PARE e reavalie com o revisor"
+      return 1 ;;
+  esac
 
-  etapa "Conferências antes de começar"
+  etapa "Conferências antes de começar (K=8 de $BACKEND, tentativa $tentativa)"
   if [[ -e "$REPO/config/limiares_${BACKEND}.json" ]]; then
     pare "$BACKEND já tem calibração ativa; o BLOCO B não se aplica (vá para o BLOCO D)"
     return 1
   fi
-  if [[ -e "$LOGS/proposta_${BACKEND}.txt" ]] || compgen -G "$LOGS/k8_${BACKEND}_*_lancamento.txt" >/dev/null; then
-    pare "o K=8 de $BACKEND já foi lançado antes; não repita sem o revisor"
-    return 1
+  if ((tentativa == 1)); then
+    if [[ -e "$LOGS/proposta_${BACKEND}.txt" ]] || compgen -G "$LOGS/k8_${BACKEND}_*_lancamento.txt" >/dev/null; then
+      pare "o K=8 de $BACKEND já foi lançado antes; se ele foi reprovado no LOO, use: bash ~/campanha_blocos/bloco_B.sh $K tentativa2"
+      return 1
+    fi
+  else
+    proposta_t1="$(cat "$LOGS/proposta_${BACKEND}.txt" 2>/dev/null)"
+    if ! proposta_integra "$proposta_t1"; then
+      pare "a tentativa2 exige a tentativa 1 de $BACKEND com a proposta íntegra (proposta_${BACKEND}.txt e o .sha256 dela)"
+      return 1
+    fi
+    loo="$(loo_da_proposta "$proposta_t1")"
+    if [[ ! "$loo" =~ ^[0-9]+\ [0-9]+$ ]] || ((${loo%% *} == 0)); then
+      pare "a tentativa 1 de $BACKEND não está reprovada no LOO (${loo:-ilegível}): a tentativa2 não se aplica"
+      return 1
+    fi
+    if [[ -e "$LOGS/proposta_${BACKEND}_t2.txt" ]] || compgen -G "$LOGS/k8_${BACKEND}_t2_*_lancamento.txt" >/dev/null; then
+      pare "a tentativa 2 de $BACKEND já foi lançada; não existe tentativa 3 (emenda 2): reavalie com o revisor"
+      return 1
+    fi
+    nota "tentativa 2 (emenda 2): a tentativa 1 está reprovada, LOO ${loo%% *}/${loo##* } ($(basename "$proposta_t1"), SHA-256 $(sha256sum "$proposta_t1" | cut -c1-16)…)"
   fi
   confirmar "O Docker Desktop está aberto, 'running', com $(nome_no_docker_desktop "$BACKEND") selecionado?" \
     || { pare "Docker Desktop não confirmado pela operadora"; return 1; }
@@ -553,7 +650,7 @@ principal() {
 
   etapa "K=8: 8 baselines de 60 s, sem containers (~10 min). Não toque no notebook."
   if ! worktree_limpa; then pare "worktree suja antes do K=8"; return 1; fi
-  lancar "k8_${BACKEND}" --backend "$BACKEND" --categoria piloto \
+  lancar "k8_${BACKEND}${sufixo}" --backend "$BACKEND" --categoria piloto \
     --resource-saver inativo --somente-baseline 8 || return 1
   if ! esperar_fim "$PID_ATUAL" 3600; then
     pare "o K=8 ainda roda depois de 60 min; NÃO mande sinal; espere e avise o revisor"
@@ -581,15 +678,24 @@ principal() {
     pare "calibrar_baseline.py falhou (código $codigo)"
     return 1
   fi
-  printf '%s\n' "$PROPOSTA" >"$LOGS/proposta_${BACKEND}.txt"
+  printf '%s\n' "$PROPOSTA" >"$LOGS/proposta_${BACKEND}${sufixo}.txt"
   nota "proposta: $PROPOSTA (SHA-256 $(sha256sum "$PROPOSTA" | cut -c1-16)…)"
 
   etapa "Tabela para o revisor (6 métricas + LOO)"
   if ! mostrar_tabela "$PROPOSTA"; then
-    pare "a proposta não tem K=8 ou o LOO não é 0/8 (D2): NÃO aprove; mande a tabela acima ao revisor"
+    {
+      printf 'CALIBRAÇÃO REPROVADA (emenda 2): %s, tentativa %s, %s\n' "$BACKEND" "$tentativa" "$(date --iso-8601=seconds)"
+      printf 'proposta: %s\nSHA-256: %s\nK=8: %s\nLOO: %s\n' "$PROPOSTA" "$(sha256sum "$PROPOSTA" | cut -d' ' -f1)" "$PASTA_K8" "$(loo_da_proposta "$PROPOSTA")"
+      printf 'Dados e proposta preservados; esta proposta nunca será aprovada.\n'
+    } >"$LOGS/calibracao_reprovada_${BACKEND}_t${tentativa}.txt"
+    if ((tentativa == 1)); then
+      pare "calibração REPROVADA (LOO diferente de 0/8 ou K diferente de 8; D2, emenda 2). NÃO aprove. Mande a tabela ao revisor, investigue a causa, faça o reboot e rode: bash ~/campanha_blocos/bloco_B.sh $K tentativa2"
+    else
+      pare "a 2ª tentativa também foi REPROVADA (emenda 2). PARE a campanha e reavalie com o revisor; não existe tentativa 3"
+    fi
     return 1
   fi
-  nota "K=8 e LOO 0/8; tabela impressa acima"
+  nota "K=8 (tentativa $tentativa) e LOO 0/8; tabela impressa acima"
   concluido "mande a TABELA acima ao revisor. NÃO aprove ainda. Com o ok do revisor: bash ~/campanha_blocos/bloco_C.sh $K"
 }
 
@@ -598,7 +704,9 @@ principal "$@"
 
 ## 7. BLOCO C — `bash ~/campanha_blocos/bloco_C.sh K`
 
-Depois do ok do revisor, no mesmo boot do BLOCO B e com o mesmo K. O bloco faz:
+Depois do ok do revisor, no mesmo boot do BLOCO B e com o mesmo K. O bloco usa
+a proposta da última tentativa (`proposta_<backend>_t2.txt`, se existir) e
+recusa se ela não tiver LOO 0/8 (emenda 2). Depois faz:
 
 1. checklist;
 2. aprovação com `--aprovador "Sarah Ferreira"` (nunca `--substituir`);
@@ -713,6 +821,32 @@ worktree_limpa() {
   [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
 }
 
+proposta_integra() {
+  # A proposta existe e o .sha256 dela confere.
+  [[ -n "${1:-}" && -f "$1" ]] && (cd "$(dirname "$1")" && sha256sum -c --quiet "$(basename "$1").sha256") >/dev/null 2>&1
+}
+
+loo_da_proposta() {
+  # Imprime "reprovadas total" do leave-one-out da proposta.
+  python3 -c 'import json,sys; l=json.load(open(sys.argv[1]))["leave_one_out"]; print(l["reprovadas"], l["total"])' "$1" 2>/dev/null
+}
+
+conferir_mitigacao_tela() {
+  # Emenda 2: só vale depois que a operadora aplica a mitigação (o arquivo
+  # $LOGS/mitigacao_tela.txt existe). A partir daí, todo checklist a exige.
+  [[ -f "$LOGS/mitigacao_tela.txt" ]] || { MITIGACAO="NÃO aplicada"; return 0; }
+  local v1 v2 v3
+  v1="$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null)"
+  v2="$(gsettings get org.gnome.desktop.screensaver lock-enabled 2>/dev/null)"
+  v3="$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim 2>/dev/null)"
+  if [[ "$v1" == "uint32 0" && "$v2" == false && "$v3" == false ]]; then
+    MITIGACAO="ativa"
+    return 0
+  fi
+  MITIGACAO="QUEBRADA (idle-delay=$v1 lock-enabled=$v2 idle-dim=$v3)"
+  return 1
+}
+
 conferir_backend_processos() {
   # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
   local qemus n_qemu
@@ -752,12 +886,16 @@ checklist() {
   worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
   timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
   conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  conferir_mitigacao_tela || falhas+=("mitigação de tela aplicada antes, mas $MITIGACAO (esperado 0, false, false)")
+  if [[ "$MITIGACAO" == "NÃO aplicada" ]]; then
+    printf 'AVISO: mitigação de tela (emenda 2) NÃO aplicada: a tela pode apagar e bloquear durante a medição.\n'
+  fi
   if ((${#falhas[@]})); then
     printf 'FALHOU: %s\n' "${falhas[@]}"
     pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
     return 1
   fi
-  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa; mitigação de tela $MITIGACAO"
 }
 
 captura_leitura() {
@@ -1062,7 +1200,10 @@ principal() {
   ler_sessao "${1:-}" || return 1
 
   etapa "Conferências antes de começar"
-  PROPOSTA="$(cat "$LOGS/proposta_${BACKEND}.txt" 2>/dev/null)"
+  # Emenda 2: vale a última tentativa (t2 se existir); ela precisa ter LOO 0/8.
+  local marcador="$LOGS/proposta_${BACKEND}.txt" tentativa=1 loo
+  if [[ -e "$LOGS/proposta_${BACKEND}_t2.txt" ]]; then marcador="$LOGS/proposta_${BACKEND}_t2.txt"; tentativa=2; fi
+  PROPOSTA="$(cat "$marcador" 2>/dev/null)"
   if [[ -z "$PROPOSTA" || ! -f "$PROPOSTA" ]]; then
     pare "não achei a proposta do BLOCO B para $BACKEND"
     return 1
@@ -1071,7 +1212,12 @@ principal() {
     pare "o SHA-256 da proposta não confere: $PROPOSTA"
     return 1
   fi
-  printf 'Proposta: %s\n' "$PROPOSTA"
+  loo="$(loo_da_proposta "$PROPOSTA")"
+  if [[ "$loo" != "0 8" ]]; then
+    pare "a proposta da tentativa $tentativa tem LOO ${loo:-ilegível} (precisa ser 0 8): calibração reprovada, não aprove (D2, emenda 2)"
+    return 1
+  fi
+  printf 'Proposta (tentativa %s, LOO 0/8): %s\n' "$tentativa" "$PROPOSTA"
   confirmar "O revisor aprovou a tabela DESTA proposta?" \
     || { pare "sem o ok do revisor; nada foi feito"; return 1; }
   confirmar "O Docker Desktop continua 'running' com $(nome_no_docker_desktop "$BACKEND") e o Resource Saver INATIVO?" \
@@ -1210,6 +1356,32 @@ worktree_limpa() {
   [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
 }
 
+proposta_integra() {
+  # A proposta existe e o .sha256 dela confere.
+  [[ -n "${1:-}" && -f "$1" ]] && (cd "$(dirname "$1")" && sha256sum -c --quiet "$(basename "$1").sha256") >/dev/null 2>&1
+}
+
+loo_da_proposta() {
+  # Imprime "reprovadas total" do leave-one-out da proposta.
+  python3 -c 'import json,sys; l=json.load(open(sys.argv[1]))["leave_one_out"]; print(l["reprovadas"], l["total"])' "$1" 2>/dev/null
+}
+
+conferir_mitigacao_tela() {
+  # Emenda 2: só vale depois que a operadora aplica a mitigação (o arquivo
+  # $LOGS/mitigacao_tela.txt existe). A partir daí, todo checklist a exige.
+  [[ -f "$LOGS/mitigacao_tela.txt" ]] || { MITIGACAO="NÃO aplicada"; return 0; }
+  local v1 v2 v3
+  v1="$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null)"
+  v2="$(gsettings get org.gnome.desktop.screensaver lock-enabled 2>/dev/null)"
+  v3="$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim 2>/dev/null)"
+  if [[ "$v1" == "uint32 0" && "$v2" == false && "$v3" == false ]]; then
+    MITIGACAO="ativa"
+    return 0
+  fi
+  MITIGACAO="QUEBRADA (idle-delay=$v1 lock-enabled=$v2 idle-dim=$v3)"
+  return 1
+}
+
 conferir_backend_processos() {
   # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
   local qemus n_qemu
@@ -1249,12 +1421,16 @@ checklist() {
   worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
   timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
   conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  conferir_mitigacao_tela || falhas+=("mitigação de tela aplicada antes, mas $MITIGACAO (esperado 0, false, false)")
+  if [[ "$MITIGACAO" == "NÃO aplicada" ]]; then
+    printf 'AVISO: mitigação de tela (emenda 2) NÃO aplicada: a tela pode apagar e bloquear durante a medição.\n'
+  fi
   if ((${#falhas[@]})); then
     printf 'FALHOU: %s\n' "${falhas[@]}"
     pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
     return 1
   fi
-  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa; mitigação de tela $MITIGACAO"
 }
 
 captura_leitura() {
@@ -1641,6 +1817,32 @@ worktree_limpa() {
   [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
 }
 
+proposta_integra() {
+  # A proposta existe e o .sha256 dela confere.
+  [[ -n "${1:-}" && -f "$1" ]] && (cd "$(dirname "$1")" && sha256sum -c --quiet "$(basename "$1").sha256") >/dev/null 2>&1
+}
+
+loo_da_proposta() {
+  # Imprime "reprovadas total" do leave-one-out da proposta.
+  python3 -c 'import json,sys; l=json.load(open(sys.argv[1]))["leave_one_out"]; print(l["reprovadas"], l["total"])' "$1" 2>/dev/null
+}
+
+conferir_mitigacao_tela() {
+  # Emenda 2: só vale depois que a operadora aplica a mitigação (o arquivo
+  # $LOGS/mitigacao_tela.txt existe). A partir daí, todo checklist a exige.
+  [[ -f "$LOGS/mitigacao_tela.txt" ]] || { MITIGACAO="NÃO aplicada"; return 0; }
+  local v1 v2 v3
+  v1="$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null)"
+  v2="$(gsettings get org.gnome.desktop.screensaver lock-enabled 2>/dev/null)"
+  v3="$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim 2>/dev/null)"
+  if [[ "$v1" == "uint32 0" && "$v2" == false && "$v3" == false ]]; then
+    MITIGACAO="ativa"
+    return 0
+  fi
+  MITIGACAO="QUEBRADA (idle-delay=$v1 lock-enabled=$v2 idle-dim=$v3)"
+  return 1
+}
+
 conferir_backend_processos() {
   # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
   local qemus n_qemu
@@ -1680,12 +1882,16 @@ checklist() {
   worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
   timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
   conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  conferir_mitigacao_tela || falhas+=("mitigação de tela aplicada antes, mas $MITIGACAO (esperado 0, false, false)")
+  if [[ "$MITIGACAO" == "NÃO aplicada" ]]; then
+    printf 'AVISO: mitigação de tela (emenda 2) NÃO aplicada: a tela pode apagar e bloquear durante a medição.\n'
+  fi
   if ((${#falhas[@]})); then
     printf 'FALHOU: %s\n' "${falhas[@]}"
     pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
     return 1
   fi
-  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa; mitigação de tela $MITIGACAO"
 }
 
 captura_leitura() {
@@ -2029,6 +2235,20 @@ principal "$@"
   reais de 04–05/12. Os arquivos `PARE_bloco_B_20261206_120232.txt` e
   `ambiente_L-DVMM_20261206_120245.txt` ficam em `~/campanha_logs`. Rodar o
   `bloco_B.sh 1` de novo é permitido (não houve lançamento do K=8).
+- 06/12/2026 12:21:51–12:30:21: K=8 do L-DVMM, **tentativa 1: CALIBRAÇÃO
+  REPROVADA** (LOO 1/8; emenda 2). Pasta
+  `dados/piloto/calibracao/20261206_122151_bbe9a7`; proposta
+  `config/propostas/limiares_L-DVMM_20261206T153021Z.json` (SHA-256
+  `1ff473a9…dfa82e6ab2`), preservadas e nunca aprovadas. A baseline 1
+  (12:21:51–12:22:51) reprovou em CPU média, desvio e CPU lógica mais ocupada:
+  pico de 12:22:29 a 12:22:40 nas CPUs 0 e 2 (até 92 %). Causa provável
+  **[HIPÓTESE, confiança alta]**: a tela do GNOME escureceu e bloqueou por
+  inatividade (`idle-delay` 300 s, `lock-delay` 0, `idle-dim` true). Os
+  indícios: o gnome-shell usou ~13,7 % de uma CPU dentro da baseline 1, contra
+  ≤ 0,9 % nas outras 7; o journal mostra o gnome-shell e o `update-notifier`
+  reagindo às 12:22:28–39; e a sessão foi desbloqueada às 12:34:12. A espera
+  de 300 s da emenda 1 tem a mesma duração do `idle-delay`, então o bloqueio
+  tende a cair na 1ª baseline de todo K=8 e no baseline de sessão.
 
 ## Por que esta forma de parar
 
