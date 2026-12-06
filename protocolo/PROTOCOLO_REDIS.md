@@ -64,7 +64,21 @@ previsto, não medido.
   qualquer carga e só depende do `host_monitor.py` e do `baseline.py`, que
   são idênticos no branch `redis`. O driver Redis recusa o modo oficial se os
   SHA-256 desses dois arquivos divergirem da calibração (mesma função do
-  Sysbench). **[VERIFICADO no código]**
+  Sysbench). **[VERIFICADO no código]** As calibrações aprovadas estão
+  comitadas em `origin/v0.6-baseline` (`1935767`) e chegaram ao `redis` pelo
+  merge. **[VERIFICADO]**
+- Além disso, em **toda** sessão (piloto ou oficial) o driver compara o
+  SHA-256 de `host_monitor.py` e `baseline.py` com os valores da tag
+  `pre-k8-codigo-congelado-3` (`77a385d`) e bloqueia antes do baseline de
+  sessão se divergirem (`bloqueado_codigo_congelado_diferente`). O gate, sozinho,
+  só compara com a identidade da calibração, que pode vir de outro commit.
+  **[VERIFICADO em teste]**
+- Recuperação: `DURACAO_RECUPERACAO_S` importada de `baseline.py` (30 s,
+  mantida pela emenda 3 / D25). Nenhum 30 s fixo no código Redis.
+  **[VERIFICADO no código]**
+- Mitigação de tela (emenda 2): o checklist dos blocos Redis é o mesmo do
+  BLOCO B atual (exige a mitigação quando `~/campanha_logs/mitigacao_tela.txt`
+  existe); o BLOCO RP a exige sempre, como o BLOCO P. **[VERIFICADO em teste]**
 - No modo oficial o driver exige: worktree limpa, Resource Saver inativo,
   Docker respondendo, nenhum VirtualBox de usuário, gate do baseline de sessão
   **aprovado**, backend conferido pelos processos KVM e IDs das imagens iguais

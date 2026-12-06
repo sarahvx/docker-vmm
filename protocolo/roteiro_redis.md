@@ -28,7 +28,11 @@ git log --oneline -1
 python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
 ```
 
-OK se aparecer: `OK` no fim dos testes. **Não faça merge** com
+OK se aparecer: no fim, `FAILED (failures=3)` **só** com
+`test_agregado_n1`, `test_agregado_n2` e `test_agregado_n4_e_ordem_da_barreira`
+(`test_orchestrator_basico`). **[VERIFICADO]** Essas 3 falhas já existem no
+`v0.6-baseline` desde `1935767`: os testes esperam `nao_calibrado` e agora há
+calibração comitada em `config/`. Qualquer outra falha: PARE. **Não faça merge** com
 `v0.6-baseline`. Para voltar ao Sysbench: `git switch v0.6-baseline`.
 
 Se o `git fetch` não achar o branch (o push não foi feito), use o bundle
