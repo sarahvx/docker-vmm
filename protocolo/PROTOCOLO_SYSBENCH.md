@@ -204,3 +204,32 @@ coletado sob a regra anterior. O texto das seções 1–7 fica como estava; a ta
 - Esta emenda não muda código. O container de conferência que o próprio
   orquestrador cria no início de cada sessão oficial, depois do baseline de
   sessão, continua como está (código congelado).
+
+## 9. Emenda 2 — tentativas de calibração (06/12/2026 ~12h45, antes de qualquer dado de sessão)
+
+Declarada depois do 1º K=8 do L-DVMM e **antes** de qualquer piloto novo ou
+sessão oficial. Não muda as margens nem a regra de aprovação (D1/D2), nem o
+código. Tag local: `protocolo-sysbench-emenda-2`.
+
+- **(a) Regra de tentativas.** Se o leave-one-out de um K=8 reprovar (LOO
+  diferente de 0/8), a tentativa fica registrada como **calibração
+  reprovada**: dados e proposta preservados, nunca aprovados. Em seguida:
+  investigar a causa, reboot, K=8 completo de novo. Máximo de **2 tentativas
+  por backend**. Se a 2ª reprovar, a campanha para e é reavaliada com o
+  revisor. Todas as tentativas são reportadas no TCC.
+- **(b) Tentativa 1 do L-DVMM: reprovada.** K=8 de 06/12 12:21:51–12:30:21
+  (`dados/piloto/calibracao/20261206_122151_bbe9a7`), proposta
+  `config/propostas/limiares_L-DVMM_20261206T153021Z.json` (SHA-256
+  `1ff473a9eb448f3e4fc880721ae5b99aa70bfdbc237b22652ec9c7dfa82e6ab2`), LOO
+  1/8. Só a baseline 1 reprovou (CPU média, desvio e CPU lógica mais ocupada).
+  Causa provável [HIPÓTESE, confiança alta]: o GNOME escureceu e bloqueou a
+  tela por inatividade (`idle-delay` 300 s, igual à espera de assentamento da
+  emenda 1).
+- **(c) Mitigação de tela** (escurecer e bloquear desligados com `gsettings`,
+  sem sudo, reversível, com os valores anteriores registrados em
+  `~/campanha_logs/mitigacao_tela.txt`). Ela vale a partir do momento em que a
+  operadora a aplica, **antes** da tentativa 2 do L-DVMM. Daí em diante, o
+  checklist a exige em todo K=8 e em toda sessão, nos dois backends. A
+  tentativa 1 do L-DVMM foi feita sem ela; isso fica registrado. Se a
+  operadora não aplicar, nenhum bloco a exige, e isso também fica registrado.
+- A tentativa usada pelo modo oficial é sempre a última aprovada (LOO 0/8).
