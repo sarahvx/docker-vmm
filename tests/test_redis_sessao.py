@@ -229,6 +229,28 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertNotIn("janela_carga_inicio", dados["_eventos"])
         self.assertFalse(any(fake.recursos.values()))      # limpeza feita
 
+    def test_leitura_da_vm_que_falha_aciona_o_freio(self):
+        fake = DockerSessao(meminfo_vm=lambda: "sem campos\n")
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "4", "--repeticoes", "1", "--semente", "1", "--ordem-fixa"],
+                fake=fake)
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
+        self.assertEqual(len(linhas), 1)
+        self.assertIn("leitura da VM falhou", linhas[0]["motivo"])
+        self.assertNotIn("janela_carga_inicio", dados["_eventos"])
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_leitura_do_host_que_falha_aciona_o_freio(self):
+        with tempfile.TemporaryDirectory() as raiz, self.assertRaises(sessao.FreioMemoria):
+            sessao.conferir_memoria_host(Path(raiz) / "nao_existe")
+        with self.assertRaisesRegex(sessao.FreioMemoria, "ausente"):
+            with tempfile.NamedTemporaryFile("w", suffix=".txt") as arquivo:
+                arquivo.write("MemTotal: 1 kB\n")
+                arquivo.flush()
+                sessao.conferir_memoria_host(Path(arquivo.name))
+
     def test_freio_de_memoria_do_host_antes_de_criar_containers(self):
         pouca = "MemTotal: 16000000 kB\nMemAvailable: 1000000 kB\n"
         with patch("sys.stdout"):

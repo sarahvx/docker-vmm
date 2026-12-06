@@ -186,18 +186,27 @@ def memoria_vm(rodada):
 
 
 def conferir_memoria_host(caminho=None):
-    memoria = ler_meminfo((caminho or MEMINFO_HOST).read_text(encoding="utf-8"))
+    try:
+        memoria = ler_meminfo((caminho or MEMINFO_HOST).read_text(encoding="utf-8"))
+    except OSError as erro:
+        raise FreioMemoria(f"freio de memória: leitura do host falhou ({erro})") from erro
     livre = memoria["memavailable_kib"]
-    if livre is not None and livre < FREIO_HOST_DISPONIVEL_MIN_KIB:
+    if livre is None:
+        raise FreioMemoria("freio de memória: MemAvailable do host ausente; sem leitura não segue")
+    if livre < FREIO_HOST_DISPONIVEL_MIN_KIB:
         raise FreioMemoria(f"freio de memória: host com {livre // 1024} MiB disponíveis "
                            f"(< {FREIO_HOST_DISPONIVEL_MIN_KIB // 1024} MiB) antes da rodada")
     return memoria
 
 
 def conferir_memoria_vm(memoria, momento):
-    """Só freia com leitura válida; leitura que falhou fica registrada, sem freio."""
+    """Leitura que falhou também freia: nunca segue sem freio."""
     total, livre = memoria.get("memtotal_kib"), memoria.get("memavailable_kib")
-    if total and livre is not None and livre / total < FREIO_VM_LIVRE_MIN:
+    if not total or livre is None:
+        raise FreioMemoria(f"freio de memória: leitura da VM falhou {momento} "
+                           f"({memoria.get('erro', 'MemTotal/MemAvailable ausentes')}); "
+                           "sem leitura não segue")
+    if livre / total < FREIO_VM_LIVRE_MIN:
         raise FreioMemoria(f"freio de memória: VM com {100 * livre / total:.0f}% livre "
                            f"(< {100 * FREIO_VM_LIVRE_MIN:.0f}%) {momento}")
 

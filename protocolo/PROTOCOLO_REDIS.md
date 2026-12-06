@@ -230,6 +230,9 @@ sessão termina como `docker_nao_responsivo` e o bloco dá **PARE**.
 | Bloco RP, entre níveis | VM livre projetada para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado |
 | Bloco RP, por nível | VM livre mínima depois de criar os 2N | ≥ 20 % | nível reprovado (critério já existente) |
 
+**Leitura que falha também aciona o freio** (host sem `MemAvailable`, ou
+`docker exec … cat /proc/meminfo` com erro ou sem os campos): nunca segue sem
+freio. No RP, um nível sem nenhuma leitura válida de memória é reprovado.
 No RP, sessão encerrada pelo freio = nível reprovado (sem PARE). No RD, o
 BLOCO RE dá **PARE** com `freio_memoria` (não continuar sem o revisor).
 **[VERIFICADO em teste]** com Docker simulado e stubs; **[HIPÓTESE]** o
