@@ -250,19 +250,19 @@ def _parsear_processos_ps(saida, *, rss=False):
 
 
 def _parsear_processos_hipervisores(saida):
-    padrao_registro = re.compile(
-        r"(?:VBox|VirtualBox|qemu|virt-manager|libvirt|vagrant|gnome-boxes|"
-        r"firefox|chrome|chromium|code|claude-desktop|copilot-runtime|"
-        r"discord|slack|spotify|teams)",
-        re.IGNORECASE,
-    )
-    padrao_aplicativos = re.compile(
-        r"(?:firefox|chrome|chromium|code|claude-desktop|copilot-runtime|"
-        r"discord|slack|spotify|teams)",
-        re.IGNORECASE,
-    )
     executaveis_virtualbox = {
         "vboxheadless", "virtualboxvm", "virtualbox", "vboxsvc",
+    }
+    executaveis_hipervisores = {
+        "virt-manager", "libvirt", "libvirtd", "virtqemud", "vagrant",
+        "gnome-boxes",
+    }
+    executaveis_aplicativos = {
+        "firefox", "firefox-esr", "chrome", "google-chrome",
+        "google-chrome-stable", "chromium", "chromium-browser", "code",
+        "code-oss", "code-insiders", "vscode", "claude-desktop",
+        "copilot-runtime", "discord", "slack", "spotify", "teams",
+        "teams-for-linux",
     }
     processos = []
     invalidas = []
@@ -282,16 +282,23 @@ def _parsear_processos_hipervisores(saida):
             comando.startswith("[") and comando.endswith("]")
         ):
             continue
-        if not padrao_registro.search(comando):
-            continue
         executavel = comando.split(None, 1)[0].rsplit("/", 1)[-1]
+        executavel = executavel.casefold()
+        aplicativo_pesado = executavel in executaveis_aplicativos
+        hipervisor = (
+            executavel in executaveis_virtualbox
+            or executavel in executaveis_hipervisores
+            or executavel.startswith(("qemu", "vbox"))
+        )
+        if not aplicativo_pesado and not hipervisor:
+            continue
         processos.append({
             "pid": pid,
             "ppid": ppid,
             "inicio": " ".join(campos[2:7]),
             "comando": comando,
-            "virtualbox_usuario": executavel.casefold() in executaveis_virtualbox,
-            "aplicativo_pesado": bool(padrao_aplicativos.search(comando)),
+            "virtualbox_usuario": executavel in executaveis_virtualbox,
+            "aplicativo_pesado": aplicativo_pesado,
         })
     return {"processos": processos, "linhas_invalidas": invalidas}
 

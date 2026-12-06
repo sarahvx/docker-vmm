@@ -334,6 +334,52 @@ class TesteAmbienteHost(unittest.TestCase):
         self.assertTrue(all(p["aplicativo_pesado"] for p in processos))
         self.assertFalse(any(p["virtualbox_usuario"] for p in processos))
 
+    def test_parser_identifica_aplicativos_pelo_nome_exato_do_executavel(self):
+        executaveis = (
+            "firefox", "firefox-esr", "chrome", "google-chrome",
+            "google-chrome-stable", "chromium", "chromium-browser", "code",
+            "code-oss", "code-insiders", "vscode", "claude-desktop",
+            "copilot-runtime", "discord", "slack", "spotify", "teams",
+            "teams-for-linux",
+        )
+        linhas = "\n".join(
+            f"{indice} 1 Sat Dec 5 21:48:27 2026 /usr/bin/{executavel}"
+            for indice, executavel in enumerate(executaveis, start=100)
+        )
+
+        processos = o._parsear_processos_hipervisores(linhas)["processos"]
+
+        self.assertEqual(len(processos), len(executaveis))
+        self.assertTrue(all(p["aplicativo_pesado"] for p in processos))
+
+    def test_parser_ignora_argumentos_de_apps_e_preserva_qemu_virtualbox(self):
+        linhas = (
+            "201 1 Sat Dec 5 21:48:27 2026 "
+            "/opt/docker-desktop/Docker Desktop --type=utility "
+            "--code-cache-schemes=app\n"
+            "202 1 Sat Dec 5 21:48:27 2026 "
+            "/opt/docker-desktop/Docker Desktop --type=renderer "
+            "--code-cache-schemes=app\n"
+            "203 1 Sat Dec 5 21:48:27 2026 "
+            "python3 scripts/preflight_ambiente.py --modo piloto "
+            "--saida /tmp/preflight_lqemu_sem_firefox.json\n"
+            "204 1 Sat Dec 5 21:48:27 2026 "
+            "/usr/bin/qemu-system-x86_64 --code-cache-schemes=app\n"
+            "205 1 Sat Dec 5 21:48:27 2026 "
+            "/usr/lib/virtualbox/VBoxHeadless --startvm 1234\n"
+            "206 1 Sat Dec 5 21:48:27 2026 "
+            "/usr/bin/VirtualBox --startvm 1234\n"
+        )
+
+        processos = o._parsear_processos_hipervisores(linhas)["processos"]
+
+        self.assertEqual([p["pid"] for p in processos], [204, 205, 206])
+        self.assertFalse(processos[0]["aplicativo_pesado"])
+        self.assertTrue(processos[1]["virtualbox_usuario"])
+        self.assertFalse(processos[1]["aplicativo_pesado"])
+        self.assertTrue(processos[2]["virtualbox_usuario"])
+        self.assertFalse(processos[2]["aplicativo_pesado"])
+
     def test_leitura_sysfs_registra_energia_governor_turbo_e_temperatura(self):
         with tempfile.TemporaryDirectory() as temporario:
             raiz = Path(temporario)
