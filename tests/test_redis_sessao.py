@@ -239,6 +239,29 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertIn("host com 976 MiB", linhas[0]["motivo"])
         self.assertFalse([c for c in fake.chamadas if c[:2] == ("container", "create")])
 
+    def test_codigo_congelado_confere_com_a_tag(self):
+        self.assertIsNone(sessao.conferir_codigo_congelado())
+        with tempfile.TemporaryDirectory() as raiz:
+            for arquivo in sessao.SHA256_CODIGO_CONGELADO:
+                destino = Path(raiz) / arquivo
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                destino.write_bytes((sessao.RAIZ_CODIGO / arquivo).read_bytes())
+            self.assertIsNone(sessao.conferir_codigo_congelado(raiz))
+            with (Path(raiz) / "scripts/baseline.py").open("a") as arquivo:
+                arquivo.write("\n")
+            self.assertIn("baseline.py difere", sessao.conferir_codigo_congelado(raiz))
+
+    def test_sessao_bloqueada_se_codigo_congelado_mudou(self):
+        with patch.object(sessao, "conferir_codigo_congelado",
+                          return_value="scripts/baseline.py difere da tag"), patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"],
+                         "bloqueado_codigo_congelado_diferente")
+        self.assertEqual(linhas, [])
+        self.assertFalse([c for c in fake.chamadas if c[:2] == ("container", "create")])
+
     def test_oficial_exige_manifesto_antes_de_criar_pasta(self):
         with patch("sys.stdout"):
             codigo, dados, _, fake = self.executar(

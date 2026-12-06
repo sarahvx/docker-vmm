@@ -3,7 +3,8 @@
 Análogo ao orquestrador do Sysbench, sem alterá-lo. Cada rodada reaproveita a
 RodadaRedis do protótipo: baseline de 20 s, criação de N pares
 servidor/cliente (2N containers) em rede bridge interna, aquecimento de 10 s,
-medição de 60 s, barreira por arquivo, limpeza garantida e recuperação de 30 s.
+medição de 60 s, barreira por arquivo, limpeza garantida e recuperação de
+DURACAO_RECUPERACAO_S (de scripts/baseline.py; 30 s pela emenda 3, D25).
 
 Executar a partir da raiz do repositório:
     python3 -B -m scripts.redis_sessao --backend L-DVMM --niveis 1 2 --repeticoes 1
@@ -11,6 +12,7 @@ Executar a partir da raiz do repositório:
 
 import argparse
 import csv
+import hashlib
 import json
 import secrets
 import signal
@@ -69,6 +71,29 @@ COLUNAS = (
     "ram_disponivel_min_kib_carga", "pswpin_delta_carga", "pswpout_delta_carga",
     "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "duracao_rodada_s", "interrupcao",
 )
+
+
+# SHA-256 dos arquivos congelados na tag pre-k8-codigo-congelado-3 (77a385d).
+# [VERIFICADO] iguais em origin/v0.6-baseline 1935767. O gate só compara estes
+# arquivos com a identidade da calibração; aqui eles são comparados com a tag.
+RAIZ_CODIGO = Path(__file__).resolve().parent.parent
+SHA256_CODIGO_CONGELADO = {
+    "scripts/host_monitor.py": "09b9968d0b464b5ab4e77f6e3df50cd6e897cb3f3d4e313cc9df8b2b77dabd03",
+    "scripts/baseline.py": "35563d56ed5f0f896c85a44b0ebcb395b8ce09c282a63ceed1f284f5a352c837",
+}
+
+
+def conferir_codigo_congelado(raiz=None):
+    """None se os arquivos congelados batem com a tag; senão, o motivo."""
+    raiz = Path(raiz) if raiz is not None else RAIZ_CODIGO
+    for arquivo, esperado in SHA256_CODIGO_CONGELADO.items():
+        try:
+            atual = hashlib.sha256((raiz / arquivo).read_bytes()).hexdigest()
+        except OSError as erro:
+            return f"não foi possível ler {arquivo}: {erro}"
+        if atual != esperado:
+            return f"{arquivo} difere da tag pre-k8-codigo-congelado-3"
+    return None
 
 
 # [PROPOSTA] freio de memória: aborta a rodada ANTES da carga e encerra a sessão.
@@ -441,6 +466,13 @@ def executar_sessao(args, estado_sinal):
         return _bloqueio(pasta, "bloqueado_worktree_sujo",
                          "Modo oficial recusado: existem alterações rastreadas ou arquivos não rastreados.",
                          worktree_status_porcelain=codigo_id["worktree_status_porcelain"])
+    erro_congelado = conferir_codigo_congelado()
+    configuracao["codigo_congelado"] = {"arquivos_sha256": SHA256_CODIGO_CONGELADO,
+                                        "confere": erro_congelado is None}
+    salvar_json(pasta / "configuracao_sessao.json", configuracao)
+    if erro_congelado:
+        return _bloqueio(pasta, "bloqueado_codigo_congelado_diferente",
+                         f"Sessão bloqueada: {erro_congelado}.")
     if args.categoria == "oficial" and calibracao["estado"] == "calibrado":
         erro = validar_codigo_calibracao(calibracao["identidade_codigo_coleta"], REPO_RAIZ)
         if erro:
