@@ -31,6 +31,78 @@ de fundo controlada. Se qualquer passo falhar, pare, preserve os artefatos e
 relate a falha. Não repita K=8, não remova recursos e não troque o backend até
 uma decisão explícita.
 
+## Captura de ambiente fora do repositório
+
+Antes do preflight, registre o ambiente em `~/ambiente_20261206.txt`, sem
+salvá-lo em `dados/` nem incluí-lo em commit. Estes comandos estão no roteiro
+e não foram executados nesta revisão:
+
+```bash
+ARQUIVO_AMBIENTE="$HOME/ambiente_20261206.txt"
+{
+  printf 'capturado_em='
+  date --iso-8601=seconds
+  printf '\n== Python ==\n'
+  python3 --version
+  printf '\n== Docker version ==\n'
+  docker version
+  printf '\n== Docker info (campos principais) ==\n'
+  docker info | grep -E \
+    '^(Server Version| Operating System| Kernel Version| OSType| Architecture| CPUs| Total Memory):'
+  printf '\n== Kernel do host ==\n'
+  uname -a
+  printf '\n== Módulos KVM/VirtualBox ==\n'
+  lsmod | grep -E 'kvm|vbox' || printf 'nenhuma correspondência em lsmod\n'
+  printf '\n== Perfil de energia ==\n'
+  powerprofilesctl get
+  printf '\n== Governors cpufreq ==\n'
+  encontrou_governor=0
+  for caminho in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    if [[ -r "$caminho" ]]; then
+      printf '%s: ' "$caminho"
+      cat "$caminho"
+      encontrou_governor=1
+    fi
+  done
+  if ((encontrou_governor == 0)); then
+    printf 'governor cpufreq indisponível\n'
+  fi
+  printf '\n== Intel pstate no_turbo ==\n'
+  caminho_no_turbo=/sys/devices/system/cpu/intel_pstate/no_turbo
+  if [[ -r "$caminho_no_turbo" ]]; then
+    cat "$caminho_no_turbo"
+  else
+    printf 'no_turbo indisponível\n'
+  fi
+  printf '\n== Entrypoint da imagem de benchmark ==\n'
+  docker image inspect --format \
+    'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' \
+    dockervmm-benchmark:1.0
+} >"$ARQUIVO_AMBIENTE" 2>&1
+printf 'Registro salvo em %s\n' "$ARQUIVO_AMBIENTE"
+```
+
+O bloco imprime apenas o caminho depois de capturar; confira o arquivo antes
+de prosseguir. Se alguma consulta falhar ou estiver ausente, preserve a saída
+de erro e não registre um valor presumido. Confira a linha `Entrypoint` no
+arquivo: só se a imagem indicar `sysbench` como executável de entrada, acrescente
+a versão ao mesmo registro:
+
+```bash
+docker run --rm dockervmm-benchmark:1.0 --version \
+  >>"$HOME/ambiente_20261206.txt" 2>&1
+```
+
+Se o entrypoint não for confirmado como Sysbench, não execute esse último
+comando. **Saídas esperadas ainda não verificadas:** versões e campos
+ambientais aparecem no registro; a chamada de versão informa Sysbench 1.0.20
+somente se a imagem corresponder ao Dockerfile e ao executável inspecionado.
+
+**Antes de cada sessão**, tire um print da tela do Docker Desktop mostrando o
+Resource Saver inativo. Guarde cada print fora do repositório, com backend,
+sessão e horário identificáveis. Se o estado não estiver claramente inativo,
+pare antes de lançar qualquer sessão.
+
 ## Preparação comum de cada backend
 
 Crie uma pasta de evidências ignorada pelo Git e rode o preflight somente
