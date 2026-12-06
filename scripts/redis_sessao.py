@@ -316,6 +316,7 @@ def linha_csv(resumo):
     motivo = (resumo.get("erro_validacao") or resumo.get("erro_execucao")
               or "; ".join(resumo.get("erros_limpeza") or [])
               or ("falha de instrumentação" if resumo.get("falhas_instrumentacao") else ""))
+    confiavel = _valor(metricas, "latencia", "confiavel") is True
     return {
         "rodada": resumo["rodada"], "bloco": resumo["bloco"], "posicao": resumo["posicao"],
         "n": resumo["n"], "containers": resumo["containers"], "valida": resumo["valida"],
@@ -323,10 +324,10 @@ def linha_csv(resumo):
         "motivo": motivo[:300],
         "ops_s_memtier_agregado": _valor(metricas, "throughput", "ops_s_memtier_agregado"),
         "get_s_redis_agregado": _valor(metricas, "throughput", "get_s_redis_agregado"),
-        "p50_ms_agregado": _valor(metricas, "latencia", "p50_ms_agregado"),
-        "p99_ms_agregado": _valor(metricas, "latencia", "p99_ms_agregado"),
-        "p99_ms_mediana_pares": _valor(metricas, "latencia", "p99_ms_mediana_pares"),
-        "p99_ms_pior_par": _valor(metricas, "latencia", "p99_ms_pior_par"),
+        # Latência não confiável: só ela fica vazia; o throughput continua.
+        **{coluna: (_valor(metricas, "latencia", coluna) if confiavel else None)
+           for coluna in ("p50_ms_agregado", "p99_ms_agregado", "p99_ms_mediana_pares",
+                          "p99_ms_pior_par")},
         "latencia_confiavel": _valor(metricas, "latencia", "confiavel"),
         "dispersao_inicio_ms": janela.get("dispersao_inicio_ms"),
         "dispersao_fim_ms": janela.get("dispersao_fim_ms"),

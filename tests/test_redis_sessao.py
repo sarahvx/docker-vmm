@@ -24,8 +24,9 @@ REFERENCIAS = {prototipo.IMAGEM_REDIS: IDS["redis"], prototipo.IMAGEM_CLIENTE: I
 class DockerSessao(DockerSimulado):
     """Acrescenta o que a sessão usa: image inspect, meminfo e .hgrm coerente."""
 
-    def __init__(self, problema=None, ao_esperar=None, ao_parar=None):
+    def __init__(self, problema=None, ao_esperar=None, ao_parar=None, escala_hgrm=1):
         super().__init__(problema)
+        self.escala_hgrm = escala_hgrm
         self.ao_esperar = ao_esperar
         self.ao_parar = ao_parar
 
@@ -49,9 +50,10 @@ class DockerSessao(DockerSimulado):
         if self.contadores:
             idx = int(self.recursos["container"][origem.split(":")[0]]["nome"].split("-")[-1])
             ops = 600 * idx
+            e = self.escala_hgrm
             (Path(destino) / "medicao-latencia_GET_command_run_1.hgrm").write_text(hgrm([
-                (0.05, 0.0, 1), (0.1, 0.5, ops // 2), (0.4, 0.99, ops * 99 // 100),
-                (0.5, 1.0, ops)]))
+                (0.05 * e, 0.0, 1), (0.1 * e, 0.5, ops // 2), (0.4 * e, 0.99, ops * 99 // 100),
+                (0.5 * e, 1.0, ops)]))
 
 
 def resumo_host(*_args):
@@ -175,6 +177,24 @@ class TestSessaoRedis(unittest.TestCase):
         rodada = next(v for k, v in dados.items() if k.endswith("resultado_rodada.json"))
         self.assertTrue(rodada["valida"])
         self.assertEqual(dados["configuracao_sessao.json"]["imagens_ids"], IDS)
+
+    def test_hgrm_divergente_invalida_so_a_latencia(self):
+        # .hgrm em µs e JSON em ms: a conferência falha só na latência.
+        with patch("sys.stdout"):
+            codigo, dados, linhas, _ = self.executar(
+                ["--niveis", "2", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao(escala_hgrm=1000))
+        self.assertEqual(codigo, 0)
+        linha = linhas[0]
+        self.assertEqual(linha["valida"], "True")
+        self.assertEqual(linha["latencia_confiavel"], "False")
+        self.assertEqual(float(linha["get_s_redis_agregado"]), 30.0)
+        for coluna in ("p50_ms_agregado", "p99_ms_agregado", "p99_ms_mediana_pares",
+                       "p99_ms_pior_par"):
+            self.assertEqual(linha[coluna], "", coluna)
+        rodada = next(v for k, v in dados.items() if k.endswith("resultado_rodada.json"))
+        self.assertTrue(rodada["valida"])
+        self.assertIn("diverge", rodada["metricas"]["latencia"]["erros"][0])
 
     def test_oficial_exige_manifesto_antes_de_criar_pasta(self):
         with patch("sys.stdout"):

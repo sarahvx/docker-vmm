@@ -50,6 +50,37 @@ class TestLatencia(unittest.TestCase):
         self.assertFalse(conferencia["p50"]["ok"])
         self.assertFalse(conferencia["p99"]["ok"])
 
+    def test_fixture_n1_soma_bate_com_json_dentro_da_resolucao(self):
+        """N=1: a 'soma' de um só histograma precisa reproduzir o p50/p99 do JSON.
+
+        Fixture sintética no formato do memtier 2.5.1: valores em ms com 3 casas;
+        o JSON traz o valor do HDR na posição round(q·total) (hdr_value_at_percentile).
+        """
+        amostras = sorted([0.081] * 300 + [0.095] * 400 + [0.112] * 250 + [0.250] * 45
+                          + [0.731] * 5)
+        total = len(amostras)
+        grade, vistos = [], 0
+        for valor in sorted(set(amostras)):
+            vistos += amostras.count(valor)
+            grade.append((valor, vistos / total, vistos))
+        json_p50 = amostras[int(0.50 * total + 0.5) - 1]
+        json_p99 = amostras[int(0.99 * total + 0.5) - 1]
+        historico = lat.contagens(lat.ler_hgrm(hgrm(grade)))
+        somado = lat.somar([historico])
+        conferencia = lat.conferir_par(somado, json_p50, json_p99)
+        self.assertTrue(conferencia["p50"]["ok"] and conferencia["p99"]["ok"], conferencia)
+        self.assertEqual(lat.percentil(somado, 0.50), json_p50)
+        self.assertEqual(lat.percentil(somado, 0.99), json_p99)
+
+    def test_conferencia_aceita_valor_entre_linhas_da_grade(self):
+        # Grade grossa: entre 0.100 e 0.400 não há linhas impressas.
+        histograma = [(0.1, 500), (0.4, 490), (0.5, 10)]
+        conferencia = lat.conferir_par(histograma, 0.1, 0.37)
+        self.assertEqual(conferencia["p99"]["faixa_hgrm_ms"], [0.1, 0.4])
+        self.assertTrue(conferencia["p99"]["ok"])
+        self.assertFalse(lat.conferir_par(histograma, 0.1, 0.402)["p99"]["ok"])
+        self.assertFalse(lat.conferir_par(histograma, 0.1, 0.098)["p99"]["ok"])
+
     def test_latencia_rodada_com_arquivos_e_sem_arquivo(self):
         with tempfile.TemporaryDirectory() as raiz:
             pares = []

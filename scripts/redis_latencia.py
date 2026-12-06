@@ -11,17 +11,25 @@ Percentile, TotalCount). A contagem de cada linha é atribuída ao valor da
 linha, que é o limite superior do intervalo: o resultado é conservador (nunca
 menor que o percentil exato da grade impressa). Para saber se a unidade e a
 resolução estão certas, cada par é conferido contra os p50/p99 do JSON do
-memtier (`conferir_par`). Se a conferência falhar, a latência agregada da
-rodada fica marcada como não confiável; isso não invalida a rodada.
+memtier (`conferir_par`). Se a conferência falhar, só a LATÊNCIA da rodada
+fica inválida (confiavel = False, colunas de latência vazias no CSV); a rodada
+e o throughput continuam válidos.
+
+Conferência "dentro da resolução" [VERIFICADO no código do memtier 2.5.1]:
+o JSON traz hdr_value_at_percentile(q)/1000 com 3 casas (run_stats.cpp:1301-1309)
+e o .hgrm traz a grade impressa por hdr_percentiles_print com granularidade 10 e
+escala 1000 (run_stats.cpp:775-779; run_stats_types.h:22-29). O valor exato do
+percentil fica entre o valor da última linha da grade com acumulada abaixo da
+posição pedida e o valor da primeira linha que a alcança. A posição usada pelo
+HDR é round(q·total) e a usada aqui é ceil(q·total): as duas entram na faixa.
 """
 
 import math
 import re
 from pathlib import Path
 
-# [PROPOSTA] tolerância da conferência .hgrm × JSON do mesmo par.
-TOLERANCIA_RELATIVA = 0.05
-TOLERANCIA_ABSOLUTA_MS = 0.01
+# Arredondamento de 3 casas (ms) do JSON e do .hgrm.
+FOLGA_ARREDONDAMENTO_MS = 0.001
 
 _LINHA = re.compile(r"^\s*([0-9.]+)\s+([0-9.]+)\s+([0-9]+)(?:\s+(\S+))?\s*$")
 
@@ -94,15 +102,36 @@ def escolher_arquivo(pasta_par, fase="medicao"):
     raise ValueError(f"Nenhum .hgrm de {fase} em {pasta_par}")
 
 
+def faixa_resolucao(histograma, q):
+    """(mínimo, máximo) possíveis para o percentil exato, dada a grade impressa."""
+    total = sum(contagem for _, contagem in histograma)
+    posicoes = (max(1, int(q * total + 0.5)), max(1, math.ceil(q * total)))
+    menor_posicao, maior_posicao = min(posicoes), max(posicoes)
+    minimo, acumulada = 0.0, 0
+    for valor, contagem in histograma:
+        if acumulada + contagem >= menor_posicao:
+            break
+        acumulada += contagem
+        minimo = valor
+    maximo, acumulada = histograma[-1][0], 0
+    for valor, contagem in histograma:
+        acumulada += contagem
+        if acumulada >= maior_posicao:
+            maximo = valor
+            break
+    return minimo, maximo
+
+
 def conferir_par(histograma, p50_json, p99_json):
-    """Compara os percentis do .hgrm com os do JSON do memtier do mesmo par."""
+    """O p50/p99 do JSON do memtier precisa cair dentro da resolução do .hgrm."""
     conferencia = {}
     for nome, q, referencia in (("p50", 0.50, p50_json), ("p99", 0.99, p99_json)):
-        calculado = percentil(histograma, q)
-        limite = max(TOLERANCIA_ABSOLUTA_MS, TOLERANCIA_RELATIVA * referencia)
+        minimo, maximo = faixa_resolucao(histograma, q)
         conferencia[nome] = {
-            "hgrm_ms": calculado, "json_ms": referencia,
-            "diferenca_ms": calculado - referencia, "ok": abs(calculado - referencia) <= limite,
+            "hgrm_ms": percentil(histograma, q), "json_ms": referencia,
+            "faixa_hgrm_ms": [minimo, maximo],
+            "ok": (minimo - FOLGA_ARREDONDAMENTO_MS <= referencia
+                   <= maximo + FOLGA_ARREDONDAMENTO_MS),
         }
     return conferencia
 
