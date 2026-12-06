@@ -7,8 +7,12 @@ Uso (da raiz do repositório):
 
 Lê as pastas de sessão do driver Redis (resultado_rodada.json de cada rodada) e
 imprime, por backend e N: rodadas válidas, motivos, duração média, alinhamento
-e memória livre da VM. Depois ajusta duração(N) = a + b·N (mínimos quadrados) e
-estima a campanha para os conjuntos de níveis pedidos.
+e memória livre da VM. Depois ajusta duração(N) = a + b·N (mínimos quadrados) POR
+BACKEND e estima a campanha (2 sessões de cada backend) para os conjuntos pedidos.
+
+Sem pastas, `--referencia-sysbench` estima a partir dos tempos MEDIDOS no piloto
+de capacidade do Sysbench (PROTOCOLO_SYSBENCH.md, seção 10.2), com a equivalência
+[HIPÓTESE] Redis com N pares ≈ Sysbench com 2N containers.
 
 Tudo aqui é [PROPOSTA]: os critérios de capacidade são decisão da Sarah.
 """
@@ -26,6 +30,22 @@ SESSOES = 4                      # ABBA: 2 sessões × 15 blocos = 30 por condi�
 # [ESTIMATIVA] reboot + checklist + 300 s de assentamento + preflight + conferências.
 PREPARO_SESSAO_S = 15 * 60
 BASELINE_SESSAO_S = 60
+
+# [VERIFICADO em PROTOCOLO_SYSBENCH.md §10.2, origin/v0.6-baseline] 1 rodada por N:
+# containers -> (duração da rodada, logs + limpeza), em s. (A outra coluna da
+# tabela, 1,5 … 753,6, é o skew de início em ms, não logs + limpeza.)
+SYSBENCH_MEDIDO = {
+    "L-DVMM": {8: (127.3, 0.5), 16: (129.1, 0.8), 32: (133.1, 1.6), 64: (141.8, 3.1),
+               128: (160.3, 6.1)},
+    "L-QEMU": {8: (129.2, 0.7), 16: (132.3, 1.0), 32: (138.9, 1.9), 64: (152.5, 3.7),
+               128: (179.1, 7.7)},
+}
+# [HIPÓTESE] Rodada Redis nominal = 20 + 3 + (2 + 10) + (2 + 60) + 30 = 127 s, contra
+# 125 s do Sysbench (20 + 3 + 72 + 30): +2 s. Logs + limpeza somados (conservador).
+EXTRA_NOMINAL_REDIS_S = 2.0
+# [HIPÓTESE] faixa pessimista: ~6 docker exec a mais por par (PING, INFO server,
+# pré-carga, DBSIZE, INFO stats ×3) a ~0,2 s cada, em série.
+EXTRA_EXEC_POR_PAR_S = 1.2
 
 
 def ler_rodadas(pastas):
@@ -94,11 +114,12 @@ def n_maximo(tabela):
     return maximo
 
 
-def ajustar_duracao(tabela):
-    """duração(N) = a + b·N, pelo pior backend em cada N."""
+def ajustar_duracao(tabela, backend=None):
+    """duração(N) = a + b·N; sem backend, usa o pior backend em cada N."""
     por_n = {}
     for linha in tabela:
-        por_n[linha["n"]] = max(por_n.get(linha["n"], 0), linha["duracao_media_s"])
+        if backend is None or linha["backend"] == backend:
+            por_n[linha["n"]] = max(por_n.get(linha["n"], 0), linha["duracao_media_s"])
     xs, ys = list(por_n), list(por_n.values())
     if len(xs) == 1:
         return ys[0], 0.0
@@ -108,22 +129,69 @@ def ajustar_duracao(tabela):
     return media_y - b * media_x, b
 
 
-def estimar_campanha(niveis, a, b):
-    bloco_s = sum(a + b * n for n in niveis)
-    sessao_s = PREPARO_SESSAO_S + BASELINE_SESSAO_S + BLOCOS_POR_SESSAO * bloco_s
-    return {"niveis": list(niveis), "bloco_min": bloco_s / 60,
-            "sessao_h": sessao_s / 3600, "campanha_h": SESSOES * sessao_s / 3600,
+def rodada_referencia_sysbench(backend, n, pessimista=False):
+    """Duração prevista (s) da rodada Redis de N pares pelo Sysbench com 2N containers.
+
+    Abaixo de 8 containers usa o valor de 8 (o menor medido; conservador).
+    """
+    medidos = SYSBENCH_MEDIDO[backend]
+    containers = max(2 * n, min(medidos))
+    if containers not in medidos:
+        raise ValueError(f"sem medida do Sysbench para {containers} containers")
+    duracao, limpeza = medidos[containers]
+    return (duracao + limpeza + EXTRA_NOMINAL_REDIS_S
+            + (EXTRA_EXEC_POR_PAR_S * n if pessimista else 0.0))
+
+
+def estimar_campanha(niveis, duracao_por_backend):
+    """duracao_por_backend: {backend: função n -> s}. 2 sessões por backend (ABBA)."""
+    por_backend = {}
+    for backend, duracao in duracao_por_backend.items():
+        bloco_s = sum(duracao(n) for n in niveis)
+        sessao_s = PREPARO_SESSAO_S + BASELINE_SESSAO_S + BLOCOS_POR_SESSAO * bloco_s
+        por_backend[backend] = {"rodadas_s": [round(duracao(n), 1) for n in niveis],
+                                "bloco_min": bloco_s / 60, "sessao_h": sessao_s / 3600}
+    sessoes_por_backend = SESSOES / len(por_backend)
+    return {"niveis": list(niveis), "por_backend": por_backend,
+            "campanha_h": sum(sessoes_por_backend * b["sessao_h"] for b in por_backend.values()),
             "rodadas_validas_previstas": 2 * 30 * len(niveis)}
+
+
+def _imprimir_estimativa(texto, estimativa, sufixo=""):
+    partes = [f"{backend}: rodadas {b['rodadas_s']} s, bloco {b['bloco_min']:.1f} min, "
+              f"sessão {b['sessao_h']:.2f} h" for backend, b in estimativa["por_backend"].items()]
+    print(f"Níveis {texto}: {'; '.join(partes)}; campanha ({SESSOES} sessões) "
+          f"{estimativa['campanha_h']:.1f} h{sufixo}")
 
 
 def principal(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("pastas", nargs="+", type=Path)
+    parser.add_argument("pastas", nargs="*", type=Path)
     parser.add_argument("--conjuntos", nargs="*", default=[],
                         help="conjuntos de níveis, por exemplo 1,2,4,8 1,4,16,64")
     parser.add_argument("--json", type=Path, help="grava o resumo em JSON")
+    parser.add_argument("--referencia-sysbench", action="store_true",
+                        help="estimativa pelos tempos medidos do Sysbench (sem pastas)")
     args = parser.parse_args(argv)
+    conjuntos = [[int(x) for x in texto.split(",")] for texto in args.conjuntos]
+    if args.referencia_sysbench:
+        estimativas = []
+        for texto, niveis in zip(args.conjuntos, conjuntos):
+            for pessimista in (False, True):
+                estimativa = estimar_campanha(niveis, {
+                    b: (lambda n, b=b, p=pessimista: rodada_referencia_sysbench(b, n, p))
+                    for b in SYSBENCH_MEDIDO})
+                estimativa["pessimista"] = pessimista
+                estimativas.append(estimativa)
+                _imprimir_estimativa(texto, estimativa,
+                                     "  [pessimista]" if pessimista else "")
+        if args.json:
+            args.json.write_text(json.dumps({"referencia": "sysbench", "estimativas": estimativas},
+                                            indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return 0
+    if not args.pastas:
+        parser.error("informe as pastas do piloto ou --referencia-sysbench")
     tabela = resumir(ler_rodadas(args.pastas))
     if not tabela:
         parser.error("nenhuma rodada encontrada nas pastas informadas")
@@ -138,21 +206,23 @@ def principal(argv=None):
               f"| {'; '.join(l['motivos'])}")
     maximo = n_maximo(tabela)
     print(f"N máximo aprovado em todos os backends: {maximo}")
-    a, b = ajustar_duracao(tabela)
-    print(f"Duração por rodada ajustada: {a:.0f} s + {b:.1f} s × N")
+    ajustes = {}
+    for backend in sorted({l["backend"] for l in tabela}):
+        a, b = ajustes[backend] = ajustar_duracao(tabela, backend)
+        print(f"Duração por rodada ajustada ({backend}): {a:.0f} s + {b:.1f} s × N")
+    print("[ESTIMATIVA] fora dos N medidos a reta é extrapolação.")
     estimativas = []
-    for texto in args.conjuntos:
-        niveis = [int(x) for x in texto.split(",")]
-        estimativa = estimar_campanha(niveis, a, b)
+    for texto, niveis in zip(args.conjuntos, conjuntos):
+        estimativa = estimar_campanha(niveis, {
+            backend: (lambda n, a=a, b=b: a + b * n) for backend, (a, b) in ajustes.items()})
         estimativa["dentro_da_capacidade"] = maximo is not None and max(niveis) <= maximo
         estimativas.append(estimativa)
-        print(f"Níveis {texto}: bloco {estimativa['bloco_min']:.0f} min, sessão "
-              f"{estimativa['sessao_h']:.1f} h, campanha ({SESSOES} sessões) "
-              f"{estimativa['campanha_h']:.1f} h"
-              f"{'' if estimativa['dentro_da_capacidade'] else '  [ACIMA DA CAPACIDADE]'}")
+        _imprimir_estimativa(texto, estimativa,
+                             "" if estimativa["dentro_da_capacidade"] else "  [ACIMA DA CAPACIDADE]")
     if args.json:
         args.json.write_text(json.dumps({"tabela": tabela, "n_maximo": maximo,
-                                         "duracao_s": {"a": a, "b": b},
+                                         "duracao_s": {k: {"a": a, "b": b}
+                                                       for k, (a, b) in ajustes.items()},
                                          "estimativas": estimativas},
                                         indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0

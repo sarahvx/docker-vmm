@@ -45,10 +45,15 @@ class TestCapacidade(unittest.TestCase):
             self.assertEqual(cap.n_maximo(tabela), 8)
             a, b = cap.ajustar_duracao(tabela)
             self.assertAlmostEqual(a + b * 1, 150, delta=5)
-            estimativa = cap.estimar_campanha([1, 2, 4, 8], 130.0, 5.0)
-            self.assertAlmostEqual(estimativa["bloco_min"], (4 * 130 + 5 * 15) / 60)
+            a, b = cap.ajustar_duracao(tabela, "L-DVMM")
+            self.assertAlmostEqual(a + b * 1, 140, delta=5)
+            estimativa = cap.estimar_campanha([1, 2, 4, 8], {
+                "L-DVMM": lambda n: 130.0 + 5.0 * n, "L-QEMU": lambda n: 140.0 + 5.0 * n})
+            self.assertAlmostEqual(estimativa["por_backend"]["L-DVMM"]["bloco_min"],
+                                   (4 * 130 + 5 * 15) / 60)
             self.assertAlmostEqual(estimativa["campanha_h"],
-                                   4 * (900 + 60 + 15 * (4 * 130 + 75)) / 3600)
+                                   2 * (900 + 60 + 15 * (4 * 130 + 75)) / 3600
+                                   + 2 * (900 + 60 + 15 * (4 * 140 + 75)) / 3600)
             self.assertEqual(estimativa["rodadas_validas_previstas"], 240)
             saida = Path(raiz) / "resumo.json"
             with patch("sys.stdout"):
@@ -57,6 +62,23 @@ class TestCapacidade(unittest.TestCase):
             resumo = json.loads(saida.read_text())
             self.assertEqual([e["dentro_da_capacidade"] for e in resumo["estimativas"]],
                              [True, False])
+
+    def test_referencia_sysbench(self):
+        # Redis N pares ≈ Sysbench 2N containers + logs/limpeza + 2 s.
+        self.assertAlmostEqual(cap.rodada_referencia_sysbench("L-DVMM", 64), 160.3 + 6.1 + 2)
+        self.assertAlmostEqual(cap.rodada_referencia_sysbench("L-QEMU", 1), 129.2 + 0.7 + 2)
+        self.assertAlmostEqual(cap.rodada_referencia_sysbench("L-QEMU", 16, pessimista=True),
+                               138.9 + 1.9 + 2 + 1.2 * 16)
+        with self.assertRaises(ValueError):
+            cap.rodada_referencia_sysbench("L-DVMM", 128)
+        with tempfile.TemporaryDirectory() as raiz:
+            saida = Path(raiz) / "r.json"
+            with patch("sys.stdout"):
+                cap.principal(["--referencia-sysbench", "--conjuntos", "1,4,16,64",
+                               "--json", str(saida)])
+            base, pessimista = json.loads(saida.read_text())["estimativas"]
+            self.assertAlmostEqual(base["campanha_h"], 10.73, delta=0.01)
+            self.assertAlmostEqual(pessimista["campanha_h"], 12.43, delta=0.01)
 
 
 if __name__ == "__main__":
