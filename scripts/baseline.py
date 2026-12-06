@@ -149,6 +149,53 @@ def identidade_calibracao(raiz=None):
     return identidade
 
 
+def validar_codigo_calibracao(identidade, raiz=None):
+    raiz = (
+        Path(raiz) if raiz is not None
+        else Path(__file__).resolve().parent.parent
+    )
+    hashes = (
+        identidade.get("arquivos_sha256")
+        if isinstance(identidade, dict) else None
+    )
+    if not isinstance(hashes, dict):
+        return "identidade de código ausente ou inválida"
+    for arquivo in ("scripts/host_monitor.py", "scripts/baseline.py"):
+        esperado = hashes.get(arquivo)
+        if not isinstance(esperado, str):
+            return f"hash ausente na identidade de coleta: {arquivo}"
+        try:
+            atual = hashlib.sha256((raiz / arquivo).read_bytes()).hexdigest()
+        except OSError as erro:
+            return f"não foi possível verificar {arquivo}: {erro}"
+        if atual != esperado:
+            return f"{arquivo} diverge da identidade de coleta"
+    return None
+
+
+def metadados_codigo_calibracao(calibracao, raiz=None):
+    raiz = (
+        Path(raiz) if raiz is not None
+        else Path(__file__).resolve().parent.parent
+    )
+    identidade = calibracao.get("identidade_codigo_coleta", {})
+    aprovacao = calibracao.get("aprovacao", {})
+    hashes = identidade.get("arquivos_sha256", {})
+    hash_orquestrador = hashes.get("scripts/orchestrator.py")
+    if hash_orquestrador is None:
+        diferenca_orquestrador = None
+    else:
+        atual = hashlib.sha256(
+            (raiz / "scripts/orchestrator.py").read_bytes()
+        ).hexdigest()
+        diferenca_orquestrador = atual != hash_orquestrador
+    return {
+        "commit_coleta": identidade.get("commit"),
+        "commit_aprovacao": aprovacao.get("commit_codigo"),
+        "orchestrator_diferente_da_calibracao": diferenca_orquestrador,
+    }
+
+
 def capturar_processos():
     def listar(ordenacao):
         resultado = subprocess.run(
@@ -547,7 +594,12 @@ def carregar_calibracao_baseline(backend, caminho=None):
     if erro_limiares:
         base["motivos"] = [erro_limiares]
         return base
-    base.update(estado="calibrado", limiares=limiares)
+    base.update(
+        estado="calibrado",
+        limiares=limiares,
+        identidade_codigo_coleta=documento["identidade_codigo_coleta"],
+        aprovacao=aprovacao,
+    )
     return base
 
 

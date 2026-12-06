@@ -1699,6 +1699,12 @@ def _executar_main(
         if isinstance(somente_baseline, bool) or somente_baseline < 1:
             raise ValueError("K de --somente-baseline deve ser positivo.")
         return coletar_baselines(somente_baseline, estado_resource_saver)
+    if __package__:
+        from .baseline import (
+            metadados_codigo_calibracao, validar_codigo_calibracao,
+        )
+    else:
+        from baseline import metadados_codigo_calibracao, validar_codigo_calibracao
 
     metadados_sessao = validar_metadados_sessao(
         categoria, **(metadados_sessao or {})
@@ -1748,6 +1754,13 @@ def _executar_main(
                   "data_utc": datetime.now(timezone.utc).isoformat(),
                   "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO",
                   "codigo": codigo,
+                  "calibracao_codigo": metadados_codigo_calibracao(
+                      calibracao, REPO_RAIZ
+                  ) if calibracao["estado"] == "calibrado" else {
+                      "commit_coleta": None,
+                      "commit_aprovacao": None,
+                      "orchestrator_diferente_da_calibracao": None,
+                  },
                   "calibracao_baseline": {
                       chave: valor for chave, valor in calibracao.items()
                       if chave != "limiares"
@@ -1765,6 +1778,24 @@ def _executar_main(
         })
         print(motivo)
         return 1
+    if categoria == "oficial" and calibracao["estado"] == "calibrado":
+        erro_codigo_calibracao = validar_codigo_calibracao(
+            calibracao["identidade_codigo_coleta"], REPO_RAIZ
+        )
+        if erro_codigo_calibracao:
+            motivo = (
+                "Modo oficial bloqueado: código de medição diverge da "
+                f"calibração ({erro_codigo_calibracao})."
+            )
+            salvar_json(pasta / "resultado_sessao.json", {
+                "codigo": 1,
+                "status": "bloqueado_codigo_diferente_da_calibracao",
+                "categoria": categoria,
+                "motivo": motivo,
+                "calibracao_codigo": parametros["calibracao_codigo"],
+            })
+            print(motivo)
+            return 1
     if categoria == "oficial" and estado_resource_saver != "inativo":
         motivo = (
             "Modo oficial bloqueado: Resource Saver deve estar inativo; "

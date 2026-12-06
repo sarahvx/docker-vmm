@@ -741,6 +741,56 @@ class TesteSessao(unittest.TestCase):
         self.coletor_sessao.iniciar.assert_not_called()
         self.preflight.assert_not_called()
 
+    def test_codigo_diferente_da_calibracao_bloqueia_oficial_antes_de_docker(self):
+        identidade = {
+            "commit": "coleta",
+            "arquivos_sha256": {
+                "scripts/orchestrator.py": "0" * 64,
+                "scripts/host_monitor.py": "0" * 64,
+                "scripts/baseline.py": "0" * 64,
+            },
+        }
+        calibracao = {
+            "estado": "calibrado",
+            "sha256": "a" * 64,
+            "limiares": {},
+            "identidade_codigo_coleta": identidade,
+            "aprovacao": {"commit_codigo": "aprovacao"},
+        }
+        with patch.object(
+            o, "carregar_calibracao_baseline", return_value=calibracao,
+        ):
+            codigo = o.principal([
+                "--categoria", "oficial", "--sessao-id", "sessao-codigo",
+                "--sequencia", "AB", "--posicao-sessao", "1",
+                "--origem-sorteio", "sequência registrada",
+                "--resource-saver", "inativo", "--semente", "123",
+            ])
+
+        self.assertEqual(codigo, 1)
+        sessao, = (self.raiz / "dados" / "oficial" / "testes_basicos").iterdir()
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        configuracao = json.loads(
+            (sessao / "configuracao_usada.json").read_text()
+        )
+        self.assertEqual(
+            resultado["status"],
+            "bloqueado_codigo_diferente_da_calibracao",
+        )
+        self.assertEqual(
+            configuracao["calibracao_codigo"]["commit_coleta"], "coleta"
+        )
+        self.assertEqual(
+            configuracao["calibracao_codigo"]["commit_aprovacao"], "aprovacao"
+        )
+        self.assertTrue(
+            configuracao["calibracao_codigo"][
+                "orchestrator_diferente_da_calibracao"
+            ]
+        )
+        self.assertEqual(self.comandos, [])
+        self.coletor_sessao.iniciar.assert_not_called()
+
     def test_virtualbox_usuario_bloqueia_oficial_antes_de_docker_ou_coletor(self):
         ambiente = {
             "hipervisor_concorrente_detectado": True,

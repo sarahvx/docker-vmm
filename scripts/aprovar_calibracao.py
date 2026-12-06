@@ -9,9 +9,15 @@ import re
 import subprocess
 
 if __package__:
-    from .baseline import _validar_limiares, validar_identidade_calibracao
+    from .baseline import (
+        _validar_limiares, validar_codigo_calibracao,
+        validar_identidade_calibracao,
+    )
 else:
-    from baseline import _validar_limiares, validar_identidade_calibracao
+    from baseline import (
+        _validar_limiares, validar_codigo_calibracao,
+        validar_identidade_calibracao,
+    )
 
 
 BACKENDS = ("L-DVMM", "L-QEMU")
@@ -55,6 +61,12 @@ def _ler_proposta(caminho, backend, raiz):
         )
         if erro_identidade:
             raise ValueError(f"{campo}: {erro_identidade}")
+
+    erro_codigo = validar_codigo_calibracao(
+        proposta["identidade_codigo_coleta"], raiz
+    )
+    if erro_codigo:
+        raise ValueError(f"aprovação recusada: {erro_codigo}")
 
     leave_one_out = proposta.get("leave_one_out")
     if (

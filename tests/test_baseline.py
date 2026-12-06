@@ -97,6 +97,39 @@ class TestBaseline(unittest.TestCase):
         self.assertEqual(identidade["versao_python"], sys.version)
         self.assertIsNone(baseline.validar_identidade_calibracao(identidade))
 
+    def test_codigo_de_coleta_compara_host_monitor_e_baseline(self):
+        raiz = Path(__file__).resolve().parents[1]
+        identidade = {
+            "arquivos_sha256": {
+                arquivo: hashlib.sha256((raiz / arquivo).read_bytes()).hexdigest()
+                for arquivo in (
+                    "scripts/host_monitor.py", "scripts/baseline.py",
+                )
+            }
+        }
+
+        self.assertIsNone(baseline.validar_codigo_calibracao(identidade, raiz))
+        identidade["arquivos_sha256"]["scripts/baseline.py"] = "0" * 64
+        erro = baseline.validar_codigo_calibracao(identidade, raiz)
+
+        self.assertIn("baseline.py diverge", erro)
+
+    def test_metadados_da_calibracao_registram_commits_e_divergencia_orquestrador(self):
+        raiz = Path(__file__).resolve().parents[1]
+        calibracao = {
+            "identidade_codigo_coleta": {
+                "commit": "commit-coleta",
+                "arquivos_sha256": {"scripts/orchestrator.py": "0" * 64},
+            },
+            "aprovacao": {"commit_codigo": "commit-aprovacao"},
+        }
+
+        metadados = baseline.metadados_codigo_calibracao(calibracao, raiz)
+
+        self.assertEqual(metadados["commit_coleta"], "commit-coleta")
+        self.assertEqual(metadados["commit_aprovacao"], "commit-aprovacao")
+        self.assertTrue(metadados["orchestrator_diferente_da_calibracao"])
+
     @staticmethod
     def resumo_valido():
         return {

@@ -14,14 +14,22 @@ from unittest.mock import patch
 from scripts import aprovar_calibracao, baseline, calibrar_baseline
 
 
+RAIZ_PROJETO = Path(__file__).resolve().parents[1]
+
+
 def identidade_teste():
+    hashes = {
+        arquivo: "a" * 64
+        for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+    }
+    for arquivo in ("scripts/host_monitor.py", "scripts/baseline.py"):
+        hashes[arquivo] = hashlib.sha256(
+            (RAIZ_PROJETO / arquivo).read_bytes()
+        ).hexdigest()
     return {
         "commit": "abc123",
         "worktree_limpo": True,
-        "arquivos_sha256": {
-            arquivo: "a" * 64
-            for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
-        },
+        "arquivos_sha256": hashes,
         "versao_python": "Python 3.12.0",
     }
 
@@ -78,6 +86,10 @@ def documento_aprovado(documento):
 
 
 def gravar_proposta(raiz, documento):
+    for arquivo in ("scripts/host_monitor.py", "scripts/baseline.py"):
+        destino_codigo = raiz / arquivo
+        destino_codigo.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(RAIZ_PROJETO / arquivo, destino_codigo)
     caminho = raiz / "config" / "propostas" / "limiares_teste.json"
     caminho.parent.mkdir(parents=True, exist_ok=True)
     conteudo = (json.dumps(documento, indent=2, ensure_ascii=False) + "\n").encode()
@@ -242,6 +254,24 @@ class TesteCarregamentoCalibracao(unittest.TestCase):
                     caminho, "L-DVMM", "revisora", raiz=raiz
                 )
             self.assertFalse((raiz / "config" / "limiares_L-DVMM.json").exists())
+
+    def test_aprovador_recusa_codigo_de_coleta_alterado(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            raiz = Path(temporario)
+            documento = proposta()
+            documento["identidade_codigo_coleta"]["arquivos_sha256"][
+                "scripts/baseline.py"
+            ] = "0" * 64
+            caminho = gravar_proposta(raiz, documento)
+
+            with self.assertRaisesRegex(ValueError, "baseline.py diverge"):
+                aprovar_calibracao.aprovar_calibracao(
+                    caminho, "L-DVMM", "revisora", raiz=raiz
+                )
+
+            self.assertFalse(
+                (raiz / "config" / "limiares_L-DVMM.json").exists()
+            )
 
     def test_identidade_registra_caminho_e_hash_do_json_de_calibracao(self):
         with tempfile.TemporaryDirectory() as temporario:
