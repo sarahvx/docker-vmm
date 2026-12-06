@@ -91,7 +91,7 @@ def percentil(histograma, q):
 
 
 def escolher_arquivo(pasta_par, fase="medicao"):
-    """Escolhe o .hgrm de GET da fase. [HIPÓTESE] nomes do memtier 2.5.1."""
+    """Escolhe o .hgrm de GET da fase (nomes do memtier 2.5.1: run_stats.cpp:821 e 859)."""
     candidatos = sorted(Path(pasta_par).glob(f"{fase}-latencia*.hgrm"))
     for criterio in ("_GET_", "FULL_RUN"):
         escolhidos = [c for c in candidatos if criterio in c.name]
