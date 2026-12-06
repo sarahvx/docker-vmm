@@ -29,11 +29,29 @@ class TestBaseline(unittest.TestCase):
         }
         limiares.update(overrides or {})
         caminho = self.pasta / "calibracao.json"
-        caminho.write_text(json.dumps({
+        proposta = {
             "versao": "1",
             "regra": "gate-agregado-baseline-v1",
             "conjuntos": {backend: limiares},
-        }), encoding="utf-8")
+        }
+        proposta_original = json.dumps(proposta, indent=2, ensure_ascii=False)
+        documento = {
+            **proposta,
+            "proposta_original_json": proposta_original,
+            "aprovacao": {
+                "status": "aprovada",
+                "aprovado_por": "teste",
+                "aprovado_em": "2026-01-01T00:00:00+00:00",
+                "sha256_proposta": hashlib.sha256(
+                    proposta_original.encode("utf-8")
+                ).hexdigest(),
+                "commit_codigo": "abc123",
+                "worktree_limpa": True,
+                "k": 8,
+                "loo_reprovacoes": 0,
+            },
+        }
+        caminho.write_text(json.dumps(documento), encoding="utf-8")
         return baseline.carregar_calibracao_baseline(backend, caminho)
 
     @staticmethod
@@ -249,9 +267,24 @@ class TestBaseline(unittest.TestCase):
             "L-DVMM", self.pasta / "nao_existe.json"
         )
         caminho = self.pasta / "sem_backend.json"
-        caminho.write_text(
-            '{"versao":"1","regra":"v1","conjuntos":{}}', encoding="utf-8"
-        )
+        proposta = {"versao": "1", "regra": "v1", "conjuntos": {}}
+        proposta_original = json.dumps(proposta)
+        caminho.write_text(json.dumps({
+            **proposta,
+            "proposta_original_json": proposta_original,
+            "aprovacao": {
+                "status": "aprovada",
+                "aprovado_por": "teste",
+                "aprovado_em": "2026-01-01T00:00:00+00:00",
+                "sha256_proposta": hashlib.sha256(
+                    proposta_original.encode("utf-8")
+                ).hexdigest(),
+                "commit_codigo": "abc123",
+                "worktree_limpa": True,
+                "k": 8,
+                "loo_reprovacoes": 0,
+            },
+        }), encoding="utf-8")
         sem_backend = baseline.carregar_calibracao_baseline("L-QEMU", caminho)
         incompleta = self.calibracao_valida({"pswpout_max_paginas": None})
 

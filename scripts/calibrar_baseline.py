@@ -1,6 +1,8 @@
 """Gera uma proposta local de limiares a partir de baselines sem carga."""
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -17,6 +19,7 @@ METRICAS_CPU = (
     "cpu_total_desvio_pct",
     "cpu_logica_max_media_pct",
 )
+RAIZ = Path(__file__).resolve().parent.parent
 
 
 def _numero(valor, campo, *, inteiro=False):
@@ -219,22 +222,39 @@ def carregar_baselines(diretorio, backend):
     return gerar_proposta(baselines, backend)
 
 
+def salvar_proposta(proposta, *, raiz=None, agora=None):
+    if proposta.get("backend") not in BACKENDS:
+        raise ValueError(f"backend inválido: {proposta.get('backend')}")
+    raiz = Path(raiz) if raiz is not None else RAIZ
+    agora = agora or datetime.now(timezone.utc)
+    identificador = agora.strftime("%Y%m%dT%H%M%SZ")
+    destino = (
+        raiz / "config" / "propostas"
+        / f"limiares_{proposta['backend']}_{identificador}.json"
+    )
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    conteudo = json.dumps(proposta, indent=2, ensure_ascii=False) + "\n"
+    with destino.open("x", encoding="utf-8") as arquivo:
+        arquivo.write(conteudo)
+    sha256 = hashlib.sha256(conteudo.encode("utf-8")).hexdigest()
+    sidecar = destino.with_suffix(destino.suffix + ".sha256")
+    with sidecar.open("x", encoding="ascii") as arquivo:
+        arquivo.write(f"{sha256}  {destino.name}\n")
+    return destino, sha256
+
+
 def principal(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=BACKENDS, required=True)
     parser.add_argument("--diretorio", type=Path, required=True)
-    parser.add_argument("--saida", type=Path)
     args = parser.parse_args(argv)
-    destino = args.saida or args.diretorio / "proposta_calibracao.json"
     try:
         proposta = carregar_baselines(args.diretorio, args.backend)
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        with destino.open("x", encoding="utf-8") as arquivo:
-            json.dump(proposta, arquivo, indent=2, ensure_ascii=False)
-            arquivo.write("\n")
+        destino, sha256 = salvar_proposta(proposta)
     except (OSError, ValueError) as erro:
         parser.error(str(erro))
     print(f"Proposta de calibração salva em: {destino}")
+    print(f"SHA-256: {sha256}")
     return 0
 
 

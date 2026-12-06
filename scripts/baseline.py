@@ -390,6 +390,51 @@ def carregar_calibracao_baseline(backend, caminho=None):
     if not isinstance(documento, dict):
         base["motivos"] = ["arquivo de calibração deve conter um objeto JSON"]
         return base
+
+    aprovacao = documento.get("aprovacao")
+    campos_aprovacao = (
+        "aprovado_por", "aprovado_em", "sha256_proposta", "commit_codigo",
+    )
+    if (
+        not isinstance(aprovacao, dict)
+        or aprovacao.get("status") != "aprovada"
+        or any(
+            not isinstance(aprovacao.get(campo), str)
+            or not aprovacao[campo].strip()
+            for campo in campos_aprovacao
+        )
+        or aprovacao.get("worktree_limpa") is not True
+        or type(aprovacao.get("k")) is not int
+        or aprovacao.get("k") != 8
+        or type(aprovacao.get("loo_reprovacoes")) is not int
+        or aprovacao.get("loo_reprovacoes") != 0
+    ):
+        base["motivos"] = ["aprovação explícita ausente ou inválida"]
+        return base
+
+    proposta_original = documento.get("proposta_original_json")
+    if not isinstance(proposta_original, str):
+        base["motivos"] = ["JSON original da proposta ausente"]
+        return base
+    sha_proposta = hashlib.sha256(
+        proposta_original.encode("utf-8")
+    ).hexdigest()
+    if sha_proposta != aprovacao["sha256_proposta"]:
+        base["motivos"] = ["SHA-256 da proposta diverge"]
+        return base
+    try:
+        original = json.loads(proposta_original)
+    except json.JSONDecodeError as erro:
+        base["motivos"] = [f"JSON original da proposta inválido: {erro}"]
+        return base
+    payload_ativo = {
+        chave: valor for chave, valor in documento.items()
+        if chave not in ("aprovacao", "proposta_original_json")
+    }
+    if original != payload_ativo:
+        base["motivos"] = ["conteúdo ativo diverge do JSON aprovado"]
+        return base
+
     if documento.get("tipo") == "proposta_nao_oficial":
         if documento.get("backend") != backend:
             base["motivos"] = [
@@ -405,10 +450,26 @@ def carregar_calibracao_baseline(backend, caminho=None):
         if (
             not isinstance(leave_one_out, dict)
             or leave_one_out.get("total") != 8
+            or type(leave_one_out.get("reprovadas")) is not int
+            or leave_one_out.get("reprovadas") != 0
             or not isinstance(leave_one_out.get("resultados"), list)
             or len(leave_one_out["resultados"]) != 8
+            or any(
+                not isinstance(resultado, dict)
+                or resultado.get("reprovado") is not False
+                for resultado in leave_one_out["resultados"]
+            )
         ):
-            base["motivos"] = ["resultado leave-one-out incompleto"]
+            base["motivos"] = [
+                "proposta deve ter oito resultados leave-one-out sem reprovações"
+            ]
+            return base
+        leave_one_out = documento.get("leave_one_out")
+        if (
+            type(aprovacao.get("loo_reprovacoes")) is not int
+            or aprovacao["loo_reprovacoes"] != leave_one_out["reprovadas"]
+        ):
+            base["motivos"] = ["reprovações leave-one-out divergem da aprovação"]
             return base
         base["versao"] = "v1"
         base["regra"] = "v1"
