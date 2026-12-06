@@ -1,18 +1,27 @@
-# Roteiro manual da campanha Sysbench (Linux)
+# Roteiro da campanha Sysbench (Linux) — blocos únicos
 
-Versão de 06/12/2026, alinhada ao [PROTOCOLO_SYSBENCH.md](PROTOCOLO_SYSBENCH.md)
-congelado (decisões D17–D23). Substitui, para a operação, o
-[roteiro_operacional_pre_k8.md](roteiro_operacional_pre_k8.md), que fica como
-histórico: ele usava `--repeticoes 30` (90 rodadas por sessão, errado) e
-`exit` nos blocos, e nunca foi executado.
+Versão de 06/12/2026 ~11h40, alinhada ao [PROTOCOLO_SYSBENCH.md](PROTOCOLO_SYSBENCH.md)
+(D1–D23 e Emenda 1). Substitui a versão passo a passo deste arquivo (último
+commit dela: `9f680ed`) e o [roteiro_operacional_pre_k8.md](roteiro_operacional_pre_k8.md),
+que ficam como histórico.
 
-Regras de uso:
+Como usar:
 
-- Nenhum bloco usa `exit`. Quando algo falha, o bloco imprime `PARE` e o
-  terminal continua aberto.
-- O launcher é sempre chamado de dentro de `~/campanha_logs`, pela função
-  `lancar_registrado` do bloco 2. O `.gitignore` também ignora
-  `/lancamento_*.log`; as duas proteções valem juntas.
+- **BLOCO A** é colado no terminal (não usa `exit`). Os **BLOCOS B a E** são
+  arquivos em `~/campanha_blocos/`, idênticos aos textos abaixo. Rode-os com
+  `bash ~/campanha_blocos/bloco_X.sh K` num terminal comum. **Não cole** o
+  texto de B a E no terminal.
+- B a E começam com `cd ~/docker-vmm` e conferem
+  `~/campanha_blocos/SHA256SUMS`. Depois disso, cada etapa só roda se a
+  anterior passou.
+- No primeiro problema, o bloco imprime `PARE no BLOCO X, etapa "…"`, grava
+  `~/campanha_logs/PARE_bloco_X_<horário>.txt` e diz o que copiar para o
+  revisor. **Não rode o bloco de novo antes da resposta do revisor.**
+- Ao terminar, o bloco imprime `BLOCO X CONCLUÍDO`, um resumo de 5 a 10 linhas
+  para mandar pelo celular e o próximo passo. O resumo também é salvo em
+  `~/campanha_logs/resumo_bloco_X_<horário>.txt`.
+- O launcher é sempre chamado de dentro de `~/campanha_logs`. O `.gitignore`
+  também ignora `/lancamento_*.log`; as duas proteções valem juntas.
 - [ESTIMATIVA] marca tempo previsto, não medido.
 
 ## 0. Decisões vigentes
@@ -23,162 +32,1352 @@ Regras de uso:
 | D18 | Reboot limpo antes de **cada** sessão oficial e de **cada** K=8, seguido de checklist e preflight oficial. |
 | D19 | S = 20261206. Sessões 1–4 usam S+1…S+4. |
 | D20 | Plano de análise congelado no protocolo. |
-| D21 | Só critério técnico invalida rodada. Continuação: semente S+10+k. Blocos extras: até 3 por backend, semente S+20+k. Todas as rodadas válidas entram; todas as tentativas são relatadas. Inválidas acima de 10% numa condição: parar. |
+| D21 | Só critério técnico invalida rodada. Continuação: semente S+10+k. Blocos extras: até 3 por backend, semente S+20+k. Todas as rodadas válidas entram; todas as tentativas são relatadas. Inválidas acima de 10% numa condição: parar. Último bloco iniciado só conta como concluído se as 3 rodadas forem válidas. |
 | D22 | Frequência e temperatura não são amostradas (limitação declarada). |
 | D23 | Parar sempre com **um único** Ctrl+C (primeiro plano) ou **um único** `kill -INT -- -<PID>` (launcher) e esperar a limpeza. Nunca mandar um segundo sinal. |
+| Emenda 1a | Depois do Docker Desktop "running": checklist, captura só de leitura e `sleep 300` antes do preflight de todo K=8 e de toda sessão oficial (inclusive continuação e extras). |
+| Emenda 1b | O `docker run … --version` da captura fica para depois dos pilotos, junto do manifesto. |
 
-## 1. Sorteio (uma única vez) e commit — [ESTIMATIVA] 5 min
+## 1. Sorteio — FEITO
 
-```bash
-cd ~/docker-vmm
-if [[ -e protocolo/sorteio_sessoes.json ]]; then
-  printf 'PARE: protocolo/sorteio_sessoes.json já existe; não sortear de novo.\n'
-elif [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
-  printf 'PARE: worktree suja antes do sorteio.\n'
-  git status --short
-else
-  python3 -B scripts/sortear_sessoes.py --semente 20261206 \
-    --saida protocolo/sorteio_sessoes.json \
-  && python3 -c 'import sys; print(sys.version)' > protocolo/sorteio_sessoes.python.txt \
-  && (cd protocolo && sha256sum -c sorteio_sessoes.json.sha256) \
-  && git add protocolo/sorteio_sessoes.json protocolo/sorteio_sessoes.json.sha256 protocolo/sorteio_sessoes.python.txt \
-  && git diff --cached --stat \
-  && git commit -q -m "docs(protocolo): registrar sorteio das sessões (S=20261206)" \
-  && git log --oneline -1 \
-  && printf 'git status (deve ser 0): %s\n' "$(git status --porcelain --untracked-files=normal | wc -l)"
-fi
-```
+- 06/12/2026 ~11h22. O Claude Code executou o sorteio uma vez, com autorização
+  explícita da Sarah no Prompt 3.
+- Commit `1595086`, com S = 20261206 e **ORDEM = ABBA**.
+- SHA-256 de `protocolo/sorteio_sessoes.json`:
+  `ca6e47359f84f269b27699c52fad4c32e2f6e12e4ead7b5d6a1a425c3fdca125`.
+- Python 3.14.4, registrado em `protocolo/sorteio_sessoes.python.txt`.
 
-OK se aparecer: o JSON com `"semente": 20261206` e `"sequencia": "ABBA"` ou
-`"BAAB"`; `SHA-256: …`; `sorteio_sessoes.json: SUCESSO` (ou `OK`);
-`3 files changed`; a linha do commit; e `git status (deve ser 0): 0`.
-SE FALHAR: não rode de novo e não apague nada. Copie toda a saída e mande ao
-revisor. Se o JSON foi criado e o commit falhou, o sorteio **está feito**: só
-falta o commit.
+| Sessão | Backend | No Docker Desktop | Semente |
+|---|---|---|---|
+| 1 | L-DVMM | Docker VMM | 20261207 |
+| 2 | L-QEMU | QEMU | 20261208 |
+| 3 | L-QEMU | QEMU | 20261209 |
+| 4 | L-DVMM | Docker VMM | 20261210 |
 
-## 1b. Selecionar o backend que abre (ANTES do reboot) — [ESTIMATIVA] 3 min
+## 2. Sequência ABBA — [ESTIMATIVA] ~12 h no total
 
-Logo depois do passo 1, ainda antes do primeiro reboot. Só lê o sorteio; não
-usa Docker.
+| Quando | O que fazer | Tempo |
+|---|---|---|
+| Agora, ainda com o VS Code | BLOCO A (colar); trocar para **Docker VMM**; fechar tudo; reboot | 10 min |
+| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos/bloco_B.sh 1` → mandar a tabela ao revisor | 25 min + revisão |
+| Depois do ok do revisor | `bash ~/campanha_blocos/bloco_C.sh 1` | 10 min |
+| Reboot | `bash ~/campanha_blocos/bloco_D.sh 1` (sessão 1) | 10 min + 1h50 |
+| Fim da sessão 1 | `bash ~/campanha_blocos/bloco_E.sh 1` | 5 min |
+| Trocar para **QEMU** antes do reboot; reboot | `bloco_B.sh 2` → revisor → `bloco_C.sh 2` (inclui o piloto L-QEMU) | 1h |
+| Reboot | `bloco_D.sh 2`, e no fim `bloco_E.sh 2` | 2h |
+| Reboot | `bloco_D.sh 3`, e no fim `bloco_E.sh 3` (extras L-QEMU, se o E pedir) | 2h |
+| Trocar para **Docker VMM** antes do reboot; reboot | `bloco_D.sh 4`, e no fim `bloco_E.sh 4` (extras L-DVMM, se o E pedir) | 2h |
 
-```bash
-cd ~/docker-vmm
-if (cd protocolo && sha256sum -c --quiet sorteio_sessoes.json.sha256) 2>/dev/null; then
-  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' protocolo/sorteio_sessoes.json)"
-  case "$ORDEM" in
-    ABBA) printf 'ORDEM=ABBA: a sessão 1 é L-DVMM.\nTROQUE o Docker Desktop para Docker VMM ANTES do reboot.\n' ;;
-    BAAB) printf 'ORDEM=BAAB: a sessão 1 é L-QEMU.\nMANTENHA o QEMU no Docker Desktop. Não mude nada.\n' ;;
-    *) printf 'PARE: sequência inesperada no sorteio: %s\n' "$ORDEM" ;;
-  esac
-else
-  printf 'PARE: sorteio ausente ou SHA-256 divergente; faça o passo 1 primeiro.\n'
-fi
-```
+O BLOCO E sempre imprime o próximo passo.
 
-OK se aparecer: `ORDEM=ABBA` com `TROQUE…` ou `ORDEM=BAAB` com `MANTENHA…`.
-SE FALHAR: `PARE` → não troque nada no Docker Desktop e avise o revisor.
+- **Continuação** (D21b, sessão incompleta): só com o ok do revisor. Faça o
+  reboot no mesmo backend e rode `bash ~/campanha_blocos/bloco_D.sh K continuacao`.
+  O bloco calcula os blocos restantes e a semente S+10+k.
+- **Blocos extras** (D21c): só com o ok do revisor. Faça o reboot e rode
+  `bash ~/campanha_blocos/bloco_D.sh K extra X`, com K = última sessão do
+  backend. O bloco recusa se o total passar de 3 blocos.
 
-Como trocar (só se a mensagem disser `TROQUE`):
+## 3. Como trocar o backend no Docker Desktop
 
-1. Abra o Settings do Docker Desktop, na opção de VMM / Virtual Machine, e
-   selecione **Docker VMM** (para L-DVMM) ou **QEMU** (para L-QEMU). Aplique.
-   **[PENDENTE]** O caminho exato do menu não foi conferido pelo Claude Code:
-   na primeira vez, anote o nome real do menu e da opção e passe ao revisor,
-   para registrar aqui.
-2. Espere o Docker Desktop terminar de aplicar a mudança. Não rode comandos
-   `docker` para conferir agora: a conferência é feita no checklist do passo 3,
-   depois do reboot (processos `qemu`), e o orquestrador confere de novo e
-   recusa a execução se o backend detectado não bater com o `--backend` (D15).
-3. Siga para o passo 3 (reboot).
+Faça a troca sempre **antes** do reboot da sessão que vai usar o novo backend.
 
-A mesma regra vale para **toda** troca de backend entre sessões (passo 13):
-trocar no Docker Desktop **antes** do reboot daquela sessão.
+1. Abra o Settings do Docker Desktop, na opção de VMM / Virtual Machine.
+   Selecione **Docker VMM** (L-DVMM) ou **QEMU** (L-QEMU) e aplique.
+   **[PENDENTE]** O Claude Code não conferiu o nome real do menu. Na primeira
+   troca, anote o nome e passe ao revisor, para registrar aqui.
+2. Espere o Docker Desktop terminar de aplicar. Não rode `docker` para
+   conferir. Quem confere é o checklist dos BLOCOS B e D, pelos processos qemu:
+   - L-DVMM: nenhum processo qemu;
+   - L-QEMU: exatamente um, o `qemu-system-x86_64` do Docker Desktop.
 
-## 2. Carregar variáveis (depois de CADA reboot e em todo terminal novo)
+   O orquestrador também confere e recusa a execução se o backend não bater
+   com o `--backend` (D15).
+
+## 4. BLOCO A — colar agora, antes do reboot
+
+Ele confere os arquivos dos blocos e o sorteio, e diz se é preciso trocar o
+backend. Remove o Claude Desktop se ainda estiver instalado e remove o arquivo
+do repositório apt da Anthropic (só se existir; mostra o nome e pede
+confirmação). Depois roda `apt update` e confere que o `dpkg -l` não lista
+mais o `claude-desktop`. **Não toca em `~/.claude`.**
 
 ```bash
-cd ~/docker-vmm
-REPO="$HOME/docker-vmm"
-LOGS="$HOME/campanha_logs"
-mkdir -p "$LOGS/prints"
-if [[ -f protocolo/sorteio_sessoes.json ]] \
-   && (cd protocolo && sha256sum -c --quiet sorteio_sessoes.json.sha256); then
-  S="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["semente"])' protocolo/sorteio_sessoes.json)"
-  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' protocolo/sorteio_sessoes.json)"
-  SHA_SORTEIO="$(sha256sum protocolo/sorteio_sessoes.json | cut -d' ' -f1)"
-  backend_sessao() { case "${ORDEM:$(($1 - 1)):1}" in A) echo L-DVMM ;; B) echo L-QEMU ;; *) echo INVALIDO ;; esac; }
-  printf 'S=%s ORDEM=%s SHA=%s\n' "$S" "$ORDEM" "$SHA_SORTEIO"
-  printf 'Sessão 1=%s 2=%s 3=%s 4=%s\n' "$(backend_sessao 1)" "$(backend_sessao 2)" "$(backend_sessao 3)" "$(backend_sessao 4)"
-else
-  printf 'PARE: sorteio ausente ou SHA-256 divergente.\n'
-fi
-lancar_registrado() {
-  # Uso: lancar_registrado ROTULO argumentos-do-launcher...
-  local rotulo="$1"; shift
-  local saida
-  if ! saida="$(cd "$LOGS" && "$REPO/scripts/lancar_sessao.sh" "$@")"; then
-    printf 'PARE: o launcher recusou o comando (mensagem acima).\n'
+bloco_a() {
+  local ordem backend acao repos arquivo resposta resumo=()
+  printf '\n== BLOCO A: antes do reboot ==\n'
+  cd ~/docker-vmm || { printf 'PARE: não achei ~/docker-vmm. Copie esta saída para o revisor.\n'; return 1; }
+  if ! (cd ~/campanha_blocos && sha256sum -c --quiet SHA256SUMS); then
+    printf 'PARE: os arquivos de ~/campanha_blocos não conferem com o SHA256SUMS. Copie esta saída para o revisor.\n'
     return 1
   fi
-  printf '%s\n' "$saida" | tee "$LOGS/${rotulo}_$(date +%Y%m%d_%H%M%S)_lancamento.txt"
-  PID_ATUAL="$(printf '%s\n' "$saida" | sed -n 's/^PID: //p')"
-  LOG_ATUAL="$(printf '%s\n' "$saida" | sed -n 's/^Acompanhar: tail -f //p')"
-  printf '\nAnote o PID %s. Parar: UM único kill -INT -- -%s e esperar (D23).\n' "$PID_ATUAL" "$PID_ATUAL"
+  resumo+=("arquivos dos blocos B-E conferidos (SHA256SUMS)")
+  if ! (cd protocolo && sha256sum -c --quiet sorteio_sessoes.json.sha256) >/dev/null 2>&1; then
+    printf 'PARE: sorteio ausente ou SHA-256 divergente. Copie esta saída para o revisor.\n'
+    return 1
+  fi
+  ordem="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' protocolo/sorteio_sessoes.json)"
+  case "$ordem" in
+    ABBA) backend=L-DVMM; acao="TROCAR o Docker Desktop para Docker VMM" ;;
+    BAAB) backend=L-QEMU; acao="MANTER o QEMU no Docker Desktop (não mude nada)" ;;
+    *) printf 'PARE: sequência inesperada no sorteio: %s\n' "$ordem"; return 1 ;;
+  esac
+  resumo+=("sorteio $ordem: a sessão 1 é $backend")
+
+  printf '\n-- Claude Desktop --\n'
+  if dpkg -l | grep -qi claude-desktop; then
+    dpkg -l | grep -i claude-desktop
+    printf 'Vou remover o pacote (o sudo pede a senha; o apt pede confirmação: responda S).\n'
+    if ! sudo apt remove --purge claude-desktop; then
+      printf 'PARE: a remoção do claude-desktop falhou. Copie esta saída para o revisor.\n'
+      return 1
+    fi
+    resumo+=("claude-desktop removido com --purge")
+  else
+    printf 'claude-desktop não aparece no dpkg -l.\n'
+    resumo+=("claude-desktop já não estava instalado")
+  fi
+
+  printf '\n-- Repositório apt da Anthropic --\n'
+  mapfile -t repos < <(grep -l -i -E 'anthropic|claude' /etc/apt/sources.list.d/* 2>/dev/null)
+  if ((${#repos[@]} == 0)); then
+    printf 'nenhum arquivo em /etc/apt/sources.list.d/ menciona anthropic ou claude.\n'
+    resumo+=("nenhum repositório apt da Anthropic")
+  fi
+  for arquivo in "${repos[@]}"; do
+    printf 'Arquivo: %s\n' "$arquivo"
+    sed 's/^/    /' "$arquivo"
+    read -r -p "Remover este arquivo? [s/N] " resposta
+    if [[ "$resposta" != s && "$resposta" != S ]]; then
+      printf 'PARE: arquivo mantido por decisão sua. Copie esta saída para o revisor.\n'
+      return 1
+    fi
+    if ! sudo rm -v -- "$arquivo"; then
+      printf 'PARE: não consegui remover %s. Copie esta saída para o revisor.\n' "$arquivo"
+      return 1
+    fi
+    resumo+=("removido: $arquivo")
+  done
+
+  printf '\n-- apt update --\n'
+  if ! sudo apt update; then
+    printf 'PARE: apt update falhou. Copie esta saída para o revisor.\n'
+    return 1
+  fi
+  if dpkg -l | grep -i claude-desktop; then
+    printf 'PARE: claude-desktop ainda aparece no dpkg -l (linha acima). Copie esta saída para o revisor.\n'
+    return 1
+  fi
+  resumo+=("dpkg -l | grep -i claude-desktop: vazio; ~/.claude não foi tocado")
+
+  printf '\n==================================================\n'
+  printf 'BLOCO A CONCLUÍDO (%s)\n' "$(date '+%d/%m %H:%M')"
+  printf -- '- %s\n' "${resumo[@]}"
+  printf 'Agora, na mão:\n'
+  printf '1. %s: Settings do Docker Desktop, opção de VMM / Virtual Machine; aplique e anote o nome real do menu.\n' "$acao"
+  printf '2. Feche VS Code, Claude Code, navegador e tudo o mais. Reboot.\n'
+  printf '3. Depois do login: abra o Docker Desktop, espere "running", abra UM terminal e rode:\n'
+  printf '   bash ~/campanha_blocos/bloco_B.sh 1\n'
+  printf '==================================================\n'
 }
-resumo_validas() {
-  # Uso: resumo_validas [BACKEND]   (sem argumento: todos os backends)
-  # Lê dados/oficial/testes_basicos sem alterar nada. Válida = valida:true no
-  # orquestrador E verificador independente OK.
-  python3 -B - "$REPO" "${1:-}" "${2:-$REPO/dados/oficial/testes_basicos}" <<'PY'
+bloco_a
+```
+
+OK se aparecer: `BLOCO A CONCLUÍDO`, com `sorteio ABBA: a sessão 1 é L-DVMM`
+e a instrução `TROCAR o Docker Desktop para Docker VMM`.
+SE FALHAR: a linha `PARE: …` diz o motivo. Copie a saída para o revisor e não
+faça o reboot.
+
+## 5. Arquivos dos blocos
+
+`~/campanha_blocos/` tem 4 arquivos e o `SHA256SUMS`:
+
+```text
+a2fe53dcdb20584c96475fe3c60658e28b8cd224eda59d88fb5b188e9988ef94  bloco_B.sh
+14982764fb55926c6f85da9d465a12a6dc8a66c5d7289db1a7a1a16f09894869  bloco_C.sh
+192f135cca965f1a34b2ce62dd667ad5419df65165ef08cb986f23a901273b99  bloco_D.sh
+dcf39e57a6b0d7325200a88aa29ff5a3e6f0a00ce44d1c63434f0a293bf7e8f3  bloco_E.sh
+```
+
+Para conferir à mão: `(cd ~/campanha_blocos && sha256sum -c SHA256SUMS)`.
+OK se aparecer: quatro linhas `OK`. SE FALHAR: não rode nenhum bloco; avise o
+revisor.
+
+Os testes com stubs ficam em `~/campanha_blocos_testes/`, fora do repositório:
+a fonte, `stubs.py`, `teste_blocos.py` e o resultado.
+
+## 6. BLOCO B — `bash ~/campanha_blocos/bloco_B.sh K`
+
+Depois do reboot, com o Docker Desktop aberto e "running" e um só terminal.
+K é a sessão que o backend abre: **1** para o L-DVMM e **2** para o L-QEMU no
+ABBA.
+
+O bloco faz, em ordem:
+
+1. checklist automático: backend pelos processos qemu, carregador, `balanced`,
+   sem suspensão, vboxdrv parado (o próprio bloco roda
+   `sudo systemctl stop vboxdrv.service` se estiver ativo), claude-desktop
+   ausente, nenhum editor/agente/navegador, `docker info` respondendo e
+   worktree limpa;
+2. captura só de leitura;
+3. `sleep 300`, com contagem a cada 60 s;
+4. preflight oficial;
+5. K=8 pelo launcher;
+6. `calibrar_baseline.py`;
+7. impressão da tabela das 6 métricas e do LOO. **Para aqui.**
+
+OK se aparecer: `BLOCO B CONCLUÍDO` e `LOO: 0/8 reprovadas`. Mande a tabela ao
+revisor **antes** de aprovar.
+SE FALHAR: siga o que o `PARE` diz. Não repita o K=8 sem o revisor: o bloco
+recusa se o K=8 daquele backend já foi lançado.
+
+```bash
+#!/usr/bin/env bash
+# Campanha Sysbench (Linux) — BLOCO B: checklist, captura só de leitura, espera de 300 s, preflight, K=8 e tabela da proposta. Para antes da aprovação.
+# Uso: bash ~/campanha_blocos/bloco_B.sh K        (K = sessão que este backend abre)
+# Rode num terminal comum, com bash (não cole no terminal). Não edite:
+# o SHA256SUMS de ~/campanha_blocos confere este arquivo, que é idêntico ao
+# bloco do protocolo/roteiro_manual_campanha.md.
+BLOCO=B
+set -u
+
+REPO="$HOME/docker-vmm"
+LOGS="$HOME/campanha_logs"
+BLOCOS="$HOME/campanha_blocos"
+INICIO="$(date +%Y%m%d_%H%M%S)"
+ETAPA="início"
+RESUMO=()
+mkdir -p "$LOGS/prints"
+
+etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
+nota() { RESUMO+=("$*"); printf 'OK: %s\n' "$*"; }
+
+pare() {
+  local arquivo="$LOGS/PARE_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'PARE no BLOCO %s, etapa "%s" (%s)\n' "$BLOCO" "$ETAPA" "$(date '+%d/%m %H:%M:%S')"
+    printf 'Motivo: %s\n' "$*"
+    if ((${#RESUMO[@]})); then printf 'Já tinha passado:\n'; printf '  - %s\n' "${RESUMO[@]}"; fi
+  } | tee "$arquivo"
+  printf '\nCopie para o revisor a saída desde a etapa "%s" e o arquivo:\n  %s\n' "$ETAPA" "$arquivo"
+  printf 'Não rode este bloco de novo antes da resposta do revisor. Não mande sinais, não apague nada.\n'
+}
+
+concluido() {
+  local arquivo="$LOGS/resumo_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'BLOCO %s CONCLUÍDO (%s)\n' "$BLOCO" "$(date '+%d/%m %H:%M')"
+    printf -- '- %s\n' "${RESUMO[@]}"
+    printf 'Próximo: %s\n' "$*"
+  } >"$arquivo"
+  printf '\n==================================================\n'
+  cat "$arquivo"
+  printf '==================================================\n(resumo salvo em %s)\n' "$arquivo"
+}
+
+confirmar() {
+  local resposta
+  read -r -p "$1 [s/N] " resposta
+  [[ "$resposta" == s || "$resposta" == S ]]
+}
+
+conferir_blocos() {
+  etapa "Conferir os arquivos dos blocos (SHA256SUMS)"
+  if ! (cd "$BLOCOS" && sha256sum -c --quiet SHA256SUMS); then
+    pare "SHA256SUMS de $BLOCOS não confere: algum bloco foi alterado"
+    return 1
+  fi
+  printf 'blocos íntegros\n'
+}
+
+carregar_sorteio() {
+  local arquivo="$REPO/protocolo/sorteio_sessoes.json"
+  if ! (cd "$REPO/protocolo" && sha256sum -c --quiet sorteio_sessoes.json.sha256) >/dev/null 2>&1; then
+    pare "sorteio ausente ou SHA-256 divergente"
+    return 1
+  fi
+  S="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["semente"])' "$arquivo")"
+  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' "$arquivo")"
+  SHA_SORTEIO="$(sha256sum "$arquivo" | cut -d' ' -f1)"
+  if [[ "$S" != 20261206 || ( "$ORDEM" != ABBA && "$ORDEM" != BAAB ) ]]; then
+    pare "sorteio inesperado: S=$S ORDEM=$ORDEM"
+    return 1
+  fi
+}
+
+backend_sessao() {
+  case "${ORDEM:$(($1 - 1)):1}" in A) echo L-DVMM ;; B) echo L-QEMU ;; *) echo INVALIDO ;; esac
+}
+
+nome_no_docker_desktop() {
+  case "$1" in L-DVMM) echo "Docker VMM" ;; L-QEMU) echo "QEMU" ;; *) echo "?" ;; esac
+}
+
+ler_sessao() {
+  if [[ ! "${1:-}" =~ ^[1-4]$ ]]; then
+    pare "informe o número da sessão (1 a 4), por exemplo: bash $0 1"
+    return 1
+  fi
+  K="$1"
+  BACKEND="$(backend_sessao "$K")"
+  printf 'Sessão %s de %s: backend %s (%s no Docker Desktop); S=%s\n' \
+    "$K" "$ORDEM" "$BACKEND" "$(nome_no_docker_desktop "$BACKEND")" "$S"
+}
+
+worktree_limpa() {
+  [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
+}
+
+conferir_backend_processos() {
+  # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
+  local qemus n_qemu
+  qemus="$(pgrep -a qemu || true)"
+  n_qemu="$(printf '%s' "$qemus" | grep -c . || true)"
+  case "$BACKEND" in
+    L-DVMM) [[ "$n_qemu" -eq 0 ]] ;;
+    L-QEMU) [[ "$n_qemu" -eq 1 && "$qemus" == *qemu-system*docker-desktop* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+checklist() {
+  etapa "Checklist ($BACKEND)"
+  local falhas=() valor abertos
+  valor="$(cat /sys/class/power_supply/A*/online 2>/dev/null | head -n 1)"
+  [[ "$valor" == 1 ]] || falhas+=("carregador não está ligado (online=$valor)")
+  valor="$(powerprofilesctl get 2>/dev/null)"
+  [[ "$valor" == balanced ]] || falhas+=("perfil de energia '$valor' (esperado balanced)")
+  valor="$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null)"
+  [[ "$valor" == "'nothing'" ]] || falhas+=("suspensão automática na tomada = $valor (esperado 'nothing')")
+  if dpkg -l 2>/dev/null | grep -qi claude-desktop; then
+    falhas+=("claude-desktop aparece no dpkg -l (rode o BLOCO A)")
+  fi
+  if [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" == active ]]; then
+    printf 'vboxdrv ativo: vou parar com sudo (pode pedir a sua senha).\n'
+    sudo systemctl stop vboxdrv.service || true
+  fi
+  [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" != active ]] || falhas+=("vboxdrv continua ativo")
+  if lsmod | grep -qE '^vbox'; then
+    falhas+=("módulo vbox carregado: $(lsmod | grep -E '^vbox' | cut -d' ' -f1 | tr '\n' ' ')")
+  fi
+  abertos="$(pgrep -a -x -i 'code|code-insiders|cursor|claude|claude-desktop|codex|copilot|firefox|firefox-bin|chrome|chromium|brave|discord|slack|virtualbox|virtualboxvm|vboxsvc|vboxheadless' || true)"
+  if [[ -n "$abertos" ]]; then
+    falhas+=("programas abertos: $(printf '%s\n' "$abertos" | awk '{print $2}' | sort -u | tr '\n' ' ')")
+  fi
+  worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
+  timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
+  conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  if ((${#falhas[@]})); then
+    printf 'FALHOU: %s\n' "${falhas[@]}"
+    pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
+    return 1
+  fi
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+}
+
+captura_leitura() {
+  etapa "Captura do ambiente, só leitura (emenda 1b)"
+  CAPTURA="$LOGS/ambiente_${BACKEND}_$(date +%Y%m%d_%H%M%S).txt"
+  {
+    printf 'capturado_em=%s backend_declarado=%s bloco=%s\n' "$(date --iso-8601=seconds)" "$BACKEND" "$BLOCO"
+    printf '\n== Python ==\n'; python3 --version
+    printf '\n== git ==\n'; git -C "$REPO" rev-parse HEAD
+    printf '\n== Docker version ==\n'; docker version
+    printf '\n== Docker info ==\n'
+    docker info | grep -E '^( Server Version| Operating System| Kernel Version| OSType| Architecture| CPUs| Total Memory):'
+    printf '\n== Kernel do host ==\n'; uname -a
+    printf '\n== Módulos KVM/VirtualBox ==\n'; lsmod | grep -E 'kvm|vbox' || printf 'nenhum\n'
+    printf '\n== Perfil de energia ==\n'; powerprofilesctl get
+    printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
+    printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
+    printf '\n== Imagem ==\n'
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+  } >"$CAPTURA" 2>&1
+  grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
+  if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
+     || ! grep -q 'CPUs: 4$' "$CAPTURA" || ! grep -q '^Id=sha256:' "$CAPTURA"; then
+    pare "captura incompleta (esperado Docker Desktop, CPUs: 4 e a imagem); arquivo: $CAPTURA"
+    return 1
+  fi
+  nota "captura só de leitura: $CAPTURA"
+}
+
+espera_assentamento() {
+  etapa "Espera de assentamento de 300 s (emenda 1a)"
+  printf 'NÃO toque no notebook até o preflight começar.\n'
+  local restante=300
+  while ((restante > 0)); do
+    printf '  faltam %3d s (%s)\n' "$restante" "$(date +%H:%M:%S)"
+    sleep 60
+    restante=$((restante - 60))
+  done
+  nota "espera de assentamento de 300 s cumprida ($(date +%H:%M))"
+}
+
+preflight() {
+  etapa "Preflight oficial"
+  mkdir -p "$REPO/dados/preflight"
+  local destino="$REPO/dados/preflight/preflight_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
+  local saida codigo
+  saida="$(cd "$REPO" && python3 -B scripts/preflight_ambiente.py --modo oficial \
+    --resource-saver inativo --saida "$destino" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || ! grep -q '^Resultado: PASS$' <<<"$saida"; then
+    pare "preflight sem PASS (código $codigo); relatório: $destino"
+    return 1
+  fi
+  nota "preflight oficial PASS: $(basename "$destino")"
+}
+
+lancar() {
+  # Uso: lancar ROTULO argumentos-do-launcher...  (sempre a partir de $LOGS)
+  local rotulo="$1" saida
+  shift
+  if ! saida="$(cd "$LOGS" && "$REPO/scripts/lancar_sessao.sh" "$@" 2>&1)"; then
+    printf '%s\n' "$saida"
+    pare "o launcher recusou o comando"
+    return 1
+  fi
+  LANCAMENTO="$LOGS/${rotulo}_$(date +%Y%m%d_%H%M%S)_lancamento.txt"
+  printf '%s\n' "$saida" | tee "$LANCAMENTO"
+  PID_ATUAL="$(sed -n 's/^PID: //p' <<<"$saida")"
+  LOG_ATUAL="$(sed -n 's/^Acompanhar: tail -f //p' <<<"$saida")"
+  if [[ ! "$PID_ATUAL" =~ ^[0-9]+$ || -z "$LOG_ATUAL" ]]; then
+    pare "não consegui ler o PID e o log na saída do launcher"
+    return 1
+  fi
+}
+
+esperar_fim() {
+  # Uso: esperar_fim PID LIMITE_EM_SEGUNDOS. Só espera; nunca manda sinal.
+  local pid="$1" limite="$2" decorrido=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((decorrido >= limite)); then return 1; fi
+    sleep 30
+    decorrido=$((decorrido + 30))
+    if ((decorrido % 600 == 0)); then printf '  ainda rodando (%d min)\n' $((decorrido / 60)); fi
+  done
+}
+
+contar_recursos() {
+  # Imprime "containers volumes redes" com o rótulo dvmm.rodada.
+  local tipo saida contagens=()
+  for tipo in "ps -aq" "volume ls -q" "network ls -q"; do
+    # shellcheck disable=SC2086
+    saida="$(docker $tipo --filter label=dvmm.rodada 2>&1)" || { printf 'ERRO'; return 1; }
+    contagens+=("$(printf '%s' "$saida" | grep -c . || true)")
+  done
+  printf '%s %s %s' "${contagens[@]}"
+}
+
+pasta_da_sessao() {
+  # Imprime a pasta oficial cujo sessao_id é $1 (só se houver exatamente uma).
+  python3 - "$REPO/dados/oficial/testes_basicos" "$1" <<'PY'
 import json, sys
-from collections import Counter
 from pathlib import Path
-repo, filtro, base = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
-sys.path.insert(0, str(repo))
-from scripts.verificar_agregado_independente import FalhaVerificacao, RE_RODADA, verificar_rodada
-total, validas, por_sessao = Counter(), Counter(), Counter()
-sessoes = sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
-for sessao in sessoes:
+base, alvo = Path(sys.argv[1]), sys.argv[2]
+achadas = []
+for conf in sorted(base.glob("*/configuracao_usada.json")) if base.is_dir() else []:
     try:
-        conf = json.loads((sessao / "configuracao_usada.json").read_text(encoding="utf-8"))
+        d = json.loads(conf.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         continue
-    backend = conf.get("backend_declarado")
-    if filtro and backend != filtro:
-        continue
-    sid = (conf.get("sessao") or {}).get("sessao_id")
-    for rodada in sorted(p for p in sessao.iterdir() if p.is_dir() and RE_RODADA.fullmatch(p.name)):
-        chave = (backend, int(RE_RODADA.fullmatch(rodada.name)["n"]))
-        total[chave] += 1
-        try:
-            res = json.loads((rodada / "resultado_rodada.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            res = {}
-        motivo = None
-        if res.get("valida") is not True:
-            motivo = f"orquestrador: status={res.get('status')} valida={res.get('valida')}"
-        else:
-            try:
-                verificar_rodada(rodada)
-            except FalhaVerificacao as erro:
-                motivo = f"verificador: {erro}"
-        if motivo:
-            print(f"INVÁLIDA {sid} {rodada.name}: {motivo}")
-        else:
-            validas[chave] += 1
-            por_sessao[sid] += 1
-for sid, qtd in sorted(por_sessao.items(), key=lambda item: str(item[0])):
-    print(f"sessão {sid}: {qtd} válidas")
-print("backend | N | rodadas | válidas | inválidas | inválidas %")
-for chave in sorted(total, key=str):
-    invalidas = total[chave] - validas[chave]
-    pct = 100 * invalidas / total[chave]
-    alerta = "  <-- ACIMA DE 10%: PARE (D21e)" if pct > 10 else ""
-    print(f"{chave[0]} | {chave[1]} | {total[chave]} | {validas[chave]} | {invalidas} | {pct:.1f}{alerta}")
+    if (d.get("sessao") or {}).get("sessao_id") == alvo:
+        achadas.append(conf.parent)
+if len(achadas) == 1:
+    print(achadas[0])
+sys.exit(0 if len(achadas) == 1 else 1)
 PY
 }
+
+ultima_posicao_do_backend() {
+  local i ultima=0
+  for i in 1 2 3 4; do [[ "$(backend_sessao "$i")" == "$1" ]] && ultima="$i"; done
+  printf '%s' "$ultima"
+}
+
+mostrar_tabela() {
+  # Tabela das 6 métricas e LOO. Retorna 0 só com K=8 e LOO 0/8.
+  python3 - "$1" <<'PY'
+import json, sys
+from pathlib import Path
+p = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+m, lim = p["metricas_por_baseline"], p["limiares_propostos"]
+campos = (
+    ("CPU total média (%)", "cpu_total_media_pct", "cpu_total_media_pct_max", "sup"),
+    ("Desvio CPU total (%)", "cpu_total_desvio_pct", "cpu_total_desvio_pct_max", "sup"),
+    ("CPU lógica mais ocupada (%)", "cpu_logica_max_media_pct", "cpu_logica_mais_ocupada_media_pct_max", "sup"),
+    ("RAM disponível mínima (KiB)", "ram_disponivel_min_kib", "ram_disponivel_min_kib", "inf"),
+    ("pswpin total (páginas)", "pswpin_total", "pswpin_max_paginas", "sup"),
+    ("pswpout total (páginas)", "pswpout_total", "pswpout_max_paginas", "sup"),
+)
+print(f"Backend {p.get('backend')}  K={len(m)}")
+print("Métrica | mínimo | média | máximo | limite | folga")
+for nome, chave, campo, sentido in campos:
+    v = [item[chave] for item in m]
+    folga = lim[campo] - max(v) if sentido == "sup" else min(v) - lim[campo]
+    print(f"{nome} | {min(v):.3f} | {sum(v)/len(v):.3f} | {max(v):.3f} | {lim[campo]:.3f} | {folga:.3f}")
+loo = p["leave_one_out"]
+print(f"LOO: {loo['reprovadas']}/{loo['total']} reprovadas")
+sys.exit(0 if len(m) == 8 and loo["reprovadas"] == 0 and loo["total"] == 8 else 1)
+PY
+}
+
+principal() {
+  cd "$REPO" || { pare "não achei $REPO"; return 1; }
+  conferir_blocos || return 1
+  carregar_sorteio || return 1
+  ler_sessao "${1:-}" || return 1
+
+  etapa "Conferências antes de começar"
+  if [[ -e "$REPO/config/limiares_${BACKEND}.json" ]]; then
+    pare "$BACKEND já tem calibração ativa; o BLOCO B não se aplica (vá para o BLOCO D)"
+    return 1
+  fi
+  if [[ -e "$LOGS/proposta_${BACKEND}.txt" ]] || compgen -G "$LOGS/k8_${BACKEND}_*_lancamento.txt" >/dev/null; then
+    pare "o K=8 de $BACKEND já foi lançado antes; não repita sem o revisor"
+    return 1
+  fi
+  confirmar "O Docker Desktop está aberto, 'running', com $(nome_no_docker_desktop "$BACKEND") selecionado?" \
+    || { pare "Docker Desktop não confirmado pela operadora"; return 1; }
+  confirmar "Carregador ligado, tampa ABERTA, Resource Saver INATIVO e print salvo em $LOGS/prints?" \
+    || { pare "condições manuais não confirmadas"; return 1; }
+  nota "sessão $K ($ORDEM) abre $BACKEND; condições manuais confirmadas"
+
+  checklist || return 1
+  captura_leitura || return 1
+  espera_assentamento || return 1
+  preflight || return 1
+
+  etapa "K=8: 8 baselines de 60 s, sem containers (~10 min). Não toque no notebook."
+  if ! worktree_limpa; then pare "worktree suja antes do K=8"; return 1; fi
+  lancar "k8_${BACKEND}" --backend "$BACKEND" --categoria piloto \
+    --resource-saver inativo --somente-baseline 8 || return 1
+  if ! esperar_fim "$PID_ATUAL" 3600; then
+    pare "o K=8 ainda roda depois de 60 min; NÃO mande sinal; espere e avise o revisor"
+    return 1
+  fi
+  tail -n 5 "$LOG_ATUAL"
+  PASTA_K8="$(sed -n 's/^Baselines coletados em: //p' "$LOG_ATUAL" | tail -n 1)"
+  if [[ -z "$PASTA_K8" || ! -d "$PASTA_K8" ]] || grep -q 'failed with exit status' "$LOG_ATUAL"; then
+    pare "o K=8 não terminou bem (veja o log: $LOG_ATUAL)"
+    return 1
+  fi
+  if ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("resultado:", d.get("status"), d.get("codigo"), d.get("baselines_coletados")); sys.exit(0 if (d.get("status"), d.get("codigo"), d.get("baselines_coletados")) == ("concluida", 0, 8) else 1)' "$PASTA_K8/resultado_sessao.json"; then
+    pare "resultado do K=8 diferente de 'concluida 0 8': $PASTA_K8/resultado_sessao.json"
+    return 1
+  fi
+  nota "K=8 concluído: $PASTA_K8"
+
+  etapa "Proposta de calibração (só escreve em config/propostas/)"
+  local saida codigo
+  saida="$(cd "$REPO" && python3 -B scripts/calibrar_baseline.py --backend "$BACKEND" --diretorio "$PASTA_K8" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  PROPOSTA="$(sed -n 's/^Proposta de calibração salva em: //p' <<<"$saida")"
+  if ((codigo != 0)) || [[ ! -f "$PROPOSTA" ]]; then
+    pare "calibrar_baseline.py falhou (código $codigo)"
+    return 1
+  fi
+  printf '%s\n' "$PROPOSTA" >"$LOGS/proposta_${BACKEND}.txt"
+  nota "proposta: $PROPOSTA (SHA-256 $(sha256sum "$PROPOSTA" | cut -c1-16)…)"
+
+  etapa "Tabela para o revisor (6 métricas + LOO)"
+  if ! mostrar_tabela "$PROPOSTA"; then
+    pare "a proposta não tem K=8 ou o LOO não é 0/8 (D2): NÃO aprove; mande a tabela acima ao revisor"
+    return 1
+  fi
+  nota "K=8 e LOO 0/8; tabela impressa acima"
+  concluido "mande a TABELA acima ao revisor. NÃO aprove ainda. Com o ok do revisor: bash ~/campanha_blocos/bloco_C.sh $K"
+}
+
+principal "$@"
+```
+
+## 7. BLOCO C — `bash ~/campanha_blocos/bloco_C.sh K`
+
+Depois do ok do revisor, no mesmo boot do BLOCO B e com o mesmo K. O bloco faz:
+
+1. checklist;
+2. aprovação com `--aprovador "Sarah Ferreira"` (nunca `--substituir`);
+3. **piloto 1**: Ctrl+C real em primeiro plano. Aperte Ctrl+C **uma vez**
+   logo depois de `Todos os 1 na barreira. Soltando...`. O código 130 é o
+   esperado, e o bloco continua;
+4. **piloto 2**: pelo launcher. O bloco espera o início da carga no log e
+   manda **um** `kill -INT -- -PID`;
+5. em cada piloto, confere `sinal_recebido SIGINT` e que não sobraram
+   containers, volumes ou redes `dvmm`;
+6. só no L-QEMU: piloto N=1,2,4 ×2;
+7. manifesto;
+8. `docker run … --version`, anexado à captura. **Para aqui.**
+
+OK se aparecer: `BLOCO C CONCLUÍDO`. O próximo passo é o reboot e o BLOCO D.
+SE FALHAR: siga o `PARE`. Nunca mande um segundo sinal.
+
+```bash
+#!/usr/bin/env bash
+# Campanha Sysbench (Linux) — BLOCO C: aprovação (depois do ok do revisor), pilotos de parada, piloto L-QEMU (só L-QEMU), manifesto e versão do Sysbench.
+# Uso: bash ~/campanha_blocos/bloco_C.sh K        (mesmo K do BLOCO B)
+# Rode num terminal comum, com bash (não cole no terminal). Não edite:
+# o SHA256SUMS de ~/campanha_blocos confere este arquivo, que é idêntico ao
+# bloco do protocolo/roteiro_manual_campanha.md.
+BLOCO=C
+set -u
+
+REPO="$HOME/docker-vmm"
+LOGS="$HOME/campanha_logs"
+BLOCOS="$HOME/campanha_blocos"
+INICIO="$(date +%Y%m%d_%H%M%S)"
+ETAPA="início"
+RESUMO=()
+mkdir -p "$LOGS/prints"
+
+etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
+nota() { RESUMO+=("$*"); printf 'OK: %s\n' "$*"; }
+
+pare() {
+  local arquivo="$LOGS/PARE_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'PARE no BLOCO %s, etapa "%s" (%s)\n' "$BLOCO" "$ETAPA" "$(date '+%d/%m %H:%M:%S')"
+    printf 'Motivo: %s\n' "$*"
+    if ((${#RESUMO[@]})); then printf 'Já tinha passado:\n'; printf '  - %s\n' "${RESUMO[@]}"; fi
+  } | tee "$arquivo"
+  printf '\nCopie para o revisor a saída desde a etapa "%s" e o arquivo:\n  %s\n' "$ETAPA" "$arquivo"
+  printf 'Não rode este bloco de novo antes da resposta do revisor. Não mande sinais, não apague nada.\n'
+}
+
+concluido() {
+  local arquivo="$LOGS/resumo_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'BLOCO %s CONCLUÍDO (%s)\n' "$BLOCO" "$(date '+%d/%m %H:%M')"
+    printf -- '- %s\n' "${RESUMO[@]}"
+    printf 'Próximo: %s\n' "$*"
+  } >"$arquivo"
+  printf '\n==================================================\n'
+  cat "$arquivo"
+  printf '==================================================\n(resumo salvo em %s)\n' "$arquivo"
+}
+
+confirmar() {
+  local resposta
+  read -r -p "$1 [s/N] " resposta
+  [[ "$resposta" == s || "$resposta" == S ]]
+}
+
+conferir_blocos() {
+  etapa "Conferir os arquivos dos blocos (SHA256SUMS)"
+  if ! (cd "$BLOCOS" && sha256sum -c --quiet SHA256SUMS); then
+    pare "SHA256SUMS de $BLOCOS não confere: algum bloco foi alterado"
+    return 1
+  fi
+  printf 'blocos íntegros\n'
+}
+
+carregar_sorteio() {
+  local arquivo="$REPO/protocolo/sorteio_sessoes.json"
+  if ! (cd "$REPO/protocolo" && sha256sum -c --quiet sorteio_sessoes.json.sha256) >/dev/null 2>&1; then
+    pare "sorteio ausente ou SHA-256 divergente"
+    return 1
+  fi
+  S="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["semente"])' "$arquivo")"
+  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' "$arquivo")"
+  SHA_SORTEIO="$(sha256sum "$arquivo" | cut -d' ' -f1)"
+  if [[ "$S" != 20261206 || ( "$ORDEM" != ABBA && "$ORDEM" != BAAB ) ]]; then
+    pare "sorteio inesperado: S=$S ORDEM=$ORDEM"
+    return 1
+  fi
+}
+
+backend_sessao() {
+  case "${ORDEM:$(($1 - 1)):1}" in A) echo L-DVMM ;; B) echo L-QEMU ;; *) echo INVALIDO ;; esac
+}
+
+nome_no_docker_desktop() {
+  case "$1" in L-DVMM) echo "Docker VMM" ;; L-QEMU) echo "QEMU" ;; *) echo "?" ;; esac
+}
+
+ler_sessao() {
+  if [[ ! "${1:-}" =~ ^[1-4]$ ]]; then
+    pare "informe o número da sessão (1 a 4), por exemplo: bash $0 1"
+    return 1
+  fi
+  K="$1"
+  BACKEND="$(backend_sessao "$K")"
+  printf 'Sessão %s de %s: backend %s (%s no Docker Desktop); S=%s\n' \
+    "$K" "$ORDEM" "$BACKEND" "$(nome_no_docker_desktop "$BACKEND")" "$S"
+}
+
+worktree_limpa() {
+  [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
+}
+
+conferir_backend_processos() {
+  # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
+  local qemus n_qemu
+  qemus="$(pgrep -a qemu || true)"
+  n_qemu="$(printf '%s' "$qemus" | grep -c . || true)"
+  case "$BACKEND" in
+    L-DVMM) [[ "$n_qemu" -eq 0 ]] ;;
+    L-QEMU) [[ "$n_qemu" -eq 1 && "$qemus" == *qemu-system*docker-desktop* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+checklist() {
+  etapa "Checklist ($BACKEND)"
+  local falhas=() valor abertos
+  valor="$(cat /sys/class/power_supply/A*/online 2>/dev/null | head -n 1)"
+  [[ "$valor" == 1 ]] || falhas+=("carregador não está ligado (online=$valor)")
+  valor="$(powerprofilesctl get 2>/dev/null)"
+  [[ "$valor" == balanced ]] || falhas+=("perfil de energia '$valor' (esperado balanced)")
+  valor="$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null)"
+  [[ "$valor" == "'nothing'" ]] || falhas+=("suspensão automática na tomada = $valor (esperado 'nothing')")
+  if dpkg -l 2>/dev/null | grep -qi claude-desktop; then
+    falhas+=("claude-desktop aparece no dpkg -l (rode o BLOCO A)")
+  fi
+  if [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" == active ]]; then
+    printf 'vboxdrv ativo: vou parar com sudo (pode pedir a sua senha).\n'
+    sudo systemctl stop vboxdrv.service || true
+  fi
+  [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" != active ]] || falhas+=("vboxdrv continua ativo")
+  if lsmod | grep -qE '^vbox'; then
+    falhas+=("módulo vbox carregado: $(lsmod | grep -E '^vbox' | cut -d' ' -f1 | tr '\n' ' ')")
+  fi
+  abertos="$(pgrep -a -x -i 'code|code-insiders|cursor|claude|claude-desktop|codex|copilot|firefox|firefox-bin|chrome|chromium|brave|discord|slack|virtualbox|virtualboxvm|vboxsvc|vboxheadless' || true)"
+  if [[ -n "$abertos" ]]; then
+    falhas+=("programas abertos: $(printf '%s\n' "$abertos" | awk '{print $2}' | sort -u | tr '\n' ' ')")
+  fi
+  worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
+  timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
+  conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  if ((${#falhas[@]})); then
+    printf 'FALHOU: %s\n' "${falhas[@]}"
+    pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
+    return 1
+  fi
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+}
+
+captura_leitura() {
+  etapa "Captura do ambiente, só leitura (emenda 1b)"
+  CAPTURA="$LOGS/ambiente_${BACKEND}_$(date +%Y%m%d_%H%M%S).txt"
+  {
+    printf 'capturado_em=%s backend_declarado=%s bloco=%s\n' "$(date --iso-8601=seconds)" "$BACKEND" "$BLOCO"
+    printf '\n== Python ==\n'; python3 --version
+    printf '\n== git ==\n'; git -C "$REPO" rev-parse HEAD
+    printf '\n== Docker version ==\n'; docker version
+    printf '\n== Docker info ==\n'
+    docker info | grep -E '^( Server Version| Operating System| Kernel Version| OSType| Architecture| CPUs| Total Memory):'
+    printf '\n== Kernel do host ==\n'; uname -a
+    printf '\n== Módulos KVM/VirtualBox ==\n'; lsmod | grep -E 'kvm|vbox' || printf 'nenhum\n'
+    printf '\n== Perfil de energia ==\n'; powerprofilesctl get
+    printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
+    printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
+    printf '\n== Imagem ==\n'
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+  } >"$CAPTURA" 2>&1
+  grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
+  if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
+     || ! grep -q 'CPUs: 4$' "$CAPTURA" || ! grep -q '^Id=sha256:' "$CAPTURA"; then
+    pare "captura incompleta (esperado Docker Desktop, CPUs: 4 e a imagem); arquivo: $CAPTURA"
+    return 1
+  fi
+  nota "captura só de leitura: $CAPTURA"
+}
+
+espera_assentamento() {
+  etapa "Espera de assentamento de 300 s (emenda 1a)"
+  printf 'NÃO toque no notebook até o preflight começar.\n'
+  local restante=300
+  while ((restante > 0)); do
+    printf '  faltam %3d s (%s)\n' "$restante" "$(date +%H:%M:%S)"
+    sleep 60
+    restante=$((restante - 60))
+  done
+  nota "espera de assentamento de 300 s cumprida ($(date +%H:%M))"
+}
+
+preflight() {
+  etapa "Preflight oficial"
+  mkdir -p "$REPO/dados/preflight"
+  local destino="$REPO/dados/preflight/preflight_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
+  local saida codigo
+  saida="$(cd "$REPO" && python3 -B scripts/preflight_ambiente.py --modo oficial \
+    --resource-saver inativo --saida "$destino" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || ! grep -q '^Resultado: PASS$' <<<"$saida"; then
+    pare "preflight sem PASS (código $codigo); relatório: $destino"
+    return 1
+  fi
+  nota "preflight oficial PASS: $(basename "$destino")"
+}
+
+lancar() {
+  # Uso: lancar ROTULO argumentos-do-launcher...  (sempre a partir de $LOGS)
+  local rotulo="$1" saida
+  shift
+  if ! saida="$(cd "$LOGS" && "$REPO/scripts/lancar_sessao.sh" "$@" 2>&1)"; then
+    printf '%s\n' "$saida"
+    pare "o launcher recusou o comando"
+    return 1
+  fi
+  LANCAMENTO="$LOGS/${rotulo}_$(date +%Y%m%d_%H%M%S)_lancamento.txt"
+  printf '%s\n' "$saida" | tee "$LANCAMENTO"
+  PID_ATUAL="$(sed -n 's/^PID: //p' <<<"$saida")"
+  LOG_ATUAL="$(sed -n 's/^Acompanhar: tail -f //p' <<<"$saida")"
+  if [[ ! "$PID_ATUAL" =~ ^[0-9]+$ || -z "$LOG_ATUAL" ]]; then
+    pare "não consegui ler o PID e o log na saída do launcher"
+    return 1
+  fi
+}
+
+esperar_fim() {
+  # Uso: esperar_fim PID LIMITE_EM_SEGUNDOS. Só espera; nunca manda sinal.
+  local pid="$1" limite="$2" decorrido=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((decorrido >= limite)); then return 1; fi
+    sleep 30
+    decorrido=$((decorrido + 30))
+    if ((decorrido % 600 == 0)); then printf '  ainda rodando (%d min)\n' $((decorrido / 60)); fi
+  done
+}
+
+contar_recursos() {
+  # Imprime "containers volumes redes" com o rótulo dvmm.rodada.
+  local tipo saida contagens=()
+  for tipo in "ps -aq" "volume ls -q" "network ls -q"; do
+    # shellcheck disable=SC2086
+    saida="$(docker $tipo --filter label=dvmm.rodada 2>&1)" || { printf 'ERRO'; return 1; }
+    contagens+=("$(printf '%s' "$saida" | grep -c . || true)")
+  done
+  printf '%s %s %s' "${contagens[@]}"
+}
+
+pasta_da_sessao() {
+  # Imprime a pasta oficial cujo sessao_id é $1 (só se houver exatamente uma).
+  python3 - "$REPO/dados/oficial/testes_basicos" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+base, alvo = Path(sys.argv[1]), sys.argv[2]
+achadas = []
+for conf in sorted(base.glob("*/configuracao_usada.json")) if base.is_dir() else []:
+    try:
+        d = json.loads(conf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if (d.get("sessao") or {}).get("sessao_id") == alvo:
+        achadas.append(conf.parent)
+if len(achadas) == 1:
+    print(achadas[0])
+sys.exit(0 if len(achadas) == 1 else 1)
+PY
+}
+
+ultima_posicao_do_backend() {
+  local i ultima=0
+  for i in 1 2 3 4; do [[ "$(backend_sessao "$i")" == "$1" ]] && ultima="$i"; done
+  printf '%s' "$ultima"
+}
+
+sinal_registrado() {
+  # Confere "sinal_recebido SIGINT" no eventos_host.csv da única pasta de piloto
+  # criada depois do arquivo-marca $1 (prova de que o SIGINT foi tratado).
+  local pastas
+  mapfile -t pastas < <(find "$REPO/dados/piloto/testes_basicos" -mindepth 1 -maxdepth 1 -type d -newer "$1" 2>/dev/null)
+  ((${#pastas[@]} == 1)) && grep -q '^sessao,sinal_recebido,.*,SIGINT' "${pastas[0]}/eventos_host.csv" 2>/dev/null
+}
+
+aprovar() {
+  etapa "Aprovação da calibração (decisão humana, depois do ok do revisor)"
+  local limiares="$REPO/config/limiares_${BACKEND}.json" sha saida codigo
+  sha="$(sha256sum "$PROPOSTA" | cut -d' ' -f1)"
+  if [[ -e "$limiares" ]]; then
+    if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("aprovacao",{}).get("sha256_proposta")==sys.argv[2] else 1)' "$limiares" "$sha"; then
+      nota "calibração de $BACKEND já estava aprovada com esta mesma proposta"
+      return 0
+    fi
+    pare "já existe outra calibração ativa de $BACKEND; não use --substituir"
+    return 1
+  fi
+  saida="$(cd "$REPO" && python3 -B scripts/aprovar_calibracao.py "$PROPOSTA" \
+    --backend "$BACKEND" --aprovador "Sarah Ferreira" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || ! grep -q '^Calibração aprovada e salva em: ' <<<"$saida"; then
+    pare "aprovar_calibracao.py falhou (código $codigo)"
+    return 1
+  fi
+  if ! worktree_limpa; then pare "worktree suja depois da aprovação"; return 1; fi
+  nota "calibração aprovada por Sarah Ferreira: $limiares"
+}
+
+piloto_ctrl_c() {
+  etapa "Piloto 1: Ctrl+C real em primeiro plano (D13)"
+  local antes codigo
+  antes="$(contar_recursos)" || { pare "docker não respondeu ao contar containers/volumes/redes"; return 1; }
+  if [[ "$antes" != "0 0 0" ]]; then
+    pare "já existem recursos dvmm antes do piloto (containers volumes redes = $antes); não remova à mão"
+    return 1
+  fi
+  printf '\n>>> O piloto vai começar. Em ~90 s aparece a linha\n'
+  printf '>>>     "Todos os 1 na barreira. Soltando..."   (início da carga)\n'
+  printf '>>> Logo depois dela, aperte Ctrl+C UMA vez e espere a limpeza.\n'
+  printf '>>> NÃO aperte de novo (D23). O código 130 é o esperado.\n\n'
+  touch "$LOGS/.marca_piloto1"
+  # O trap mantém este bloco vivo quando o Ctrl+C chega também a ele.
+  trap 'printf "\n[bloco] Ctrl+C recebido; esperando o orchestrator terminar a limpeza...\n"' INT
+  python3 -B scripts/orchestrator.py --backend "$BACKEND" --categoria piloto \
+    --resource-saver inativo --niveis 1 --repeticoes 1
+  codigo=$?
+  trap - INT
+  printf '\ncódigo de saída do orchestrator: %s\n' "$codigo"
+  if ((codigo != 130)); then
+    pare "esperado código 130 (Ctrl+C tratado); veio $codigo"
+    return 1
+  fi
+  if ! sinal_registrado "$LOGS/.marca_piloto1"; then
+    pare "o orchestrator não registrou sinal_recebido SIGINT na pasta do piloto"
+    return 1
+  fi
+  if ! confirmar "Você viu 'na barreira. Soltando...' ANTES de apertar Ctrl+C?"; then
+    pare "o Ctrl+C veio antes do início da carga; o teste não cobriu a carga"
+    return 1
+  fi
+  if [[ "$(contar_recursos)" != "0 0 0" ]]; then
+    pare "sobraram recursos dvmm depois do Ctrl+C (containers volumes redes = $(contar_recursos))"
+    return 1
+  fi
+  nota "Ctrl+C real em primeiro plano: código 130, sinal_recebido registrado, sem containers, volumes ou redes dvmm"
+}
+
+piloto_launcher() {
+  etapa "Piloto 2: launcher parado com UM kill -INT -- -PID (D23)"
+  local espera=0
+  touch "$LOGS/.marca_piloto2"
+  lancar "piloto_parada_${BACKEND}" --backend "$BACKEND" --categoria piloto \
+    --resource-saver inativo --niveis 1 --repeticoes 1 || return 1
+  printf 'Esperando o início da carga no log...\n'
+  until grep -q 'na barreira. Soltando' "$LOG_ATUAL" 2>/dev/null; do
+    if ! kill -0 "$PID_ATUAL" 2>/dev/null; then
+      pare "o piloto terminou antes do início da carga (log: $LOG_ATUAL)"
+      return 1
+    fi
+    if ((espera >= 600)); then
+      pare "a carga não começou em 10 min; NÃO mande sinal; avise o revisor (PID $PID_ATUAL)"
+      return 1
+    fi
+    sleep 5
+    espera=$((espera + 5))
+  done
+  sleep 10
+  ps -o pid,pgid,etime,args -p "$PID_ATUAL"
+  printf 'Mandando UM único SIGINT ao grupo %s...\n' "$PID_ATUAL"
+  kill -INT -- "-$PID_ATUAL"
+  if ! esperar_fim "$PID_ATUAL" 900; then
+    pare "o processo segue vivo 15 min depois do sinal; NÃO mande outro sinal"
+    return 1
+  fi
+  tail -n 3 "$LOG_ATUAL"
+  if ! grep -q 'INTERROMPIDO: Ctrl+C' "$LOG_ATUAL"; then
+    pare "o log não mostra 'INTERROMPIDO: Ctrl+C' ($LOG_ATUAL)"
+    return 1
+  fi
+  if ! sinal_registrado "$LOGS/.marca_piloto2"; then
+    pare "o orchestrator não registrou sinal_recebido SIGINT na pasta do piloto 2"
+    return 1
+  fi
+  if pgrep -f '^python3( -B)? ([^ ]*/)?scripts/orchestrator[.]py' >/dev/null; then
+    pare "ainda há orchestrator rodando: $(pgrep -a -f '^python3( -B)? ([^ ]*/)?scripts/orchestrator[.]py' | tr '\n' ' ')"
+    return 1
+  fi
+  if systemd-inhibit --list --no-pager 2>/dev/null | grep -q 'dvmm'; then
+    pare "ainda há inhibitor dvmm ativo"
+    return 1
+  fi
+  if [[ "$(contar_recursos)" != "0 0 0" ]]; then
+    pare "sobraram recursos dvmm (containers volumes redes = $(contar_recursos))"
+    return 1
+  fi
+  nota "launcher + kill -INT -- -PID: parou, sinal_recebido registrado, sem orchestrator, inhibitor, containers, volumes ou redes"
+}
+
+piloto_qemu() {
+  etapa "Piloto funcional L-QEMU N=1,2,4 x2 (D10, ~16 min). Não toque no notebook."
+  lancar "piloto_qemu" --backend L-QEMU --categoria piloto \
+    --resource-saver inativo --niveis 1 2 4 --repeticoes 2 || return 1
+  if ! esperar_fim "$PID_ATUAL" 3600; then
+    pare "o piloto L-QEMU ainda roda depois de 60 min; NÃO mande sinal"
+    return 1
+  fi
+  tail -n 5 "$LOG_ATUAL"
+  if ! grep -q '^Teste funcional encerrado' "$LOG_ATUAL" || grep -q 'com FALHA' "$LOG_ATUAL" \
+     || grep -q 'failed with exit status' "$LOG_ATUAL"; then
+    pare "o piloto L-QEMU não terminou limpo (log: $LOG_ATUAL)"
+    return 1
+  fi
+  nota "piloto L-QEMU N=1,2,4 x2 encerrado sem falhas"
+}
+
+manifesto_e_versao() {
+  etapa "Manifesto de imagens"
+  mkdir -p "$REPO/dados/manifestos"
+  local destino="$REPO/dados/manifestos/manifesto_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
+  local saida codigo
+  saida="$(cd "$REPO" && python3 -B scripts/manifesto_imagens.py --saida "$destino" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || grep -q 'ERRO' <<<"$saida"; then
+    pare "manifesto com erro (código $codigo)"
+    return 1
+  fi
+  nota "manifesto: $(basename "$destino")"
+
+  etapa "Versão do Sysbench (docker run --version, emenda 1b)"
+  CAPTURA="$(ls -t "$LOGS"/ambiente_"$BACKEND"_*.txt 2>/dev/null | head -n 1)"
+  if [[ ! -f "$CAPTURA" ]]; then pare "não achei a captura de $BACKEND em $LOGS"; return 1; fi
+  if ! grep -q 'Entrypoint=.*sysbench' "$CAPTURA"; then
+    pare "o Entrypoint da imagem não indica sysbench; não rodei o --version"
+    return 1
+  fi
+  saida="$(docker run --rm dockervmm-benchmark:1.0 --version 2>&1)"
+  codigo=$?
+  printf '\n== Sysbench --version (depois dos pilotos; %s) ==\n%s\n' "$(date --iso-8601=seconds)" "$saida" >>"$CAPTURA"
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || [[ "$saida" != sysbench* ]]; then
+    pare "versão do Sysbench não obtida (registrada como falha em $CAPTURA); não presuma 1.0.20"
+    return 1
+  fi
+  nota "$saida (anexado a $(basename "$CAPTURA"))"
+}
+
+principal() {
+  cd "$REPO" || { pare "não achei $REPO"; return 1; }
+  conferir_blocos || return 1
+  carregar_sorteio || return 1
+  ler_sessao "${1:-}" || return 1
+
+  etapa "Conferências antes de começar"
+  PROPOSTA="$(cat "$LOGS/proposta_${BACKEND}.txt" 2>/dev/null)"
+  if [[ -z "$PROPOSTA" || ! -f "$PROPOSTA" ]]; then
+    pare "não achei a proposta do BLOCO B para $BACKEND"
+    return 1
+  fi
+  if ! (cd "$(dirname "$PROPOSTA")" && sha256sum -c --quiet "$(basename "$PROPOSTA").sha256"); then
+    pare "o SHA-256 da proposta não confere: $PROPOSTA"
+    return 1
+  fi
+  printf 'Proposta: %s\n' "$PROPOSTA"
+  confirmar "O revisor aprovou a tabela DESTA proposta?" \
+    || { pare "sem o ok do revisor; nada foi feito"; return 1; }
+  confirmar "O Docker Desktop continua 'running' com $(nome_no_docker_desktop "$BACKEND") e o Resource Saver INATIVO?" \
+    || { pare "Docker Desktop não confirmado pela operadora"; return 1; }
+
+  checklist || return 1
+  aprovar || return 1
+  piloto_ctrl_c || return 1
+  piloto_launcher || return 1
+  if [[ "$BACKEND" == L-QEMU ]]; then
+    piloto_qemu || return 1
+  fi
+  manifesto_e_versao || return 1
+  concluido "feche tudo, faça o reboot (D18) e depois: bash ~/campanha_blocos/bloco_D.sh $K"
+}
+
+principal "$@"
+```
+
+## 8. BLOCO D — `bash ~/campanha_blocos/bloco_D.sh K` (ou `K continuacao`, ou `K extra X`)
+
+Depois do reboot, com o Docker Desktop aberto e "running". O bloco faz:
+
+1. checklist;
+2. captura só de leitura;
+3. `sleep 300`;
+4. preflight;
+5. worktree limpa;
+6. lança a sessão a partir de `~/campanha_logs`, com
+   `--niveis 1 2 4 --repeticoes 15 --semente S+K`, o `sessao_id`, a
+   sequência, a posição e a origem do sorteio;
+7. confere os primeiros 2 min (gate) e imprime o PID, o comando de parada e o
+   `tail` recomendado.
+
+O bloco recusa se a sessão K já foi lançada antes ou se o backend não tem
+calibração.
+
+OK se aparecer: `BLOCO D CONCLUÍDO` e `PID: …`. Não toque no notebook. No
+máximo, um `tail -n 5 <log>` a cada 15–20 min.
+SE FALHAR: siga o `PARE`.
+
+```bash
+#!/usr/bin/env bash
+# Campanha Sysbench (Linux) — BLOCO D: checklist, captura só de leitura, espera de 300 s, preflight e lançamento da sessão (ou continuação/extras).
+# Uso: bash ~/campanha_blocos/bloco_D.sh K   |   K continuacao   |   K extra X
+# Rode num terminal comum, com bash (não cole no terminal). Não edite:
+# o SHA256SUMS de ~/campanha_blocos confere este arquivo, que é idêntico ao
+# bloco do protocolo/roteiro_manual_campanha.md.
+BLOCO=D
+set -u
+
+REPO="$HOME/docker-vmm"
+LOGS="$HOME/campanha_logs"
+BLOCOS="$HOME/campanha_blocos"
+INICIO="$(date +%Y%m%d_%H%M%S)"
+ETAPA="início"
+RESUMO=()
+mkdir -p "$LOGS/prints"
+
+etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
+nota() { RESUMO+=("$*"); printf 'OK: %s\n' "$*"; }
+
+pare() {
+  local arquivo="$LOGS/PARE_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'PARE no BLOCO %s, etapa "%s" (%s)\n' "$BLOCO" "$ETAPA" "$(date '+%d/%m %H:%M:%S')"
+    printf 'Motivo: %s\n' "$*"
+    if ((${#RESUMO[@]})); then printf 'Já tinha passado:\n'; printf '  - %s\n' "${RESUMO[@]}"; fi
+  } | tee "$arquivo"
+  printf '\nCopie para o revisor a saída desde a etapa "%s" e o arquivo:\n  %s\n' "$ETAPA" "$arquivo"
+  printf 'Não rode este bloco de novo antes da resposta do revisor. Não mande sinais, não apague nada.\n'
+}
+
+concluido() {
+  local arquivo="$LOGS/resumo_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'BLOCO %s CONCLUÍDO (%s)\n' "$BLOCO" "$(date '+%d/%m %H:%M')"
+    printf -- '- %s\n' "${RESUMO[@]}"
+    printf 'Próximo: %s\n' "$*"
+  } >"$arquivo"
+  printf '\n==================================================\n'
+  cat "$arquivo"
+  printf '==================================================\n(resumo salvo em %s)\n' "$arquivo"
+}
+
+confirmar() {
+  local resposta
+  read -r -p "$1 [s/N] " resposta
+  [[ "$resposta" == s || "$resposta" == S ]]
+}
+
+conferir_blocos() {
+  etapa "Conferir os arquivos dos blocos (SHA256SUMS)"
+  if ! (cd "$BLOCOS" && sha256sum -c --quiet SHA256SUMS); then
+    pare "SHA256SUMS de $BLOCOS não confere: algum bloco foi alterado"
+    return 1
+  fi
+  printf 'blocos íntegros\n'
+}
+
+carregar_sorteio() {
+  local arquivo="$REPO/protocolo/sorteio_sessoes.json"
+  if ! (cd "$REPO/protocolo" && sha256sum -c --quiet sorteio_sessoes.json.sha256) >/dev/null 2>&1; then
+    pare "sorteio ausente ou SHA-256 divergente"
+    return 1
+  fi
+  S="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["semente"])' "$arquivo")"
+  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' "$arquivo")"
+  SHA_SORTEIO="$(sha256sum "$arquivo" | cut -d' ' -f1)"
+  if [[ "$S" != 20261206 || ( "$ORDEM" != ABBA && "$ORDEM" != BAAB ) ]]; then
+    pare "sorteio inesperado: S=$S ORDEM=$ORDEM"
+    return 1
+  fi
+}
+
+backend_sessao() {
+  case "${ORDEM:$(($1 - 1)):1}" in A) echo L-DVMM ;; B) echo L-QEMU ;; *) echo INVALIDO ;; esac
+}
+
+nome_no_docker_desktop() {
+  case "$1" in L-DVMM) echo "Docker VMM" ;; L-QEMU) echo "QEMU" ;; *) echo "?" ;; esac
+}
+
+ler_sessao() {
+  if [[ ! "${1:-}" =~ ^[1-4]$ ]]; then
+    pare "informe o número da sessão (1 a 4), por exemplo: bash $0 1"
+    return 1
+  fi
+  K="$1"
+  BACKEND="$(backend_sessao "$K")"
+  printf 'Sessão %s de %s: backend %s (%s no Docker Desktop); S=%s\n' \
+    "$K" "$ORDEM" "$BACKEND" "$(nome_no_docker_desktop "$BACKEND")" "$S"
+}
+
+worktree_limpa() {
+  [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
+}
+
+conferir_backend_processos() {
+  # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
+  local qemus n_qemu
+  qemus="$(pgrep -a qemu || true)"
+  n_qemu="$(printf '%s' "$qemus" | grep -c . || true)"
+  case "$BACKEND" in
+    L-DVMM) [[ "$n_qemu" -eq 0 ]] ;;
+    L-QEMU) [[ "$n_qemu" -eq 1 && "$qemus" == *qemu-system*docker-desktop* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+checklist() {
+  etapa "Checklist ($BACKEND)"
+  local falhas=() valor abertos
+  valor="$(cat /sys/class/power_supply/A*/online 2>/dev/null | head -n 1)"
+  [[ "$valor" == 1 ]] || falhas+=("carregador não está ligado (online=$valor)")
+  valor="$(powerprofilesctl get 2>/dev/null)"
+  [[ "$valor" == balanced ]] || falhas+=("perfil de energia '$valor' (esperado balanced)")
+  valor="$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null)"
+  [[ "$valor" == "'nothing'" ]] || falhas+=("suspensão automática na tomada = $valor (esperado 'nothing')")
+  if dpkg -l 2>/dev/null | grep -qi claude-desktop; then
+    falhas+=("claude-desktop aparece no dpkg -l (rode o BLOCO A)")
+  fi
+  if [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" == active ]]; then
+    printf 'vboxdrv ativo: vou parar com sudo (pode pedir a sua senha).\n'
+    sudo systemctl stop vboxdrv.service || true
+  fi
+  [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" != active ]] || falhas+=("vboxdrv continua ativo")
+  if lsmod | grep -qE '^vbox'; then
+    falhas+=("módulo vbox carregado: $(lsmod | grep -E '^vbox' | cut -d' ' -f1 | tr '\n' ' ')")
+  fi
+  abertos="$(pgrep -a -x -i 'code|code-insiders|cursor|claude|claude-desktop|codex|copilot|firefox|firefox-bin|chrome|chromium|brave|discord|slack|virtualbox|virtualboxvm|vboxsvc|vboxheadless' || true)"
+  if [[ -n "$abertos" ]]; then
+    falhas+=("programas abertos: $(printf '%s\n' "$abertos" | awk '{print $2}' | sort -u | tr '\n' ' ')")
+  fi
+  worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
+  timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
+  conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  if ((${#falhas[@]})); then
+    printf 'FALHOU: %s\n' "${falhas[@]}"
+    pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
+    return 1
+  fi
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+}
+
+captura_leitura() {
+  etapa "Captura do ambiente, só leitura (emenda 1b)"
+  CAPTURA="$LOGS/ambiente_${BACKEND}_$(date +%Y%m%d_%H%M%S).txt"
+  {
+    printf 'capturado_em=%s backend_declarado=%s bloco=%s\n' "$(date --iso-8601=seconds)" "$BACKEND" "$BLOCO"
+    printf '\n== Python ==\n'; python3 --version
+    printf '\n== git ==\n'; git -C "$REPO" rev-parse HEAD
+    printf '\n== Docker version ==\n'; docker version
+    printf '\n== Docker info ==\n'
+    docker info | grep -E '^( Server Version| Operating System| Kernel Version| OSType| Architecture| CPUs| Total Memory):'
+    printf '\n== Kernel do host ==\n'; uname -a
+    printf '\n== Módulos KVM/VirtualBox ==\n'; lsmod | grep -E 'kvm|vbox' || printf 'nenhum\n'
+    printf '\n== Perfil de energia ==\n'; powerprofilesctl get
+    printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
+    printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
+    printf '\n== Imagem ==\n'
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+  } >"$CAPTURA" 2>&1
+  grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
+  if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
+     || ! grep -q 'CPUs: 4$' "$CAPTURA" || ! grep -q '^Id=sha256:' "$CAPTURA"; then
+    pare "captura incompleta (esperado Docker Desktop, CPUs: 4 e a imagem); arquivo: $CAPTURA"
+    return 1
+  fi
+  nota "captura só de leitura: $CAPTURA"
+}
+
+espera_assentamento() {
+  etapa "Espera de assentamento de 300 s (emenda 1a)"
+  printf 'NÃO toque no notebook até o preflight começar.\n'
+  local restante=300
+  while ((restante > 0)); do
+    printf '  faltam %3d s (%s)\n' "$restante" "$(date +%H:%M:%S)"
+    sleep 60
+    restante=$((restante - 60))
+  done
+  nota "espera de assentamento de 300 s cumprida ($(date +%H:%M))"
+}
+
+preflight() {
+  etapa "Preflight oficial"
+  mkdir -p "$REPO/dados/preflight"
+  local destino="$REPO/dados/preflight/preflight_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
+  local saida codigo
+  saida="$(cd "$REPO" && python3 -B scripts/preflight_ambiente.py --modo oficial \
+    --resource-saver inativo --saida "$destino" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || ! grep -q '^Resultado: PASS$' <<<"$saida"; then
+    pare "preflight sem PASS (código $codigo); relatório: $destino"
+    return 1
+  fi
+  nota "preflight oficial PASS: $(basename "$destino")"
+}
+
+lancar() {
+  # Uso: lancar ROTULO argumentos-do-launcher...  (sempre a partir de $LOGS)
+  local rotulo="$1" saida
+  shift
+  if ! saida="$(cd "$LOGS" && "$REPO/scripts/lancar_sessao.sh" "$@" 2>&1)"; then
+    printf '%s\n' "$saida"
+    pare "o launcher recusou o comando"
+    return 1
+  fi
+  LANCAMENTO="$LOGS/${rotulo}_$(date +%Y%m%d_%H%M%S)_lancamento.txt"
+  printf '%s\n' "$saida" | tee "$LANCAMENTO"
+  PID_ATUAL="$(sed -n 's/^PID: //p' <<<"$saida")"
+  LOG_ATUAL="$(sed -n 's/^Acompanhar: tail -f //p' <<<"$saida")"
+  if [[ ! "$PID_ATUAL" =~ ^[0-9]+$ || -z "$LOG_ATUAL" ]]; then
+    pare "não consegui ler o PID e o log na saída do launcher"
+    return 1
+  fi
+}
+
+esperar_fim() {
+  # Uso: esperar_fim PID LIMITE_EM_SEGUNDOS. Só espera; nunca manda sinal.
+  local pid="$1" limite="$2" decorrido=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((decorrido >= limite)); then return 1; fi
+    sleep 30
+    decorrido=$((decorrido + 30))
+    if ((decorrido % 600 == 0)); then printf '  ainda rodando (%d min)\n' $((decorrido / 60)); fi
+  done
+}
+
+contar_recursos() {
+  # Imprime "containers volumes redes" com o rótulo dvmm.rodada.
+  local tipo saida contagens=()
+  for tipo in "ps -aq" "volume ls -q" "network ls -q"; do
+    # shellcheck disable=SC2086
+    saida="$(docker $tipo --filter label=dvmm.rodada 2>&1)" || { printf 'ERRO'; return 1; }
+    contagens+=("$(printf '%s' "$saida" | grep -c . || true)")
+  done
+  printf '%s %s %s' "${contagens[@]}"
+}
+
+pasta_da_sessao() {
+  # Imprime a pasta oficial cujo sessao_id é $1 (só se houver exatamente uma).
+  python3 - "$REPO/dados/oficial/testes_basicos" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+base, alvo = Path(sys.argv[1]), sys.argv[2]
+achadas = []
+for conf in sorted(base.glob("*/configuracao_usada.json")) if base.is_dir() else []:
+    try:
+        d = json.loads(conf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if (d.get("sessao") or {}).get("sessao_id") == alvo:
+        achadas.append(conf.parent)
+if len(achadas) == 1:
+    print(achadas[0])
+sys.exit(0 if len(achadas) == 1 else 1)
+PY
+}
+
+ultima_posicao_do_backend() {
+  local i ultima=0
+  for i in 1 2 3 4; do [[ "$(backend_sessao "$i")" == "$1" ]] && ultima="$i"; done
+  printf '%s' "$ultima"
+}
+
 blocos_restantes() {
-  # Uso: blocos_restantes PASTA_DA_SESSAO_INTERROMPIDA  (imprime o número no fim)
+  # Regra aprovada (D21b): o último bloco iniciado só conta como concluído se
+  # as 3 rodadas dele forem válidas; restantes = 15 - concluídos.
   python3 -B - "$1" <<'PY'
 import json, re, sys
 from pathlib import Path
@@ -201,511 +1400,615 @@ print(f"último bloco iniciado: {ultimo}; rodadas nele: {len(blocos.get(ultimo, 
 print(15 - concluidos)
 PY
 }
+
+preparar_modo() {
+  # Define ROTULO, SESSAO_ID, REPETICOES, SEMENTE, ORIGEM conforme o modo.
+  MODO="${1:-sessao}"
+  case "$MODO" in
+    sessao)
+      if compgen -G "$LOGS/sessao-${K}_*_lancamento.txt" >/dev/null; then
+        pare "a sessão $K já foi lançada antes; não relance (D21: só continuação ou extras)"
+        return 1
+      fi
+      ROTULO="sessao-$K"; SESSAO_ID="sessao-$K"; REPETICOES=15; SEMENTE=$((S + K))
+      ORIGEM="protocolo/sorteio_sessoes.json SHA256=$SHA_SORTEIO"
+      ;;
+    continuacao)
+      local pasta kc
+      if ! compgen -G "$LOGS/sessao-${K}_*_lancamento.txt" >/dev/null; then
+        pare "não há lançamento da sessão $K para continuar"
+        return 1
+      fi
+      if compgen -G "$LOGS/continuacao-*-sessao-${K}_*_lancamento.txt" >/dev/null; then
+        pare "a sessão $K já teve uma continuação; não lance outra (avise o revisor)"
+        return 1
+      fi
+      if ! pasta="$(pasta_da_sessao "sessao-$K")"; then
+        pare "não achei uma única pasta oficial com sessao_id sessao-$K"
+        return 1
+      fi
+      REPETICOES="$(blocos_restantes "$pasta")"
+      if [[ ! "$REPETICOES" =~ ^[0-9]+$ ]] || ((REPETICOES < 1 || REPETICOES > 15)); then
+        pare "blocos restantes fora de 1-15: $REPETICOES"
+        return 1
+      fi
+      kc=$(( $(compgen -G "$LOGS/continuacao-*_lancamento.txt" | wc -l) + 1 ))
+      ROTULO="continuacao-${kc}-sessao-$K"; SESSAO_ID="sessao-$K-continuacao-$kc"
+      SEMENTE=$((S + 10 + kc))
+      ORIGEM="protocolo/sorteio_sessoes.json SHA256=$SHA_SORTEIO; continuação D21b de $pasta"
+      ;;
+    extra)
+      local x="${2:-}" ke feitos
+      if [[ ! "$x" =~ ^[1-3]$ ]]; then pare "uso: bash $0 $K extra X (X = 1 a 3 blocos)"; return 1; fi
+      if [[ "$(ultima_posicao_do_backend "$BACKEND")" != "$K" ]]; then
+        pare "extras só na última sessão de $BACKEND (posição $(ultima_posicao_do_backend "$BACKEND"))"
+        return 1
+      fi
+      feitos="$(awk '{s += $1} END {print s + 0}' "$LOGS/extras_${BACKEND}.txt" 2>/dev/null || echo 0)"
+      if ((feitos + x > 3)); then
+        pare "passaria de 3 blocos extras em $BACKEND (já feitos: $feitos); limite D21c"
+        return 1
+      fi
+      ke=$(( $(compgen -G "$LOGS/extra-*_lancamento.txt" | wc -l) + 1 ))
+      ROTULO="extra-${BACKEND}-$ke"; SESSAO_ID="extra-$BACKEND-$ke"; REPETICOES="$x"
+      SEMENTE=$((S + 20 + ke))
+      ORIGEM="protocolo/sorteio_sessoes.json SHA256=$SHA_SORTEIO; blocos extras D21c"
+      ;;
+    *)
+      pare "modo desconhecido '$MODO' (use: K, K continuacao ou K extra X)"
+      return 1
+      ;;
+  esac
+  printf 'Modo %s: sessao_id=%s, %s blocos (%s rodadas), semente %s\n' \
+    "$MODO" "$SESSAO_ID" "$REPETICOES" "$((REPETICOES * 3))" "$SEMENTE"
+  if [[ "$MODO" != sessao ]]; then
+    confirmar "O revisor autorizou esta $MODO?" || { pare "sem autorização do revisor"; return 1; }
+  fi
+}
+
+principal() {
+  cd "$REPO" || { pare "não achei $REPO"; return 1; }
+  conferir_blocos || return 1
+  carregar_sorteio || return 1
+  ler_sessao "${1:-}" || return 1
+
+  etapa "Conferências antes de começar"
+  preparar_modo "${2:-sessao}" "${3:-}" || return 1
+  if [[ ! -f "$REPO/config/limiares_${BACKEND}.json" ]]; then
+    pare "$BACKEND não tem calibração aprovada (rode os BLOCOS B e C antes)"
+    return 1
+  fi
+  confirmar "Reboot feito, Docker Desktop 'running' com $(nome_no_docker_desktop "$BACKEND") selecionado?" \
+    || { pare "Docker Desktop não confirmado pela operadora"; return 1; }
+  confirmar "Carregador ligado, tampa ABERTA, Resource Saver INATIVO e print salvo em $LOGS/prints?" \
+    || { pare "condições manuais não confirmadas"; return 1; }
+  nota "$SESSAO_ID ($ORDEM, posição $K): $BACKEND, $REPETICOES blocos, semente $SEMENTE"
+
+  checklist || return 1
+  captura_leitura || return 1
+  espera_assentamento || return 1
+  preflight || return 1
+
+  etapa "Lançar $SESSAO_ID"
+  if ! worktree_limpa; then pare "worktree suja antes do lançamento"; return 1; fi
+  lancar "$ROTULO" --backend "$BACKEND" --categoria oficial --resource-saver inativo \
+    --sessao-id "$SESSAO_ID" --sequencia "$ORDEM" --posicao-sessao "$K" \
+    --origem-sorteio "$ORIGEM" --niveis 1 2 4 --repeticoes "$REPETICOES" \
+    --semente "$SEMENTE" || return 1
+  if [[ "$MODO" == extra ]]; then printf '%s\n' "$REPETICOES" >>"$LOGS/extras_${BACKEND}.txt"; fi
+  printf 'K=%s\nMODO=%s\nROTULO=%s\nSESSAO_ID=%s\nBACKEND=%s\nREPETICOES=%s\nSEMENTE=%s\nPID=%s\nLOG=%s\nLANCAMENTO=%s\n' \
+    "$K" "$MODO" "$ROTULO" "$SESSAO_ID" "$BACKEND" "$REPETICOES" "$SEMENTE" \
+    "$PID_ATUAL" "$LOG_ATUAL" "$LANCAMENTO" >"$LOGS/ultimo_lancamento.txt"
+  nota "lançada: PID $PID_ATUAL; log $LOG_ATUAL"
+
+  etapa "Conferência dos primeiros 2 min (baseline de sessão e gate)"
+  sleep 120
+  tail -n 5 "$LOG_ATUAL"
+  if ! kill -0 "$PID_ATUAL" 2>/dev/null || grep -qE 'Sessão oficial bloqueada|^ERRO' "$LOG_ATUAL"; then
+    pare "a sessão parou nos primeiros 2 min (gate, preflight ou erro); veja $LOG_ATUAL"
+    return 1
+  fi
+  nota "passou do baseline de sessão; rodando ($(date +%H:%M))"
+
+  printf '\nPID: %s\n' "$PID_ATUAL"
+  printf 'Parar só se precisar: UM único  kill -INT -- -%s  e esperar (D23). Nunca um segundo sinal.\n' "$PID_ATUAL"
+  printf 'Acompanhar no máximo a cada 15-20 min:  tail -n 5 %s\n' "$LOG_ATUAL"
+  printf 'Fim previsto [ESTIMATIVA]: ~%s min a partir do lançamento.\n' "$((REPETICOES * 7 + 5))"
+  concluido "não toque no notebook; quando o processo terminar: bash ~/campanha_blocos/bloco_E.sh $K"
+}
+
+principal "$@"
 ```
 
-OK se aparecer: `S=20261206 ORDEM=ABBA` (ou `BAAB`) e os backends das 4
-sessões.
-SE FALHAR: `PARE: sorteio ausente…` antes do passo 1 é esperado; depois dele,
-pare e avise o revisor.
+## 9. BLOCO E — `bash ~/campanha_blocos/bloco_E.sh K`
 
-Na mesma janela, defina o backend que está selecionado agora:
+Quando a sessão terminar. O bloco:
 
-```bash
-read -r -p "Backend selecionado no Docker Desktop (L-DVMM/L-QEMU): " BACKEND
-case "$BACKEND" in
-  L-DVMM|L-QEMU) printf 'BACKEND=%s\n' "$BACKEND" ;;
-  *) printf 'PARE: backend inválido; rode este bloco de novo.\n'; BACKEND="" ;;
-esac
-```
+1. lê `~/campanha_logs/ultimo_lancamento.txt` e recusa se o processo ainda
+   roda;
+2. acha a pasta pelo `sessao_id`;
+3. confere o `resultado_sessao.json`, o número de rodadas e o `SHA256SUMS`;
+4. conta as válidas (`valida: true` **e** verificador independente OK) e
+   imprime a tabela backend × N com o alerta de 10%;
+5. confere que não sobraram containers, volumes ou redes `dvmm` e que a
+   worktree está limpa;
+6. diz o próximo bloco: D da sessão seguinte, troca de backend com B, C e D,
+   continuação (D21b) ou extras (D21c).
 
-## 3. Reboot limpo e checklist (D18) — [ESTIMATIVA] 10 min
-
-Faça isto antes de **cada** K=8 e de **cada** sessão oficial (inclusive
-continuação e extras).
-
-1. Se for trocar de backend, troque no Docker Desktop **antes** do reboot
-   (como no passo 1b).
-2. Feche VS Code, Claude Code, Copilot, Codex, navegador, Discord e Claude
-   Desktop. Reboot.
-3. Depois do login, abra **um** terminal, espere o Docker Desktop **terminar**
-   de subir e rode o bloco 2 (variáveis e `BACKEND`). Se o checklist rodar cedo
-   demais, o processo `qemu` do L-QEMU pode ainda não existir: espere e repita.
-4. Checklist:
+OK se aparecer: `BLOCO E CONCLUÍDO` com o próximo passo.
+SE FALHAR: siga o `PARE`. Se aparecer `ACIMA DE 10%`, pare (D21e).
 
 ```bash
-printf 'AC online: '; cat /sys/class/power_supply/A*/online 2>/dev/null || printf 'indisponível\n'
-printf 'Perfil: '; powerprofilesctl get
-printf 'Suspensão automática na tomada: '; gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type
-printf 'vboxdrv: '; systemctl is-active vboxdrv.service
-lsmod | grep -E '^vbox' || printf 'nenhum módulo vbox carregado\n'
-printf 'Claude Desktop instalado: '; dpkg -l | grep -i claude-desktop | grep '^ii' || printf 'não\n'
-printf -- '--- processos qemu:\n'; pgrep -a qemu || printf 'nenhum\n'
-printf -- '--- editores/agentes/VirtualBox:\n'; pgrep -a -f 'code|claude|codex|copilot|VBox' || printf 'nenhum\n'
-printf 'git status (deve ser 0): '; git -C "$REPO" status --porcelain --untracked-files=normal | wc -l
-printf -- '--- backend esperado: %s\n' "${BACKEND:-VAZIO}"
-qemus="$(pgrep -a qemu || true)"
-n_qemu="$(printf '%s' "$qemus" | grep -c . || true)"
-case "$BACKEND" in
-  L-DVMM) if [[ "$n_qemu" -eq 0 ]]; then printf 'BACKEND OK: nenhum qemu (L-DVMM)\n'; else printf 'PARE: há %s processo(s) qemu, mas o BACKEND é L-DVMM\n' "$n_qemu"; fi ;;
-  L-QEMU) if [[ "$n_qemu" -eq 1 && "$qemus" == *qemu-system*docker-desktop* ]]; then printf 'BACKEND OK: um qemu do Docker Desktop (L-QEMU)\n'; else printf 'PARE: esperado exatamente 1 qemu do Docker Desktop; há %s\n' "$n_qemu"; fi ;;
-  *) printf 'PARE: BACKEND vazio; rode o bloco 2 de novo\n' ;;
-esac
-```
+#!/usr/bin/env bash
+# Campanha Sysbench (Linux) — BLOCO E: verificação pós-sessão (SHA256SUMS, verificador independente, válidas) e próximo bloco.
+# Uso: bash ~/campanha_blocos/bloco_E.sh K        (mesmo K do BLOCO D)
+# Rode num terminal comum, com bash (não cole no terminal). Não edite:
+# o SHA256SUMS de ~/campanha_blocos confere este arquivo, que é idêntico ao
+# bloco do protocolo/roteiro_manual_campanha.md.
+BLOCO=E
+set -u
 
-OK se aparecer:
-- `1`, `balanced`, `'nothing'`, `inactive` (ou `unknown`) e
-  `nenhum módulo vbox carregado`;
-- `Claude Desktop instalado: não` (**obrigatório**; uma linha `rc` no
-  `dpkg -l`, só com configuração restante, não conta como instalado);
-- em L-DVMM, `nenhum` processo qemu; em L-QEMU, **uma** linha
-  `/usr/bin/qemu-system-x86_64 … -m 4084 -smp 4 -kernel /opt/docker-desktop/…`
-  e nenhuma outra;
-- nenhum editor/agente; `git status (deve ser 0): 0`;
-- `BACKEND OK: …` coerente com o backend selecionado. Além disso, o
-  orquestrador confere o backend de novo e recusa a execução se ele não bater
-  com o `--backend` (D15).
+REPO="$HOME/docker-vmm"
+LOGS="$HOME/campanha_logs"
+BLOCOS="$HOME/campanha_blocos"
+INICIO="$(date +%Y%m%d_%H%M%S)"
+ETAPA="início"
+RESUMO=()
+mkdir -p "$LOGS/prints"
 
-SE FALHAR: `vboxdrv` ativo → rode você mesma `sudo systemctl stop vboxdrv.service`
-e repita. Suspensão → Configurações → Energia, desligar a suspensão automática
-na tomada. Claude Desktop instalado → desinstale, faça um reboot e repita. Um
-segundo processo qemu ou qualquer outro item → pare. `PARE` na conferência do
-backend → confira no Docker Desktop qual backend está selecionado; se estava
-errado, troque, faça um novo reboot e repita o passo 3 inteiro. Se o Docker
-Desktop ainda estava subindo, espere e rode o checklist de novo.
+etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
+nota() { RESUMO+=("$*"); printf 'OK: %s\n' "$*"; }
 
-5. Confira à mão: carregador ligado, tampa **aberta**, Resource Saver
-   **inativo**. Tire o print e salve em `~/campanha_logs/prints/` com backend e
-   horário no nome.
-6. Rode o preflight (passo 5).
+pare() {
+  local arquivo="$LOGS/PARE_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'PARE no BLOCO %s, etapa "%s" (%s)\n' "$BLOCO" "$ETAPA" "$(date '+%d/%m %H:%M:%S')"
+    printf 'Motivo: %s\n' "$*"
+    if ((${#RESUMO[@]})); then printf 'Já tinha passado:\n'; printf '  - %s\n' "${RESUMO[@]}"; fi
+  } | tee "$arquivo"
+  printf '\nCopie para o revisor a saída desde a etapa "%s" e o arquivo:\n  %s\n' "$ETAPA" "$arquivo"
+  printf 'Não rode este bloco de novo antes da resposta do revisor. Não mande sinais, não apague nada.\n'
+}
 
-## 4. Captura do ambiente — [ESTIMATIVA] 2 min
+concluido() {
+  local arquivo="$LOGS/resumo_bloco_${BLOCO}_${INICIO}.txt"
+  {
+    printf 'BLOCO %s CONCLUÍDO (%s)\n' "$BLOCO" "$(date '+%d/%m %H:%M')"
+    printf -- '- %s\n' "${RESUMO[@]}"
+    printf 'Próximo: %s\n' "$*"
+  } >"$arquivo"
+  printf '\n==================================================\n'
+  cat "$arquivo"
+  printf '==================================================\n(resumo salvo em %s)\n' "$arquivo"
+}
 
-Na primeira preparação de cada backend e a cada troca. Só leitura do Docker.
-Fica fora do repositório.
+confirmar() {
+  local resposta
+  read -r -p "$1 [s/N] " resposta
+  [[ "$resposta" == s || "$resposta" == S ]]
+}
 
-```bash
-ARQUIVO_AMBIENTE="$LOGS/ambiente_${BACKEND}_$(date +%Y%m%d_%H%M%S).txt"
-{
-  printf 'capturado_em=%s backend_declarado=%s\n' "$(date --iso-8601=seconds)" "$BACKEND"
-  printf '\n== Python ==\n'; python3 --version
-  printf '\n== git ==\n'; git -C "$REPO" rev-parse HEAD
-  printf '\n== Docker version ==\n'; docker version
-  printf '\n== Docker info ==\n'
-  docker info | grep -E '^( Server Version| Operating System| Kernel Version| OSType| Architecture| CPUs| Total Memory):'
-  printf '\n== Kernel do host ==\n'; uname -a
-  printf '\n== Módulos KVM/VirtualBox ==\n'; lsmod | grep -E 'kvm|vbox' || printf 'nenhum\n'
-  printf '\n== Perfil de energia ==\n'; powerprofilesctl get
-  printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
-  printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
-  printf '\n== Imagem ==\n'
-  docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
-} >"$ARQUIVO_AMBIENTE" 2>&1
-grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$ARQUIVO_AMBIENTE"
-printf 'Registro: %s\n' "$ARQUIVO_AMBIENTE"
-```
+conferir_blocos() {
+  etapa "Conferir os arquivos dos blocos (SHA256SUMS)"
+  if ! (cd "$BLOCOS" && sha256sum -c --quiet SHA256SUMS); then
+    pare "SHA256SUMS de $BLOCOS não confere: algum bloco foi alterado"
+    return 1
+  fi
+  printf 'blocos íntegros\n'
+}
 
-OK se aparecer: `Operating System: Docker Desktop`, `CPUs: 4` e a linha da
-imagem.
-SE FALHAR: preserve o arquivo e pare.
+carregar_sorteio() {
+  local arquivo="$REPO/protocolo/sorteio_sessoes.json"
+  if ! (cd "$REPO/protocolo" && sha256sum -c --quiet sorteio_sessoes.json.sha256) >/dev/null 2>&1; then
+    pare "sorteio ausente ou SHA-256 divergente"
+    return 1
+  fi
+  S="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["semente"])' "$arquivo")"
+  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' "$arquivo")"
+  SHA_SORTEIO="$(sha256sum "$arquivo" | cut -d' ' -f1)"
+  if [[ "$S" != 20261206 || ( "$ORDEM" != ABBA && "$ORDEM" != BAAB ) ]]; then
+    pare "sorteio inesperado: S=$S ORDEM=$ORDEM"
+    return 1
+  fi
+}
 
-Versão do Sysbench (só se a linha `Entrypoint` indicar `sysbench`):
+backend_sessao() {
+  case "${ORDEM:$(($1 - 1)):1}" in A) echo L-DVMM ;; B) echo L-QEMU ;; *) echo INVALIDO ;; esac
+}
 
-```bash
-docker run --rm dockervmm-benchmark:1.0 --version >>"$ARQUIVO_AMBIENTE" 2>&1
-tail -n 2 "$ARQUIVO_AMBIENTE"
-```
+nome_no_docker_desktop() {
+  case "$1" in L-DVMM) echo "Docker VMM" ;; L-QEMU) echo "QEMU" ;; *) echo "?" ;; esac
+}
 
-OK se aparecer: `sysbench 1.0.x`. SE FALHAR: registre que a versão não foi
-obtida; não presuma 1.0.20.
+ler_sessao() {
+  if [[ ! "${1:-}" =~ ^[1-4]$ ]]; then
+    pare "informe o número da sessão (1 a 4), por exemplo: bash $0 1"
+    return 1
+  fi
+  K="$1"
+  BACKEND="$(backend_sessao "$K")"
+  printf 'Sessão %s de %s: backend %s (%s no Docker Desktop); S=%s\n' \
+    "$K" "$ORDEM" "$BACKEND" "$(nome_no_docker_desktop "$BACKEND")" "$S"
+}
 
-## 5. Preflight oficial — [ESTIMATIVA] 1 min
+worktree_limpa() {
+  [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]
+}
 
-```bash
-cd "$REPO"
-mkdir -p dados/preflight
-python3 -B scripts/preflight_ambiente.py --modo oficial --resource-saver inativo \
-  --saida "dados/preflight/preflight_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
-```
+conferir_backend_processos() {
+  # L-DVMM: nenhum processo qemu. L-QEMU: exatamente um, o do Docker Desktop.
+  local qemus n_qemu
+  qemus="$(pgrep -a qemu || true)"
+  n_qemu="$(printf '%s' "$qemus" | grep -c . || true)"
+  case "$BACKEND" in
+    L-DVMM) [[ "$n_qemu" -eq 0 ]] ;;
+    L-QEMU) [[ "$n_qemu" -eq 1 && "$qemus" == *qemu-system*docker-desktop* ]] ;;
+    *) return 1 ;;
+  esac
+}
 
-OK se aparecer: `Resultado: PASS`.
-SE FALHAR: `FAIL` = pare, corrija o item apontado e rode de novo. O JSON do
-FAIL fica em `dados/`.
+checklist() {
+  etapa "Checklist ($BACKEND)"
+  local falhas=() valor abertos
+  valor="$(cat /sys/class/power_supply/A*/online 2>/dev/null | head -n 1)"
+  [[ "$valor" == 1 ]] || falhas+=("carregador não está ligado (online=$valor)")
+  valor="$(powerprofilesctl get 2>/dev/null)"
+  [[ "$valor" == balanced ]] || falhas+=("perfil de energia '$valor' (esperado balanced)")
+  valor="$(gsettings get org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 2>/dev/null)"
+  [[ "$valor" == "'nothing'" ]] || falhas+=("suspensão automática na tomada = $valor (esperado 'nothing')")
+  if dpkg -l 2>/dev/null | grep -qi claude-desktop; then
+    falhas+=("claude-desktop aparece no dpkg -l (rode o BLOCO A)")
+  fi
+  if [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" == active ]]; then
+    printf 'vboxdrv ativo: vou parar com sudo (pode pedir a sua senha).\n'
+    sudo systemctl stop vboxdrv.service || true
+  fi
+  [[ "$(systemctl is-active vboxdrv.service 2>/dev/null)" != active ]] || falhas+=("vboxdrv continua ativo")
+  if lsmod | grep -qE '^vbox'; then
+    falhas+=("módulo vbox carregado: $(lsmod | grep -E '^vbox' | cut -d' ' -f1 | tr '\n' ' ')")
+  fi
+  abertos="$(pgrep -a -x -i 'code|code-insiders|cursor|claude|claude-desktop|codex|copilot|firefox|firefox-bin|chrome|chromium|brave|discord|slack|virtualbox|virtualboxvm|vboxsvc|vboxheadless' || true)"
+  if [[ -n "$abertos" ]]; then
+    falhas+=("programas abertos: $(printf '%s\n' "$abertos" | awk '{print $2}' | sort -u | tr '\n' ' ')")
+  fi
+  worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
+  timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
+  conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  if ((${#falhas[@]})); then
+    printf 'FALHOU: %s\n' "${falhas[@]}"
+    pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
+    return 1
+  fi
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+}
 
-## 6. K=8, proposta, tabela e aprovação — [ESTIMATIVA] 10–12 min + 10 min de revisão
+captura_leitura() {
+  etapa "Captura do ambiente, só leitura (emenda 1b)"
+  CAPTURA="$LOGS/ambiente_${BACKEND}_$(date +%Y%m%d_%H%M%S).txt"
+  {
+    printf 'capturado_em=%s backend_declarado=%s bloco=%s\n' "$(date --iso-8601=seconds)" "$BACKEND" "$BLOCO"
+    printf '\n== Python ==\n'; python3 --version
+    printf '\n== git ==\n'; git -C "$REPO" rev-parse HEAD
+    printf '\n== Docker version ==\n'; docker version
+    printf '\n== Docker info ==\n'
+    docker info | grep -E '^( Server Version| Operating System| Kernel Version| OSType| Architecture| CPUs| Total Memory):'
+    printf '\n== Kernel do host ==\n'; uname -a
+    printf '\n== Módulos KVM/VirtualBox ==\n'; lsmod | grep -E 'kvm|vbox' || printf 'nenhum\n'
+    printf '\n== Perfil de energia ==\n'; powerprofilesctl get
+    printf '\n== Governors ==\n'; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2>/dev/null | sort | uniq -c
+    printf '\n== intel_pstate no_turbo ==\n'; cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || printf 'indisponível\n'
+    printf '\n== Imagem ==\n'
+    docker image inspect --format 'Id={{.Id}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' dockervmm-benchmark:1.0
+  } >"$CAPTURA" 2>&1
+  grep -E 'Server Version|Operating System|CPUs|Entrypoint' "$CAPTURA"
+  if ! grep -q 'Operating System: Docker Desktop' "$CAPTURA" \
+     || ! grep -q 'CPUs: 4$' "$CAPTURA" || ! grep -q '^Id=sha256:' "$CAPTURA"; then
+    pare "captura incompleta (esperado Docker Desktop, CPUs: 4 e a imagem); arquivo: $CAPTURA"
+    return 1
+  fi
+  nota "captura só de leitura: $CAPTURA"
+}
 
-Só na **primeira** preparação de cada backend, logo depois do reboot,
-checklist e preflight (D18).
+espera_assentamento() {
+  etapa "Espera de assentamento de 300 s (emenda 1a)"
+  printf 'NÃO toque no notebook até o preflight começar.\n'
+  local restante=300
+  while ((restante > 0)); do
+    printf '  faltam %3d s (%s)\n' "$restante" "$(date +%H:%M:%S)"
+    sleep 60
+    restante=$((restante - 60))
+  done
+  nota "espera de assentamento de 300 s cumprida ($(date +%H:%M))"
+}
 
-```bash
-if [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]; then
-  lancar_registrado "k8_${BACKEND}" --backend "$BACKEND" --categoria piloto \
-    --resource-saver inativo --somente-baseline 8
-else
-  printf 'PARE: worktree suja.\n'
-fi
-```
+preflight() {
+  etapa "Preflight oficial"
+  mkdir -p "$REPO/dados/preflight"
+  local destino="$REPO/dados/preflight/preflight_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
+  local saida codigo
+  saida="$(cd "$REPO" && python3 -B scripts/preflight_ambiente.py --modo oficial \
+    --resource-saver inativo --saida "$destino" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida"
+  if ((codigo != 0)) || ! grep -q '^Resultado: PASS$' <<<"$saida"; then
+    pare "preflight sem PASS (código $codigo); relatório: $destino"
+    return 1
+  fi
+  nota "preflight oficial PASS: $(basename "$destino")"
+}
 
-Espere sem mexer (Ctrl+C aqui só interrompe a espera, não o K=8):
+lancar() {
+  # Uso: lancar ROTULO argumentos-do-launcher...  (sempre a partir de $LOGS)
+  local rotulo="$1" saida
+  shift
+  if ! saida="$(cd "$LOGS" && "$REPO/scripts/lancar_sessao.sh" "$@" 2>&1)"; then
+    printf '%s\n' "$saida"
+    pare "o launcher recusou o comando"
+    return 1
+  fi
+  LANCAMENTO="$LOGS/${rotulo}_$(date +%Y%m%d_%H%M%S)_lancamento.txt"
+  printf '%s\n' "$saida" | tee "$LANCAMENTO"
+  PID_ATUAL="$(sed -n 's/^PID: //p' <<<"$saida")"
+  LOG_ATUAL="$(sed -n 's/^Acompanhar: tail -f //p' <<<"$saida")"
+  if [[ ! "$PID_ATUAL" =~ ^[0-9]+$ || -z "$LOG_ATUAL" ]]; then
+    pare "não consegui ler o PID e o log na saída do launcher"
+    return 1
+  fi
+}
 
-```bash
-while ps -p "$PID_ATUAL" >/dev/null 2>&1; do sleep 60; done; date '+terminou %H:%M:%S'
-tail -n 5 "$LOG_ATUAL"
-PASTA_K8="$(sed -n 's/^Baselines coletados em: //p' "$LOG_ATUAL")"
-printf 'PASTA_K8=%s\n' "$PASTA_K8"
-```
+esperar_fim() {
+  # Uso: esperar_fim PID LIMITE_EM_SEGUNDOS. Só espera; nunca manda sinal.
+  local pid="$1" limite="$2" decorrido=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((decorrido >= limite)); then return 1; fi
+    sleep 30
+    decorrido=$((decorrido + 30))
+    if ((decorrido % 600 == 0)); then printf '  ainda rodando (%d min)\n' $((decorrido / 60)); fi
+  done
+}
 
-OK se aparecer: `Baselines coletados em: …/dados/piloto/calibracao/…` e
-`PASTA_K8` preenchida.
-SE FALHAR: não repita o K=8; preserve a pasta e o log e avise o revisor.
+contar_recursos() {
+  # Imprime "containers volumes redes" com o rótulo dvmm.rodada.
+  local tipo saida contagens=()
+  for tipo in "ps -aq" "volume ls -q" "network ls -q"; do
+    # shellcheck disable=SC2086
+    saida="$(docker $tipo --filter label=dvmm.rodada 2>&1)" || { printf 'ERRO'; return 1; }
+    contagens+=("$(printf '%s' "$saida" | grep -c . || true)")
+  done
+  printf '%s %s %s' "${contagens[@]}"
+}
 
-Proposta (só escreve em `config/propostas/`):
-
-```bash
-cd "$REPO"
-python3 -B scripts/calibrar_baseline.py --backend "$BACKEND" --diretorio "$PASTA_K8"
-read -r -p "Cole o caminho do JSON da proposta impressa: " PROPOSTA
-```
-
-Tabela para a revisão humana:
-
-```bash
-python3 - "$PROPOSTA" <<'PY'
+pasta_da_sessao() {
+  # Imprime a pasta oficial cujo sessao_id é $1 (só se houver exatamente uma).
+  python3 - "$REPO/dados/oficial/testes_basicos" "$1" <<'PY'
 import json, sys
 from pathlib import Path
-p = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-m, lim = p["metricas_por_baseline"], p["limiares_propostos"]
-campos = (
-    ("CPU total média (%)", "cpu_total_media_pct", "cpu_total_media_pct_max", "sup"),
-    ("Desvio CPU total (%)", "cpu_total_desvio_pct", "cpu_total_desvio_pct_max", "sup"),
-    ("CPU lógica mais ocupada (%)", "cpu_logica_max_media_pct", "cpu_logica_mais_ocupada_media_pct_max", "sup"),
-    ("RAM disponível mínima (KiB)", "ram_disponivel_min_kib", "ram_disponivel_min_kib", "inf"),
-    ("pswpin total (páginas)", "pswpin_total", "pswpin_max_paginas", "sup"),
-    ("pswpout total (páginas)", "pswpout_total", "pswpout_max_paginas", "sup"),
-)
-print(f"K={len(m)}")
-print("Métrica | mínimo | média | máximo | limite | folga")
-for nome, chave, campo, sentido in campos:
-    v = [item[chave] for item in m]
-    folga = lim[campo] - max(v) if sentido == "sup" else min(v) - lim[campo]
-    print(f"{nome} | {min(v):.3f} | {sum(v)/len(v):.3f} | {max(v):.3f} | {lim[campo]:.3f} | {folga:.3f}")
-print(f"LOO: {p['leave_one_out']['reprovadas']}/{p['leave_one_out']['total']} reprovadas")
+base, alvo = Path(sys.argv[1]), sys.argv[2]
+achadas = []
+for conf in sorted(base.glob("*/configuracao_usada.json")) if base.is_dir() else []:
+    try:
+        d = json.loads(conf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if (d.get("sessao") or {}).get("sessao_id") == alvo:
+        achadas.append(conf.parent)
+if len(achadas) == 1:
+    print(achadas[0])
+sys.exit(0 if len(achadas) == 1 else 1)
 PY
+}
+
+ultima_posicao_do_backend() {
+  local i ultima=0
+  for i in 1 2 3 4; do [[ "$(backend_sessao "$i")" == "$1" ]] && ultima="$i"; done
+  printf '%s' "$ultima"
+}
+
+contagem_validas() {
+  # Válida = valida:true no orquestrador E verificador independente OK (D21a).
+  # Lista as inválidas da sessão, a tabela backend x N de todas as sessões
+  # oficiais e, na última linha, "RESUMO <válidas N1> <N2> <N4> <alerta10> <inválidas na sessão>".
+  python3 -B - "$REPO" "$1" "$BACKEND" <<'PY'
+import json, sys
+from collections import Counter
+from pathlib import Path
+repo, pasta_alvo, backend_alvo = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, str(repo))
+from scripts.verificar_agregado_independente import FalhaVerificacao, RE_RODADA, verificar_rodada
+base = repo / "dados" / "oficial" / "testes_basicos"
+total, validas = Counter(), Counter()
+invalidas_alvo = 0
+for sessao in sorted(p for p in base.iterdir() if p.is_dir()):
+    try:
+        conf = json.loads((sessao / "configuracao_usada.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    backend = conf.get("backend_declarado")
+    sid = (conf.get("sessao") or {}).get("sessao_id")
+    for rodada in sorted(p for p in sessao.iterdir() if p.is_dir() and RE_RODADA.fullmatch(p.name)):
+        chave = (backend, int(RE_RODADA.fullmatch(rodada.name)["n"]))
+        total[chave] += 1
+        try:
+            res = json.loads((rodada / "resultado_rodada.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            res = {}
+        motivo = None
+        if res.get("valida") is not True:
+            motivo = f"orquestrador: status={res.get('status')} valida={res.get('valida')}"
+        else:
+            try:
+                verificar_rodada(rodada)
+            except FalhaVerificacao as erro:
+                motivo = f"verificador: {erro}"
+        if motivo:
+            if sessao.resolve() == pasta_alvo.resolve():
+                invalidas_alvo += 1
+                print(f"INVÁLIDA {sid} {rodada.name}: {motivo}")
+        else:
+            validas[chave] += 1
+print("backend | N | rodadas | válidas | inválidas | inválidas %")
+alerta = 0
+for chave in sorted(total, key=str):
+    inv = total[chave] - validas[chave]
+    pct = 100 * inv / total[chave]
+    marca = "  <-- ACIMA DE 10% (D21e)" if pct > 10 else ""
+    alerta |= pct > 10
+    print(f"{chave[0]} | {chave[1]} | {total[chave]} | {validas[chave]} | {inv} | {pct:.1f}{marca}")
+print("RESUMO", *(validas[(backend_alvo, n)] for n in (1, 2, 4)), int(alerta), invalidas_alvo)
+PY
+}
+
+proximo_passo() {
+  # Decide o próximo bloco depois de uma sessão completa e sem alerta de 10%.
+  local proxima=$((K + 1)) b_prox falta feitos v
+  if [[ "$(ultima_posicao_do_backend "$BACKEND")" == "$K" ]]; then
+    falta=0
+    for v in "$V1" "$V2" "$V4"; do ((30 - v > falta)) && falta=$((30 - v)); done
+    feitos="$(awk '{s += $1} END {print s + 0}' "$LOGS/extras_${BACKEND}.txt" 2>/dev/null || echo 0)"
+    if ((falta > 0)); then
+      if ((feitos + falta > 3)); then
+        PROXIMO="PARE: faltam $falta blocos em $BACKEND e só restam $((3 - feitos)) extras (D21c). Avise o revisor."
+        return 1
+      fi
+      PROXIMO="avise o revisor (faltam rodadas: N1=$V1 N2=$V2 N4=$V4 de 30). Com o ok: reboot e bash ~/campanha_blocos/bloco_D.sh $K extra $falta"
+      return 0
+    fi
+  fi
+  if ((K == 4)); then
+    PROXIMO="campanha Sysbench concluída. Avise o revisor (Fase 3: análise)."
+    return 0
+  fi
+  b_prox="$(backend_sessao "$proxima")"
+  if [[ "$b_prox" == "$BACKEND" ]]; then
+    PROXIMO="sessão $proxima no mesmo backend: reboot (D18) e bash ~/campanha_blocos/bloco_D.sh $proxima"
+  elif [[ -f "$REPO/config/limiares_${b_prox}.json" ]]; then
+    PROXIMO="troque o Docker Desktop para $(nome_no_docker_desktop "$b_prox") ANTES do reboot; reboot; bash ~/campanha_blocos/bloco_D.sh $proxima"
+  else
+    PROXIMO="troque o Docker Desktop para $(nome_no_docker_desktop "$b_prox") ANTES do reboot; reboot; bash ~/campanha_blocos/bloco_B.sh $proxima; revisor; bash ~/campanha_blocos/bloco_C.sh $proxima; reboot; bash ~/campanha_blocos/bloco_D.sh $proxima"
+  fi
+}
+
+principal() {
+  cd "$REPO" || { pare "não achei $REPO"; return 1; }
+  conferir_blocos || return 1
+  carregar_sorteio || return 1
+  ler_sessao "${1:-}" || return 1
+
+  etapa "Último lançamento"
+  local estado="$LOGS/ultimo_lancamento.txt" campo
+  if [[ ! -f "$estado" ]]; then pare "não achei $estado (o BLOCO D não lançou nada?)"; return 1; fi
+  for campo in K MODO SESSAO_ID REPETICOES PID LOG; do
+    printf -v "E_$campo" '%s' "$(sed -n "s/^$campo=//p" "$estado")"
+  done
+  printf 'sessao_id=%s modo=%s blocos=%s PID=%s\n' "$E_SESSAO_ID" "$E_MODO" "$E_REPETICOES" "$E_PID"
+  if [[ "$E_K" != "$K" ]]; then
+    pare "o último lançamento é da posição $E_K, não da $K"
+    return 1
+  fi
+  if kill -0 "$E_PID" 2>/dev/null; then
+    pare "a sessão ainda está rodando (PID $E_PID); espere terminar e rode o BLOCO E de novo"
+    return 1
+  fi
+  tail -n 4 "$E_LOG"
+
+  etapa "Pasta, resultado e integridade"
+  local pasta status_codigo rodadas esperado completa=1
+  if ! pasta="$(pasta_da_sessao "$E_SESSAO_ID")"; then
+    pare "não achei uma única pasta oficial com sessao_id $E_SESSAO_ID"
+    return 1
+  fi
+  printf 'Pasta: %s\n' "$pasta"
+  status_codigo="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("status"), d.get("codigo"))' "$pasta/resultado_sessao.json" 2>/dev/null)"
+  rodadas="$(find "$pasta" -maxdepth 1 -type d -name 'bloco*_pos*_N*' | wc -l)"
+  esperado=$((E_REPETICOES * 3))
+  printf 'resultado: %s; rodadas: %s de %s\n' "${status_codigo:-ausente}" "$rodadas" "$esperado"
+  if [[ "${status_codigo%% *}" != concluida* || "$rodadas" -ne "$esperado" ]]; then completa=0; fi
+  if [[ -f "$pasta/SHA256SUMS" ]]; then
+    if ! (cd "$pasta" && sha256sum -c --quiet SHA256SUMS); then
+      pare "SHA256SUMS da sessão com falha: $pasta"
+      return 1
+    fi
+    printf 'SHA256SUMS OK\n'
+  elif ((completa)); then
+    pare "sessão completa sem SHA256SUMS: $pasta"
+    return 1
+  fi
+
+  etapa "Rodadas válidas (orquestrador + verificador independente)"
+  local saida resumo alerta inval_sessao
+  if ! saida="$(contagem_validas "$pasta" 2>&1)"; then
+    printf '%s\n' "$saida"
+    pare "a contagem de válidas falhou"
+    return 1
+  fi
+  printf '%s\n' "$saida" | grep -v '^RESUMO '
+  resumo="$(printf '%s\n' "$saida" | sed -n 's/^RESUMO //p')"
+  read -r V1 V2 V4 alerta inval_sessao <<<"$resumo"
+  nota "$E_SESSAO_ID: ${status_codigo:-sem resultado}; $rodadas/$esperado rodadas; $inval_sessao inválida(s) nesta sessão"
+  nota "válidas acumuladas em $BACKEND: N1=$V1 N2=$V2 N4=$V4 (meta 30)"
+
+  etapa "Limpeza e worktree"
+  local recursos
+  recursos="$(contar_recursos)" || { pare "docker não respondeu"; return 1; }
+  if [[ "$recursos" != "0 0 0" ]]; then
+    pare "sobraram recursos dvmm (containers volumes redes = $recursos); não remova à mão"
+    return 1
+  fi
+  if ! worktree_limpa; then pare "worktree suja depois da sessão"; return 1; fi
+  nota "sem containers, volumes ou redes dvmm; worktree limpa"
+
+  etapa "Próximo passo"
+  if ((alerta)); then
+    pare "inválidas acima de 10% numa condição (D21e): pare e investigue com o revisor"
+    return 1
+  fi
+  if ((!completa)); then
+    if [[ "$E_MODO" == sessao ]]; then
+      PROXIMO="sessão incompleta: avise o revisor. Com o ok: reboot no mesmo backend e bash ~/campanha_blocos/bloco_D.sh $K continuacao"
+      nota "sessão incompleta: caso de continuação (D21b)"
+      concluido "$PROXIMO"
+      return 0
+    fi
+    pare "$E_MODO incompleta; não lance outra (avise o revisor)"
+    return 1
+  fi
+  if ! proximo_passo; then pare "$PROXIMO"; return 1; fi
+  concluido "$PROXIMO"
+}
+
+principal "$@"
 ```
-
-OK se aparecer: `K=8`, seis linhas sem valor ausente e `LOO: 0/8 reprovadas`.
-SE FALHAR: não aprove; cole a tabela para o revisor.
-
-Aprovação (decisão humana; exige worktree limpa):
-
-```bash
-read -r -p "Nome do aprovador responsável: " APROVADOR
-python3 -B scripts/aprovar_calibracao.py "$PROPOSTA" --backend "$BACKEND" --aprovador "$APROVADOR"
-git -C "$REPO" status --porcelain --untracked-files=normal | wc -l
-```
-
-OK se aparecer: `Calibração aprovada e salva em: …config/limiares_<BACKEND>.json`
-e `0`.
-SE FALHAR: se já existir calibração ativa, pare; não use `--substituir`.
-
-## 7. Pilotos de parada (D13, D23) — [ESTIMATIVA] 10 min
-
-### 7a. Ctrl+C real em primeiro plano
-
-Conte os recursos antes:
-
-```bash
-printf 'containers dvmm antes: '; docker ps -aq --filter label=dvmm.rodada | wc -l
-printf 'volumes dvmm antes: '; docker volume ls -q --filter label=dvmm.rodada | wc -l
-```
-
-```bash
-cd "$REPO"
-python3 -B scripts/orchestrator.py --backend "$BACKEND" --categoria piloto \
-  --resource-saver inativo --niveis 1 --repeticoes 1
-printf 'código de saída: %s\n' "$?"
-```
-
-Espere a rodada começar ([ESTIMATIVA] uns 90 s: 60 s de baseline de sessão,
-20 s de baseline da rodada e a criação dos containers) e aperte **Ctrl+C uma
-única vez**. Não aperte de novo enquanto a limpeza roda (D23).
-
-OK se aparecer: `INTERROMPIDO: Ctrl+C` e `código de saída: 130`.
-SE FALHAR: espere o prompt voltar, anote o que apareceu e avise o revisor.
-
-### 7b. Piloto curto pelo launcher, parado pelo grupo
-
-```bash
-lancar_registrado "piloto_parada_${BACKEND}" --backend "$BACKEND" --categoria piloto \
-  --resource-saver inativo --niveis 1 --repeticoes 1
-```
-
-Espere uns 90 s, confira que a rodada começou (`tail -n 5 "$LOG_ATUAL"`) e
-mande **um único** sinal ao grupo:
-
-```bash
-ps -o pid,pgid,etime,args -p "$PID_ATUAL"
-kill -INT -- "-$PID_ATUAL"
-```
-
-Espere uns 30 s e confira:
-
-```bash
-pgrep -a -f 'scripts/orchestrator.py' || printf 'nenhum orchestrator\n'
-systemd-inhibit --list --no-pager | grep 'dvmm' || printf 'nenhum inhibitor dvmm\n'
-tail -n 3 "$LOG_ATUAL"
-printf 'containers dvmm depois: '; docker ps -aq --filter label=dvmm.rodada | wc -l
-printf 'volumes dvmm depois: '; docker volume ls -q --filter label=dvmm.rodada | wc -l
-```
-
-OK se aparecer: `nenhum orchestrator`, `nenhum inhibitor dvmm`,
-`INTERROMPIDO: Ctrl+C` e `python3 failed with exit status 130` no log, e as
-contagens iguais às de **antes** do 7a. A rodada usa `--network none`, então
-não há rede da sessão.
-SE FALHAR: se o orchestrator ainda aparece, **espere** (a limpeza pode levar
-algum tempo) e confira de novo; não mande outro sinal. Não remova nada à mão;
-anote `docker ps -a --filter label=dvmm.rodada` e avise o revisor.
-
-## 8. Só para L-QEMU: piloto funcional N=1,2,4 ×2 (D10) — [ESTIMATIVA] 16 min
-
-```bash
-if [[ "$BACKEND" == "L-QEMU" ]]; then
-  lancar_registrado "piloto_qemu" --backend L-QEMU --categoria piloto \
-    --resource-saver inativo --niveis 1 2 4 --repeticoes 2
-else
-  printf 'Não se aplica a %s.\n' "$BACKEND"
-fi
-```
-
-```bash
-while ps -p "$PID_ATUAL" >/dev/null 2>&1; do sleep 60; done; date '+terminou %H:%M:%S'
-tail -n 5 "$LOG_ATUAL"
-```
-
-OK se aparecer: `Teste funcional encerrado` sem `ATENCAO: … FALHA`.
-SE FALHAR: preserve e avise o revisor antes da sessão L-QEMU.
-
-## 9. Manifesto de imagens — [ESTIMATIVA] 1 min
-
-```bash
-cd "$REPO"
-mkdir -p dados/manifestos
-python3 -B scripts/manifesto_imagens.py --saida "dados/manifestos/manifesto_${BACKEND}_$(date +%Y%m%d_%H%M%S).json"
-```
-
-OK se aparecer: `Manifesto: …` e `SHA-256: …`, sem `ERRO`. SE FALHAR: pare.
-
-Depois do manifesto, **reboot** (D18) antes da sessão: passo 3 completo e
-preflight.
-
-## 10. Worktree limpa
-
-```bash
-git -C "$REPO" status --porcelain --untracked-files=normal | wc -l
-```
-
-OK se aparecer: `0`. SE FALHAR: não lance; mostre `git status --short`.
-
-## 11. Lançar a sessão K — [ESTIMATIVA] 1h45 a 1h50
-
-Troque só o número na primeira linha (1, 2, 3 ou 4):
-
-```bash
-K=1
-BACKEND_K="$(backend_sessao "$K")"
-printf 'Sessão %s: backend %s, semente %s, ordem %s\n' "$K" "$BACKEND_K" "$((S + K))" "$ORDEM"
-read -r -p "Reboot+checklist+preflight PASS feitos, $BACKEND_K ativo, Resource Saver inativo e print salvo? [s/N] " CONFIRMA
-if [[ "$CONFIRMA" == s && "$BACKEND_K" == "$BACKEND" \
-      && -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]; then
-  lancar_registrado "sessao-$K" --backend "$BACKEND_K" --categoria oficial \
-    --resource-saver inativo --sessao-id "sessao-$K" --sequencia "$ORDEM" \
-    --posicao-sessao "$K" \
-    --origem-sorteio "protocolo/sorteio_sessoes.json SHA256=$SHA_SORTEIO" \
-    --niveis 1 2 4 --repeticoes 15 --semente "$((S + K))"
-else
-  printf 'PARE: confirmação negada, backend %s ≠ %s ou worktree suja.\n' "$BACKEND_K" "$BACKEND"
-fi
-```
-
-OK se aparecer: `PID: …`, `Acompanhar: tail -f …`,
-`Parar com segurança: kill -INT -- -<PID>`. Anote o PID num papel.
-SE FALHAR: `PARE` = nada foi lançado; corrija e rode de novo.
-
-### Como acompanhar sem sobrecarga
-
-- Acompanhe pelo celular (relógio). A cada 15–20 min, no máximo
-  `tail -n 5 "$LOG_ATUAL"`. Sem `tail -f`, `htop` ou navegador.
-- Nos primeiros 2 min, um único `tail -n 5` para ver que o baseline de sessão
-  passou do gate. Se aparecer `Sessão oficial bloqueada…`, a sessão parou
-  sozinha, sem criar containers: vá para "O que fazer se falhar".
-- Ctrl+C neste terminal **não** atinge a sessão (ela roda em outra sessão de
-  processos). Para parar de propósito: um único `kill -INT -- -<PID>`.
-- Fim: `ps -p "$PID_ATUAL"` não lista mais o processo e o log termina com
-  `Teste funcional encerrado. Arquivos em: …`.
-
-## 12. Verificação pós-sessão — [ESTIMATIVA] 5 min
-
-Se o terminal foi reaberto, rode antes o bloco 2 e recupere o log com
-`LOG_ATUAL="$(sed -n 's/^Acompanhar: tail -f //p' "$(ls -t "$LOGS"/*_lancamento.txt | head -n 1)")"`.
-
-```bash
-cd "$REPO"
-PASTA_SESSAO="$(sed -n 's/^Teste funcional encerrado\. Arquivos em: //p' "$LOG_ATUAL")"
-printf 'Pasta: %s\n' "$PASTA_SESSAO"
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("resultado:", d.get("status"), d.get("codigo"))' "$PASTA_SESSAO/resultado_sessao.json"
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["sessao"]; print("sessao:", d)' "$PASTA_SESSAO/configuracao_usada.json"
-printf 'rodadas: '; find "$PASTA_SESSAO" -maxdepth 1 -type d -name 'bloco*_pos*_N*' | wc -l
-(cd "$PASTA_SESSAO" && sha256sum -c --quiet SHA256SUMS) && printf 'SHA256SUMS OK\n'
-resumo_validas "$BACKEND"
-printf 'containers dvmm: '; docker ps -aq --filter label=dvmm.rodada | wc -l
-printf 'git status: '; git status --porcelain --untracked-files=normal | wc -l
-```
-
-OK se aparecer: `resultado: concluida 0`, `sessao_id` e posição certos,
-`rodadas: 45` (ou o número de blocos × 3 numa continuação/extra),
-`SHA256SUMS OK`, nenhuma linha `INVÁLIDA`, nenhum `ACIMA DE 10%`, a mesma
-contagem de containers de antes e `git status: 0`.
-SE FALHAR:
-- Linhas `INVÁLIDA` sem alerta de 10%: anote e siga (D21a, D21f). A falta é
-  coberta pelos blocos extras (passo 15).
-- `ACIMA DE 10%`: pare e avise o revisor (D21e).
-- Sessão interrompida, sem `resultado: concluida`: passo 14.
-- SHA256SUMS com falha ou divergência do verificador numa rodada com
-  `valida: true`: pare e avise o revisor.
-
-## 13. Troca de backend
-
-1. Selecione o outro backend no Docker Desktop e aplique, **antes** do reboot
-   (mesmo caminho do passo 1b: Settings, opção de VMM / Virtual Machine).
-2. Passo 3 completo (reboot, bloco 2 com o novo `BACKEND`, checklist, print),
-   depois os passos 4 e 5.
-3. Primeira vez deste backend (D16): passos 6, 7, 8 (se L-QEMU) e 9, e depois
-   outro reboot, checklist e preflight (D18).
-4. Backend já calibrado (sessão 4): direto para os passos 10 e 11.
-
-Entre duas sessões do mesmo backend (2→3): passo 3, passo 5, 10 e 11.
-
-## 14. Sessão de continuação (D21b)
-
-Quando uma sessão termina sem `resultado: concluida` (saúde do Docker, falha
-de infraestrutura, interrupção). Logo depois, no **mesmo backend**.
-
-1. Preserve a pasta e o log da sessão interrompida e anote o horário.
-2. Passo 3 (reboot, checklist) e passo 5 (preflight). Depois o bloco 2 e:
-
-```bash
-read -r -p "Número K da sessão interrompida (1-4): " K
-read -r -p "Cole o caminho da pasta da sessão interrompida: " PASTA_INTERROMPIDA
-R="$(blocos_restantes "$PASTA_INTERROMPIDA")"
-KC=$(( $(ls "$LOGS"/continuacao-*_lancamento.txt 2>/dev/null | wc -l) + 1 ))
-printf 'Continuação %s da sessão %s: backend %s, %s blocos, semente %s\n' "$KC" "$K" "$(backend_sessao "$K")" "$R" "$((S + 10 + KC))"
-```
-
-Regra dos blocos restantes: o último bloco iniciado só conta como concluído se
-as 3 rodadas dele tiverem `valida: true`; restantes = 15 − blocos concluídos.
-Todas as rodadas válidas da sessão interrompida continuam na análise (D21d).
-
-```bash
-read -r -p "Lançar a continuação $KC com $R blocos? [s/N] " CONFIRMA
-if [[ "$CONFIRMA" == s && "$(backend_sessao "$K")" == "$BACKEND" && "$R" -ge 1 && "$R" -le 15 \
-      && -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]; then
-  lancar_registrado "continuacao-$KC" --backend "$BACKEND" --categoria oficial \
-    --resource-saver inativo --sessao-id "sessao-$K-continuacao-$KC" --sequencia "$ORDEM" \
-    --posicao-sessao "$K" \
-    --origem-sorteio "protocolo/sorteio_sessoes.json SHA256=$SHA_SORTEIO; continuação D21b" \
-    --niveis 1 2 4 --repeticoes "$R" --semente "$((S + 10 + KC))"
-else
-  printf 'PARE: confirmação negada, backend errado, R fora de 1-15 ou worktree suja.\n'
-fi
-```
-
-OK se aparecer: `PID: …` e a linha de parada. SE FALHAR: `PARE` = nada foi
-lançado. Se a continuação também falhar, **não** lance outra: avise o revisor.
-
-## 15. Blocos extras (D21c)
-
-Só depois da última sessão de um backend (ABBA: L-QEMU depois da sessão 3 e
-L-DVMM depois da sessão 4; BAAB: L-DVMM depois da 3 e L-QEMU depois da 4).
-
-```bash
-resumo_validas "$BACKEND"
-```
-
-Se alguma linha de `$BACKEND` mostrar menos de 30 válidas: extras =
-max(30 − válidas) entre N=1, 2 e 4. Se passar de 3, pare (limite de 10%) e avise
-o revisor. Se for de 1 a 3, faça reboot, checklist e preflight e então:
-
-```bash
-read -r -p "Quantos blocos extras (1-3): " X
-read -r -p "Posição da última sessão deste backend na ordem (1-4): " POS
-KE=$(( $(ls "$LOGS"/extra-*_lancamento.txt 2>/dev/null | wc -l) + 1 ))
-printf 'Extra %s: backend %s, %s blocos, semente %s, posição %s\n' "$KE" "$BACKEND" "$X" "$((S + 20 + KE))" "$POS"
-read -r -p "Confirmar? [s/N] " CONFIRMA
-if [[ "$CONFIRMA" == s && "$X" -ge 1 && "$X" -le 3 && "$(backend_sessao "$POS")" == "$BACKEND" \
-      && -z "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]]; then
-  lancar_registrado "extra-$KE" --backend "$BACKEND" --categoria oficial \
-    --resource-saver inativo --sessao-id "extra-$BACKEND-$KE" --sequencia "$ORDEM" \
-    --posicao-sessao "$POS" \
-    --origem-sorteio "protocolo/sorteio_sessoes.json SHA256=$SHA_SORTEIO; blocos extras D21c" \
-    --niveis 1 2 4 --repeticoes "$X" --semente "$((S + 20 + KE))"
-else
-  printf 'PARE: confirmação negada, X fora de 1-3, posição de outro backend ou worktree suja.\n'
-fi
-```
-
-OK se aparecer: `PID: …`. SE FALHAR: `PARE` = nada foi lançado.
-
-## Cenário ABBA (A = L-DVMM, B = L-QEMU) — [ESTIMATIVA] ~11 h no total
-
-| Ordem | Passos | Tempo estimado |
-|---|---|---|
-| Preparar L-DVMM | 1b (trocar para Docker VMM), 3, 4, 5, 6, 7, 9; reboot, 3, 5, 10 | 1h |
-| Sessão 1 (L-DVMM) | 11 com `K=1`, 12 | 1h50 |
-| Troca → L-QEMU | 13: 3, 4, 5, 6, 7, 8, 9; reboot, 3, 5, 10 | 1h20 |
-| Sessão 2 (L-QEMU) | 11 com `K=2`, 12 | 1h50 |
-| Sessão 3 (L-QEMU) | 3, 5, 10; 11 com `K=3`, 12; 15 se faltar | 2h |
-| Troca → L-DVMM | 13: 3, 4, 5, 10 | 15 min |
-| Sessão 4 (L-DVMM) | 11 com `K=4`, 12; 15 se faltar | 1h50 |
-
-## Cenário BAAB — [ESTIMATIVA] ~11 h no total
-
-| Ordem | Passos | Tempo estimado |
-|---|---|---|
-| Preparar L-QEMU | 1b (manter QEMU), 3, 4, 5, 6, 7, 8, 9; reboot, 3, 5, 10 | 1h20 |
-| Sessão 1 (L-QEMU) | 11 com `K=1`, 12 | 1h50 |
-| Troca → L-DVMM | 13: 3, 4, 5, 6, 7, 9; reboot, 3, 5, 10 | 1h |
-| Sessão 2 (L-DVMM) | 11 com `K=2`, 12 | 1h50 |
-| Sessão 3 (L-DVMM) | 3, 5, 10; 11 com `K=3`, 12; 15 se faltar | 2h |
-| Troca → L-QEMU | 13: 3, 4, 5, 10 | 15 min |
-| Sessão 4 (L-QEMU) | 11 com `K=4`, 12; 15 se faltar | 1h50 |
-
-O bloco do passo 11 recusa o lançamento se `backend_sessao K` não for o
-`BACKEND` preparado; isso impede trocar a ordem do sorteio por engano.
 
 ## O que fazer se falhar
 
-1. **Pare.** Não relance a mesma sessão e não troque a ordem. A única
-   reposição prevista é a continuação (passo 14) ou os extras (passo 15).
-2. **Preserve tudo:** a pasta em `dados/`, o `lancamento_*.log` e o
-   `*_lancamento.txt` em `~/campanha_logs` e os prints. Não apague containers
-   nem volumes à mão.
+1. **Pare.** Não relance a mesma sessão e não troque a ordem. As únicas
+   reposições previstas são a continuação e os extras, pelo BLOCO D, e só
+   depois do ok do revisor.
+2. **Preserve tudo:** a pasta em `dados/`, os `lancamento_*.log`,
+   `*_lancamento.txt`, `PARE_*.txt` e `resumo_*.txt` em `~/campanha_logs` e os
+   prints. Não apague containers nem volumes à mão.
 3. Para interromper uma sessão em andamento: **um único**
    `kill -INT -- -<PID>` e espere o processo sumir de `ps -p <PID>`. Nunca
-   mande um segundo sinal (D23): ele interromperia a limpeza. Se o terminal
-   foi fechado, o PID está no `*_lancamento.txt` mais recente em
-   `~/campanha_logs`.
-4. Registre: horário, sessão, `tail -n 20` do log, `resultado_sessao.json` e
-   `docker ps -a --filter label=dvmm.rodada`.
-5. **Avise o revisor** antes de lançar continuação ou extras.
+   mande um segundo sinal (D23). O PID está no `ultimo_lancamento.txt` e no
+   `*_lancamento.txt` mais recente em `~/campanha_logs`.
+4. Mande ao revisor o arquivo `PARE_*.txt` e a saída do bloco.
 
 ## Histórico do ambiente
 
-- 06/12/2026 ~11h: o Docker Desktop está configurado em L-QEMU **[RELATADO]**
-  pela Sarah. Por isso o passo 1b só exige troca se o sorteio der ABBA.
 - 06/12/2026 ~10h30: o app Claude Desktop (Linux beta) estava instalado; o
-  Cowork desse app usa VM QEMU/KVM. A Sarah vai desinstalá-lo antes de
-  qualquer K=8 oficial. **[PENDENTE]** Em 06/12 ~10h50 o pacote
-  `claude-desktop 18.35363.2` ainda aparecia no `dpkg -l`; o item do checklist
-  é obrigatório até a desinstalação ser registrada aqui.
+  Cowork desse app usa VM QEMU/KVM. Em 06/12 ~10h50 o pacote
+  `claude-desktop 18.35363.2` ainda aparecia no `dpkg -l`. Em 06/12 ~11h25 o
+  Claude Code conferiu **[VERIFICADO]**:
+  - `dpkg -l` já não lista `claude-desktop`;
+  - nenhum arquivo de `/etc/apt/sources.list.d/` menciona anthropic ou
+    claude (o diretório foi modificado às 11h03).
+
+  O BLOCO A confere de novo, e o checklist de B e D recusa se o pacote voltar.
+- 06/12/2026 ~11h: Docker Desktop configurado em L-QEMU **[RELATADO]** pela
+  Sarah. Como o sorteio deu ABBA, é preciso trocar para Docker VMM antes do
+  primeiro reboot.
+- 06/12/2026 ~11h25: `vboxdrv.service` ativo e habilitado no boot
+  **[VERIFICADO]**. O checklist para o serviço a cada boot.
 
 ## Por que esta forma de parar
 
@@ -722,4 +2025,9 @@ systemd 259:
   ficou processo órfão.
 
 O launcher passou a imprimir `kill -INT -- -<PID>` (commit `d2dd846`). O teste
-automático agora simula o `systemd-inhibit` real.
+automático simula o `systemd-inhibit` real.
+
+No BLOCO C, o piloto 1 roda em primeiro plano e o Ctrl+C do terminal chega ao
+orquestrador **e** ao próprio bloco. Um `trap` no bloco o mantém vivo
+enquanto o orquestrador faz a limpeza e sai com 130. Isso foi testado num
+pseudo-terminal com ^C real, com stubs.
