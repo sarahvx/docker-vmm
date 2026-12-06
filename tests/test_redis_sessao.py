@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import orchestrator
+from scripts import orchestrator, redis_imagens
 from scripts import redis_prototipo as prototipo
 from scripts import redis_sessao as sessao
 from test_redis_latencia import hgrm
@@ -75,6 +75,8 @@ class TestSessaoRedis(unittest.TestCase):
             if manifesto is not None:
                 caminho = raiz / "manifesto.json"
                 caminho.write_text(json.dumps(manifesto))
+                (raiz / "manifesto.json.sha256").write_text(
+                    f"{redis_imagens.sha256_arquivo(caminho)}  manifesto.json\n")
                 extra = ["--manifesto-imagens", str(caminho)]
             with patch.object(sessao, "RAIZ", raiz), patch.object(sessao, "REPO_RAIZ", raiz), \
                     patch.object(prototipo, "RAIZ", raiz), patch.object(prototipo, "docker", fake), \

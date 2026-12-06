@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from . import redis_imagens
 from . import redis_prototipo as prototipo
 from .baseline import (
     DURACAO_BASELINE_SESSAO_S,
@@ -112,7 +113,8 @@ def montar_cronograma(niveis, repeticoes, semente, ordem_fixa=False):
 
 
 def ler_manifesto_imagens(caminho):
-    dados = json.loads(Path(caminho).read_text(encoding="utf-8"))
+    """Manifesto de scripts/redis_imagens.py, conferido pelo sidecar .sha256."""
+    dados = redis_imagens.ler_manifesto(caminho)
     ids = {nome: dados["imagens"][nome]["id"] for nome in ("redis", "memtier")}
     return dados, ids
 
