@@ -44,4 +44,4 @@ pid=$!
 
 printf 'PID: %s\n' "$pid"
 printf 'Acompanhar: tail -f %q\n' "$log_file"
-printf 'Parar com segurança: kill -INT %s\n' "$pid"
+printf 'Parar com segurança: kill -INT -- -%s\n' "$pid"

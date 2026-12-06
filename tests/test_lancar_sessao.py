@@ -22,11 +22,16 @@ class TesteLauncherSessao(unittest.TestCase):
         (binarios / "python3").write_text(
             "#!/usr/bin/env bash\n" + conteudo_python, encoding="utf-8"
         )
+        # Imita o systemd-inhibit real (systemd 259): ignora SIGINT, executa o
+        # comando como processo filho com SIGINT restaurado e espera por ele.
+        # Assim o PID impresso pelo launcher é o do inhibit, não o do Python.
         (binarios / "systemd-inhibit").write_text(
             "#!/usr/bin/env bash\n"
             "printf '%s\\n' \"$@\" > \"$DVMM_CAPTURE.inhibit\"\n"
             "shift 2\n"
-            "exec \"$@\"\n",
+            "trap '' INT\n"
+            "env --default-signal=INT \"$@\" &\n"
+            "wait \"$!\"\n",
             encoding="utf-8",
         )
         (binarios / "python3").chmod(0o755)
@@ -72,7 +77,7 @@ class TesteLauncherSessao(unittest.TestCase):
             self.assertEqual(
                 args[1:], ["--backend", "L-QEMU", "--categoria", "piloto"]
             )
-            self.assertIn(f"kill -INT {pid}", saida)
+            self.assertIn(f"kill -INT -- -{pid}", saida)
             self.assertEqual(len(list(raiz.glob("lancamento_*.log"))), 1)
         finally:
             try:
@@ -95,7 +100,7 @@ class TesteLauncherSessao(unittest.TestCase):
                 finally:
                     temporario.cleanup()
 
-    def test_ctrl_c_no_pid_impresso_encaminha_sinal_ao_processo(self):
+    def test_sigint_no_grupo_do_pid_impresso_chega_ao_processo(self):
         temporario, raiz, captura, pid, _ = self.executar_launcher(
             "trap 'printf interrupted > \"$DVMM_CAPTURE.signal\"; exit 0' INT\n"
             "printf ready > \"$DVMM_CAPTURE.ready\"\n"
@@ -107,15 +112,16 @@ class TesteLauncherSessao(unittest.TestCase):
             while time.monotonic() < limite and not pronto.exists():
                 time.sleep(0.02)
             self.assertTrue(pronto.exists(), "o handler de SIGINT não ficou pronto")
+            self.assertEqual(os.getpgid(pid), pid, "o PID impresso não lidera o próprio grupo")
             sinal = raiz / "captura.txt.signal"
-            os.kill(pid, signal.SIGINT)
+            os.killpg(pid, signal.SIGINT)
             limite = time.monotonic() + 5
             while time.monotonic() < limite and not sinal.exists():
                 time.sleep(0.02)
             self.assertTrue(sinal.exists(), "o SIGINT não chegou ao processo supervisionado")
         finally:
             try:
-                os.kill(pid, signal.SIGINT)
+                os.killpg(pid, signal.SIGINT)
             except ProcessLookupError:
                 pass
             temporario.cleanup()
