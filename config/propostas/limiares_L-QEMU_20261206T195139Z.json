@@ -1,0 +1,187 @@
+{
+  "tipo": "proposta_nao_oficial",
+  "regra": "v1",
+  "backend": "L-QEMU",
+  "k": 8,
+  "quantidade_baselines_exigida": 8,
+  "identidade_codigo_coleta": {
+    "commit": "6ef3ffd974ac85bb6e17255354acc1c694848355",
+    "worktree_limpo": true,
+    "arquivos_sha256": {
+      "scripts/orchestrator.py": "fab4d117422282a6791f14f7b499bd144cf3a99efc6c8532ea64a54013db65df",
+      "scripts/baseline.py": "35563d56ed5f0f896c85a44b0ebcb395b8ce09c282a63ceed1f284f5a352c837",
+      "scripts/host_monitor.py": "09b9968d0b464b5ab4e77f6e3df50cd6e897cb3f3d4e313cc9df8b2b77dabd03",
+      "scripts/calibrar_baseline.py": "108dc33b145ef7e15f4b33a22c5a1f1187d2efce30010d955aefb65d80f5c8cc"
+    },
+    "versao_python": "3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]"
+  },
+  "limiares_propostos": {
+    "cpu_total_media_pct_max": 1.9345631488779969,
+    "cpu_total_desvio_pct_max": 1.5430729907244793,
+    "cpu_logica_mais_ocupada_media_pct_max": 3.127365494182755,
+    "ram_disponivel_min_kib": 7280820.0,
+    "pswpin_max_paginas": 100.0,
+    "pswpout_max_paginas": 100.0,
+    "cpu_logicas": [
+      "cpu0_pct",
+      "cpu1_pct",
+      "cpu2_pct",
+      "cpu3_pct",
+      "cpu4_pct",
+      "cpu5_pct",
+      "cpu6_pct",
+      "cpu7_pct",
+      "cpu8_pct",
+      "cpu9_pct",
+      "cpu10_pct",
+      "cpu11_pct"
+    ],
+    "resource_saver_esperado": "inativo"
+  },
+  "regra_calculo": {
+    "limites_superiores": "máximo observado × 1,25 + folga",
+    "folga_cpu_pontos_percentuais": 1.0,
+    "folga_swap_paginas": 100,
+    "limite_inferior_ram": "mínimo observado × 0,90"
+  },
+  "leave_one_out": {
+    "reprovadas": 0,
+    "total": 8,
+    "taxa_falsa_reprovacao": 0.0,
+    "resultados": [
+      {
+        "baseline": 1,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 2,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 3,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 4,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 5,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 6,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 7,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 8,
+        "reprovado": false,
+        "motivos": []
+      }
+    ]
+  },
+  "processos_top15": {
+    "uso": "registrados nos baselines; não entram nos limiares nem no gate"
+  },
+  "criado_em": "2026-12-06T19:51:39.650206+00:00",
+  "id_coleta_k8": "3ad19244-e047-49c5-aa85-4259848b779d",
+  "boot_id": "55603ac5-e765-44d5-87f2-dadf27fbebed",
+  "preflight_sha256": "f60c4f95388b1513fd1e04dd878b9ddf2ad959256079783b52632c662c3ae9d6",
+  "baselines_sha256": "0ef152174a197cef9583083560589458d66986e037347ffa4a0bd0a9acb78352",
+  "metricas_por_baseline": [
+    {
+      "baseline": 1,
+      "cpu_total_media_pct": 0.7372342199512326,
+      "cpu_total_desvio_pct": 0.43445839257958346,
+      "cpu_logica_max_media_pct": 1.585973384227405,
+      "ram_disponivel_min_kib": 8089800,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 2,
+      "cpu_total_media_pct": 0.6512699012145169,
+      "cpu_total_desvio_pct": 0.3432374836856758,
+      "cpu_logica_max_media_pct": 1.5710247699244673,
+      "ram_disponivel_min_kib": 8158816,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 3,
+      "cpu_total_media_pct": 0.6697232693301125,
+      "cpu_total_desvio_pct": 0.34106572814693037,
+      "cpu_logica_max_media_pct": 1.527513484502427,
+      "ram_disponivel_min_kib": 8166672,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 4,
+      "cpu_total_media_pct": 0.6855380720471785,
+      "cpu_total_desvio_pct": 0.3589704202286265,
+      "cpu_logica_max_media_pct": 1.5405100391176838,
+      "ram_disponivel_min_kib": 8158940,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 5,
+      "cpu_total_media_pct": 0.6692362140076852,
+      "cpu_total_desvio_pct": 0.38325444845684303,
+      "cpu_logica_max_media_pct": 1.5328180576329418,
+      "ram_disponivel_min_kib": 8161976,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 6,
+      "cpu_total_media_pct": 0.6624801784636881,
+      "cpu_total_desvio_pct": 0.2912465729449562,
+      "cpu_logica_max_media_pct": 1.5886076937260936,
+      "ram_disponivel_min_kib": 8157340,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 7,
+      "cpu_total_media_pct": 0.7476505191023974,
+      "cpu_total_desvio_pct": 0.383209403882804,
+      "cpu_logica_max_media_pct": 1.701892395346204,
+      "ram_disponivel_min_kib": 8153448,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 8,
+      "cpu_total_media_pct": 0.6753390648909359,
+      "cpu_total_desvio_pct": 0.41825264688622155,
+      "cpu_logica_max_media_pct": 1.401382076180832,
+      "ram_disponivel_min_kib": 8145624,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    }
+  ],
+  "identidade_codigo_proposta": {
+    "commit": "6ef3ffd974ac85bb6e17255354acc1c694848355",
+    "worktree_limpo": true,
+    "arquivos_sha256": {
+      "scripts/orchestrator.py": "fab4d117422282a6791f14f7b499bd144cf3a99efc6c8532ea64a54013db65df",
+      "scripts/baseline.py": "35563d56ed5f0f896c85a44b0ebcb395b8ce09c282a63ceed1f284f5a352c837",
+      "scripts/host_monitor.py": "09b9968d0b464b5ab4e77f6e3df50cd6e897cb3f3d4e313cc9df8b2b77dabd03",
+      "scripts/calibrar_baseline.py": "108dc33b145ef7e15f4b33a22c5a1f1187d2efce30010d955aefb65d80f5c8cc"
+    },
+    "versao_python": "3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]"
+  }
+}

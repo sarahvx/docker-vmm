@@ -1,0 +1,198 @@
+{
+  "tipo": "proposta_nao_oficial",
+  "regra": "v1",
+  "backend": "L-DVMM",
+  "k": 8,
+  "quantidade_baselines_exigida": 8,
+  "identidade_codigo_coleta": {
+    "commit": "6ef3ffd974ac85bb6e17255354acc1c694848355",
+    "worktree_limpo": true,
+    "arquivos_sha256": {
+      "scripts/orchestrator.py": "fab4d117422282a6791f14f7b499bd144cf3a99efc6c8532ea64a54013db65df",
+      "scripts/baseline.py": "35563d56ed5f0f896c85a44b0ebcb395b8ce09c282a63ceed1f284f5a352c837",
+      "scripts/host_monitor.py": "09b9968d0b464b5ab4e77f6e3df50cd6e897cb3f3d4e313cc9df8b2b77dabd03",
+      "scripts/calibrar_baseline.py": "108dc33b145ef7e15f4b33a22c5a1f1187d2efce30010d955aefb65d80f5c8cc"
+    },
+    "versao_python": "3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]"
+  },
+  "limiares_propostos": {
+    "cpu_total_media_pct_max": 1.746942077828253,
+    "cpu_total_desvio_pct_max": 1.5243747187420422,
+    "cpu_logica_mais_ocupada_media_pct_max": 3.256010342688662,
+    "ram_disponivel_min_kib": 7417360.8,
+    "pswpin_max_paginas": 100.0,
+    "pswpout_max_paginas": 100.0,
+    "cpu_logicas": [
+      "cpu0_pct",
+      "cpu1_pct",
+      "cpu2_pct",
+      "cpu3_pct",
+      "cpu4_pct",
+      "cpu5_pct",
+      "cpu6_pct",
+      "cpu7_pct",
+      "cpu8_pct",
+      "cpu9_pct",
+      "cpu10_pct",
+      "cpu11_pct"
+    ],
+    "resource_saver_esperado": "inativo"
+  },
+  "regra_calculo": {
+    "limites_superiores": "máximo observado × 1,25 + folga",
+    "folga_cpu_pontos_percentuais": 1.0,
+    "folga_swap_paginas": 100,
+    "limite_inferior_ram": "mínimo observado × 0,90"
+  },
+  "leave_one_out": {
+    "reprovadas": 0,
+    "total": 8,
+    "taxa_falsa_reprovacao": 0.0,
+    "resultados": [
+      {
+        "baseline": 1,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 2,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 3,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 4,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 5,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 6,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 7,
+        "reprovado": false,
+        "motivos": []
+      },
+      {
+        "baseline": 8,
+        "reprovado": false,
+        "motivos": []
+      }
+    ]
+  },
+  "processos_top15": {
+    "uso": "registrados nos baselines; não entram nos limiares nem no gate"
+  },
+  "criado_em": "2026-12-06T20:34:17.850010+00:00",
+  "id_coleta_k8": "d1145238-eced-42fc-95cd-8f1267c63054",
+  "boot_id": "23c713c7-520d-4d77-bf24-122986ec6517",
+  "preflight_sha256": "03c12a9289d5c9614f904fc019a14ae8d37876484249dca7e05abfc8fdabdd23",
+  "baselines_sha256": "9fa6fa72224d737a5c34d84cc83d497a7a2db530b7b9cb836334904ae622f73b",
+  "metricas_por_baseline": [
+    {
+      "baseline": 1,
+      "cpu_total_media_pct": 0.5502631241406515,
+      "cpu_total_desvio_pct": 0.4194997749936338,
+      "cpu_logica_max_media_pct": 1.80480827415093,
+      "ram_disponivel_min_kib": 8241512,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 2,
+      "cpu_total_media_pct": 0.5240885751473462,
+      "cpu_total_desvio_pct": 0.39082817274970166,
+      "cpu_logica_max_media_pct": 1.642986883722386,
+      "ram_disponivel_min_kib": 8279188,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 3,
+      "cpu_total_media_pct": 0.5975536622626023,
+      "cpu_total_desvio_pct": 0.3845614138095229,
+      "cpu_logica_max_media_pct": 1.6699590827430082,
+      "ram_disponivel_min_kib": 8282116,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 4,
+      "cpu_total_media_pct": 0.5587604499072731,
+      "cpu_total_desvio_pct": 0.39493106379043175,
+      "cpu_logica_max_media_pct": 1.691481631156313,
+      "ram_disponivel_min_kib": 8283372,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 5,
+      "cpu_total_media_pct": 0.5464163201665181,
+      "cpu_total_desvio_pct": 0.41829763768398165,
+      "cpu_logica_max_media_pct": 1.556461462472778,
+      "ram_disponivel_min_kib": 8293344,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 6,
+      "cpu_total_media_pct": 0.5197822846175915,
+      "cpu_total_desvio_pct": 0.3021398038972993,
+      "cpu_logica_max_media_pct": 1.5081214243873367,
+      "ram_disponivel_min_kib": 8292100,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 7,
+      "cpu_total_media_pct": 0.590767491810126,
+      "cpu_total_desvio_pct": 0.41295305409625405,
+      "cpu_logica_max_media_pct": 1.5221730248626237,
+      "ram_disponivel_min_kib": 8283864,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    },
+    {
+      "baseline": 8,
+      "cpu_total_media_pct": 0.5434905749006287,
+      "cpu_total_desvio_pct": 0.3711873413998609,
+      "cpu_logica_max_media_pct": 1.526704923806077,
+      "ram_disponivel_min_kib": 8275504,
+      "pswpin_total": 0,
+      "pswpout_total": 0
+    }
+  ],
+  "identidade_codigo_proposta": {
+    "commit": "6ef3ffd974ac85bb6e17255354acc1c694848355",
+    "worktree_limpo": true,
+    "arquivos_sha256": {
+      "scripts/orchestrator.py": "fab4d117422282a6791f14f7b499bd144cf3a99efc6c8532ea64a54013db65df",
+      "scripts/baseline.py": "35563d56ed5f0f896c85a44b0ebcb395b8ce09c282a63ceed1f284f5a352c837",
+      "scripts/host_monitor.py": "09b9968d0b464b5ab4e77f6e3df50cd6e897cb3f3d4e313cc9df8b2b77dabd03",
+      "scripts/calibrar_baseline.py": "108dc33b145ef7e15f4b33a22c5a1f1187d2efce30010d955aefb65d80f5c8cc"
+    },
+    "versao_python": "3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]"
+  },
+  "proposta_original_json": "{\n  \"tipo\": \"proposta_nao_oficial\",\n  \"regra\": \"v1\",\n  \"backend\": \"L-DVMM\",\n  \"k\": 8,\n  \"quantidade_baselines_exigida\": 8,\n  \"identidade_codigo_coleta\": {\n    \"commit\": \"6ef3ffd974ac85bb6e17255354acc1c694848355\",\n    \"worktree_limpo\": true,\n    \"arquivos_sha256\": {\n      \"scripts/orchestrator.py\": \"fab4d117422282a6791f14f7b499bd144cf3a99efc6c8532ea64a54013db65df\",\n      \"scripts/baseline.py\": \"35563d56ed5f0f896c85a44b0ebcb395b8ce09c282a63ceed1f284f5a352c837\",\n      \"scripts/host_monitor.py\": \"09b9968d0b464b5ab4e77f6e3df50cd6e897cb3f3d4e313cc9df8b2b77dabd03\",\n      \"scripts/calibrar_baseline.py\": \"108dc33b145ef7e15f4b33a22c5a1f1187d2efce30010d955aefb65d80f5c8cc\"\n    },\n    \"versao_python\": \"3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]\"\n  },\n  \"limiares_propostos\": {\n    \"cpu_total_media_pct_max\": 1.746942077828253,\n    \"cpu_total_desvio_pct_max\": 1.5243747187420422,\n    \"cpu_logica_mais_ocupada_media_pct_max\": 3.256010342688662,\n    \"ram_disponivel_min_kib\": 7417360.8,\n    \"pswpin_max_paginas\": 100.0,\n    \"pswpout_max_paginas\": 100.0,\n    \"cpu_logicas\": [\n      \"cpu0_pct\",\n      \"cpu1_pct\",\n      \"cpu2_pct\",\n      \"cpu3_pct\",\n      \"cpu4_pct\",\n      \"cpu5_pct\",\n      \"cpu6_pct\",\n      \"cpu7_pct\",\n      \"cpu8_pct\",\n      \"cpu9_pct\",\n      \"cpu10_pct\",\n      \"cpu11_pct\"\n    ],\n    \"resource_saver_esperado\": \"inativo\"\n  },\n  \"regra_calculo\": {\n    \"limites_superiores\": \"máximo observado × 1,25 + folga\",\n    \"folga_cpu_pontos_percentuais\": 1.0,\n    \"folga_swap_paginas\": 100,\n    \"limite_inferior_ram\": \"mínimo observado × 0,90\"\n  },\n  \"leave_one_out\": {\n    \"reprovadas\": 0,\n    \"total\": 8,\n    \"taxa_falsa_reprovacao\": 0.0,\n    \"resultados\": [\n      {\n        \"baseline\": 1,\n        \"reprovado\": false,\n        \"motivos\": []\n      },\n      {\n        \"baseline\": 2,\n        \"reprovado\": false,\n        \"motivos\": []\n      },\n      {\n        \"baseline\": 3,\n        \"reprovado\": false,\n        \"motivos\": []\n      },\n      {\n        \"baseline\": 4,\n        \"reprovado\": false,\n        \"motivos\": []\n      },\n      {\n        \"baseline\": 5,\n        \"reprovado\": false,\n        \"motivos\": []\n      },\n      {\n        \"baseline\": 6,\n        \"reprovado\": false,\n        \"motivos\": []\n      },\n      {\n        \"baseline\": 7,\n        \"reprovado\": false,\n        \"motivos\": []\n      },\n      {\n        \"baseline\": 8,\n        \"reprovado\": false,\n        \"motivos\": []\n      }\n    ]\n  },\n  \"processos_top15\": {\n    \"uso\": \"registrados nos baselines; não entram nos limiares nem no gate\"\n  },\n  \"criado_em\": \"2026-12-06T20:34:17.850010+00:00\",\n  \"id_coleta_k8\": \"d1145238-eced-42fc-95cd-8f1267c63054\",\n  \"boot_id\": \"23c713c7-520d-4d77-bf24-122986ec6517\",\n  \"preflight_sha256\": \"03c12a9289d5c9614f904fc019a14ae8d37876484249dca7e05abfc8fdabdd23\",\n  \"baselines_sha256\": \"9fa6fa72224d737a5c34d84cc83d497a7a2db530b7b9cb836334904ae622f73b\",\n  \"metricas_por_baseline\": [\n    {\n      \"baseline\": 1,\n      \"cpu_total_media_pct\": 0.5502631241406515,\n      \"cpu_total_desvio_pct\": 0.4194997749936338,\n      \"cpu_logica_max_media_pct\": 1.80480827415093,\n      \"ram_disponivel_min_kib\": 8241512,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    },\n    {\n      \"baseline\": 2,\n      \"cpu_total_media_pct\": 0.5240885751473462,\n      \"cpu_total_desvio_pct\": 0.39082817274970166,\n      \"cpu_logica_max_media_pct\": 1.642986883722386,\n      \"ram_disponivel_min_kib\": 8279188,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    },\n    {\n      \"baseline\": 3,\n      \"cpu_total_media_pct\": 0.5975536622626023,\n      \"cpu_total_desvio_pct\": 0.3845614138095229,\n      \"cpu_logica_max_media_pct\": 1.6699590827430082,\n      \"ram_disponivel_min_kib\": 8282116,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    },\n    {\n      \"baseline\": 4,\n      \"cpu_total_media_pct\": 0.5587604499072731,\n      \"cpu_total_desvio_pct\": 0.39493106379043175,\n      \"cpu_logica_max_media_pct\": 1.691481631156313,\n      \"ram_disponivel_min_kib\": 8283372,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    },\n    {\n      \"baseline\": 5,\n      \"cpu_total_media_pct\": 0.5464163201665181,\n      \"cpu_total_desvio_pct\": 0.41829763768398165,\n      \"cpu_logica_max_media_pct\": 1.556461462472778,\n      \"ram_disponivel_min_kib\": 8293344,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    },\n    {\n      \"baseline\": 6,\n      \"cpu_total_media_pct\": 0.5197822846175915,\n      \"cpu_total_desvio_pct\": 0.3021398038972993,\n      \"cpu_logica_max_media_pct\": 1.5081214243873367,\n      \"ram_disponivel_min_kib\": 8292100,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    },\n    {\n      \"baseline\": 7,\n      \"cpu_total_media_pct\": 0.590767491810126,\n      \"cpu_total_desvio_pct\": 0.41295305409625405,\n      \"cpu_logica_max_media_pct\": 1.5221730248626237,\n      \"ram_disponivel_min_kib\": 8283864,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    },\n    {\n      \"baseline\": 8,\n      \"cpu_total_media_pct\": 0.5434905749006287,\n      \"cpu_total_desvio_pct\": 0.3711873413998609,\n      \"cpu_logica_max_media_pct\": 1.526704923806077,\n      \"ram_disponivel_min_kib\": 8275504,\n      \"pswpin_total\": 0,\n      \"pswpout_total\": 0\n    }\n  ],\n  \"identidade_codigo_proposta\": {\n    \"commit\": \"6ef3ffd974ac85bb6e17255354acc1c694848355\",\n    \"worktree_limpo\": true,\n    \"arquivos_sha256\": {\n      \"scripts/orchestrator.py\": \"fab4d117422282a6791f14f7b499bd144cf3a99efc6c8532ea64a54013db65df\",\n      \"scripts/baseline.py\": \"35563d56ed5f0f896c85a44b0ebcb395b8ce09c282a63ceed1f284f5a352c837\",\n      \"scripts/host_monitor.py\": \"09b9968d0b464b5ab4e77f6e3df50cd6e897cb3f3d4e313cc9df8b2b77dabd03\",\n      \"scripts/calibrar_baseline.py\": \"108dc33b145ef7e15f4b33a22c5a1f1187d2efce30010d955aefb65d80f5c8cc\"\n    },\n    \"versao_python\": \"3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]\"\n  }\n}\n",
+  "aprovacao": {
+    "status": "aprovada",
+    "aprovado_por": "Sarah Ferreira",
+    "aprovado_em": "2026-12-06T20:37:06.902142+00:00",
+    "sha256_proposta": "e04875ee51ef60b753a2560235eca68a2d4cb6e8f35444abbc3ec2bff82d8d6a",
+    "commit_codigo": "6ef3ffd974ac85bb6e17255354acc1c694848355",
+    "worktree_limpa": true,
+    "k": 8,
+    "loo_reprovacoes": 0
+  }
+}
