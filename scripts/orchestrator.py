@@ -53,7 +53,9 @@ if __package__:
         capturar_janela,
         capturar_processos,
         identidade_codigo,
+        identidade_calibracao,
         pasta_categoria,
+        validar_identidade_calibracao,
         validar_metadados_sessao,
     )
     from .host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
@@ -68,7 +70,9 @@ else:
         capturar_janela,
         capturar_processos,
         identidade_codigo,
+        identidade_calibracao,
         pasta_categoria,
+        validar_identidade_calibracao,
         validar_metadados_sessao,
     )
     from host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
@@ -1479,6 +1483,13 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
 def coletar_baselines(quantidade, estado_resource_saver):
     """Coleta referências consecutivas sem executar carga ou criar containers."""
     global PASTA_SESSAO_ATUAL
+    identidade = identidade_calibracao(REPO_RAIZ)
+    erro_identidade = validar_identidade_calibracao(identidade)
+    if erro_identidade:
+        raise ValueError(
+            f"--somente-baseline exige worktree limpa e identidade completa: "
+            f"{erro_identidade}"
+        )
     base = RAIZ / "dados" / "piloto" / "calibracao"
     pasta = base / (
         datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:6]
@@ -1496,6 +1507,7 @@ def coletar_baselines(quantidade, estado_resource_saver):
             "backend_conferido": backend_info,
             "ambiente_pre_sessao": ambiente_pre_sessao,
             "resource_saver": estado_resource_saver,
+            "identidade_codigo": identidade,
             "quantidade_solicitada": quantidade,
             "baselines_coletados": coletados,
         }
@@ -1583,6 +1595,7 @@ def coletar_baselines(quantidade, estado_resource_saver):
             "suficiencia": janela["suficiencia"],
             "processos_top15": processos,
             "codigo_coletor": codigo_coletor,
+            "identidade_codigo": identidade,
             "arquivos_brutos": str(pasta_bruta.relative_to(pasta)),
         }
         salvar_json(pasta / f"{nome}.json", baseline)

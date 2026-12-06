@@ -7,6 +7,11 @@ import json
 import math
 from pathlib import Path
 
+if __package__:
+    from .baseline import identidade_calibracao, validar_identidade_calibracao
+else:
+    from baseline import identidade_calibracao, validar_identidade_calibracao
+
 
 BACKENDS = ("L-DVMM", "L-QEMU")
 QUANTIDADE_BASELINES = 8
@@ -157,6 +162,23 @@ def gerar_proposta(baselines, backend):
             f"a regra v1 exige exatamente {QUANTIDADE_BASELINES} baselines"
         )
 
+    identidades_coleta = [
+        item.get("identidade_codigo") if isinstance(item, dict) else None
+        for item in baselines
+    ]
+    for indice, identidade in enumerate(identidades_coleta, 1):
+        erro_identidade = validar_identidade_calibracao(identidade)
+        if erro_identidade:
+            raise ValueError(
+                f"baseline_{indice:02d}: identidade de código inválida: "
+                f"{erro_identidade}"
+            )
+    if any(
+        identidade != identidades_coleta[0]
+        for identidade in identidades_coleta[1:]
+    ):
+        raise ValueError("identidade de código diverge entre os baselines")
+
     amostras = [
         extrair_metricas(item, backend, f"baseline_{indice:02d}")
         for indice, item in enumerate(baselines, 1)
@@ -186,6 +208,7 @@ def gerar_proposta(baselines, backend):
         "backend": backend,
         "k": len(amostras),
         "quantidade_baselines_exigida": QUANTIDADE_BASELINES,
+        "identidade_codigo_coleta": identidades_coleta[0],
         "limiares_propostos": limiares,
         "regra_calculo": {
             "limites_superiores": "máximo observado × 1,25 + folga",
@@ -225,6 +248,16 @@ def carregar_baselines(diretorio, backend):
 def salvar_proposta(proposta, *, raiz=None, agora=None):
     if proposta.get("backend") not in BACKENDS:
         raise ValueError(f"backend inválido: {proposta.get('backend')}")
+    for campo, exigir_worktree_limpa in (
+        ("identidade_codigo_coleta", True),
+        ("identidade_codigo_proposta", False),
+    ):
+        erro_identidade = validar_identidade_calibracao(
+            proposta.get(campo),
+            exigir_worktree_limpa=exigir_worktree_limpa,
+        )
+        if erro_identidade:
+            raise ValueError(f"{campo}: {erro_identidade}")
     raiz = Path(raiz) if raiz is not None else RAIZ
     agora = agora or datetime.now(timezone.utc)
     identificador = agora.strftime("%Y%m%dT%H%M%SZ")
@@ -250,6 +283,15 @@ def principal(argv=None):
     args = parser.parse_args(argv)
     try:
         proposta = carregar_baselines(args.diretorio, args.backend)
+        identidade_proposta = identidade_calibracao(RAIZ)
+        erro_identidade = validar_identidade_calibracao(
+            identidade_proposta, exigir_worktree_limpa=False
+        )
+        if erro_identidade:
+            raise ValueError(
+                f"identidade do código que gera a proposta inválida: {erro_identidade}"
+            )
+        proposta["identidade_codigo_proposta"] = identidade_proposta
         destino, sha256 = salvar_proposta(proposta)
     except (OSError, ValueError) as erro:
         parser.error(str(erro))

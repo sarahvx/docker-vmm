@@ -13,7 +13,7 @@ from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-from scripts import orchestrator as o
+from scripts import baseline, orchestrator as o
 from scripts.host_monitor import CAMPOS_EVENTO, registrar_evento
 
 
@@ -469,6 +469,15 @@ class TesteSessao(unittest.TestCase):
         self.respostas = {}
         self.logs = {}
         self.sondagens = 0
+        self.identidade = {
+            "commit": "abc123",
+            "worktree_limpo": True,
+            "arquivos_sha256": {
+                arquivo: "a" * 64
+                for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+            },
+            "versao_python": "Python 3.12.0",
+        }
 
         # Substitui o subprocesso. O tratamento de returncode em executar_docker continua real.
         self.enterContext(patch.object(o.subprocess, "run", side_effect=self.docker_simulado))
@@ -498,6 +507,9 @@ class TesteSessao(unittest.TestCase):
             return_value={"estado": "nao_calibrado", "motivos": ["limiares não calibrados"]},
         ))
         self.enterContext(patch.object(o, "capturar_processos", return_value={}))
+        self.enterContext(patch.object(
+            o, "identidade_calibracao", return_value=self.identidade,
+        ))
         self.enterContext(patch.object(
             o, "identidade_codigo",
             return_value={
@@ -891,6 +903,7 @@ class TesteSessao(unittest.TestCase):
         resumo = json.loads((pasta / "resumo.json").read_text())
         self.assertEqual(resumo["status"], "concluida")
         self.assertEqual(len(resumo["baselines_coletados"]), 2)
+        self.assertEqual(resumo["identidade_codigo"], self.identidade)
         self.assertFalse(
             resumo["ambiente_pre_sessao"]["hipervisor_concorrente_detectado"]
         )
@@ -900,11 +913,31 @@ class TesteSessao(unittest.TestCase):
             )
             self.assertEqual(baseline["backend"], o.AMBIENTE)
             self.assertEqual(baseline["resource_saver"], "inativo")
+            self.assertEqual(baseline["identidade_codigo"], self.identidade)
             self.assertIs(baseline["suficiencia"]["estado"], True)
             self.assertIn("processos_top15", baseline)
             self.assertTrue((pasta / baseline["arquivos_brutos"]).is_dir())
         self.assertEqual(self.comandos, [("version",), ("version",)])
         self.preflight.assert_not_called()
+
+    def test_somente_baseline_recusa_worktree_suja_antes_de_criar_recursos(self):
+        identidade_suja = {
+            **self.identidade,
+            "worktree_limpo": False,
+        }
+        with patch.object(
+            o, "identidade_calibracao", return_value=identidade_suja,
+        ):
+            codigo = o.principal(["--somente-baseline", "1"])
+
+        self.assertEqual(codigo, 1)
+        self.assertFalse(
+            (self.raiz / "dados" / "piloto" / "calibracao").exists()
+        )
+        self.assertEqual(self.comandos, [])
+        self.coletor_sessao.iniciar.assert_not_called()
+        self.preflight.assert_not_called()
+        self.assertIn("worktree suja", self.terminal.getvalue())
 
     def test_somente_baseline_aborta_sem_coletor_se_docker_nao_responde(self):
         with patch.object(

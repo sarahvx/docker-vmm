@@ -1,6 +1,18 @@
 import unittest
 
-from scripts import calibrar_baseline
+from scripts import baseline, calibrar_baseline
+
+
+def identidade_teste():
+    return {
+        "commit": "abc123",
+        "worktree_limpo": True,
+        "arquivos_sha256": {
+            arquivo: "a" * 64
+            for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+        },
+        "versao_python": "Python 3.12.0",
+    }
 
 
 class TestCalibracaoBaseline(unittest.TestCase):
@@ -11,6 +23,7 @@ class TestCalibracaoBaseline(unittest.TestCase):
         for indice in range(8):
             baselines.append({
                 "backend": "L-DVMM",
+                "identidade_codigo": identidade_teste(),
                 "resource_saver": "inativo",
                 "codigo_coletor": 0,
                 "suficiencia": {"estado": True},
@@ -49,6 +62,7 @@ class TestCalibracaoBaseline(unittest.TestCase):
         self.assertEqual(len(limiares) - 2, 6)
         self.assertEqual(proposta["k"], 8)
         self.assertEqual(proposta["quantidade_baselines_exigida"], 8)
+        self.assertEqual(proposta["identidade_codigo_coleta"], identidade_teste())
         self.assertEqual(proposta["leave_one_out"]["total"], 8)
         self.assertEqual(proposta["leave_one_out"]["reprovadas"], 0)
         self.assertEqual(proposta["leave_one_out"]["taxa_falsa_reprovacao"], 0)
@@ -97,6 +111,20 @@ class TestCalibracaoBaseline(unittest.TestCase):
         baselines = self.baselines()
         baselines[0]["backend"] = "L-QEMU"
         with self.assertRaisesRegex(ValueError, "backend ausente ou diferente"):
+            calibrar_baseline.gerar_proposta(baselines, "L-DVMM")
+
+    def test_identidade_deve_ser_limpa_e_coincidir_nos_oito_baselines(self):
+        baselines = self.baselines()
+        baselines[-1]["identidade_codigo"]["commit"] = "outro-commit"
+        with self.assertRaisesRegex(ValueError, "identidade de código diverge"):
+            calibrar_baseline.gerar_proposta(baselines, "L-DVMM")
+
+        baselines = self.baselines()
+        baselines[0]["identidade_codigo"]["worktree_limpo"] = False
+        baselines[0]["identidade_codigo"]["worktree_status_porcelain"] = [
+            " M scripts/orchestrator.py"
+        ]
+        with self.assertRaisesRegex(ValueError, "worktree suja"):
             calibrar_baseline.gerar_proposta(baselines, "L-DVMM")
 
     def test_topologia_e_resource_saver_devem_coincidir(self):

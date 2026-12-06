@@ -14,12 +14,26 @@ from unittest.mock import patch
 from scripts import aprovar_calibracao, baseline, calibrar_baseline
 
 
+def identidade_teste():
+    return {
+        "commit": "abc123",
+        "worktree_limpo": True,
+        "arquivos_sha256": {
+            arquivo: "a" * 64
+            for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+        },
+        "versao_python": "Python 3.12.0",
+    }
+
+
 def proposta(backend="L-DVMM"):
     return {
         "tipo": "proposta_nao_oficial",
         "regra": "v1",
         "backend": backend,
         "k": 8,
+        "identidade_codigo_coleta": identidade_teste(),
+        "identidade_codigo_proposta": identidade_teste(),
         "limiares_propostos": {
             "cpu_total_media_pct_max": 15,
             "cpu_total_desvio_pct_max": 3,
@@ -214,6 +228,21 @@ class TesteCarregamentoCalibracao(unittest.TestCase):
                 )
             self.assertFalse((raiz / "config" / "limiares_L-DVMM.json").exists())
 
+    def test_aprovador_recusa_identidade_de_proposta_com_worktree_suja(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            raiz = Path(temporario)
+            documento = proposta()
+            documento["identidade_codigo_proposta"]["worktree_limpo"] = False
+            caminho = gravar_proposta(raiz, documento)
+            with (
+                patch.object(aprovar_calibracao, "RAIZ", raiz),
+                self.assertRaisesRegex(ValueError, "worktree suja"),
+            ):
+                aprovar_calibracao.aprovar_calibracao(
+                    caminho, "L-DVMM", "revisora", raiz=raiz
+                )
+            self.assertFalse((raiz / "config" / "limiares_L-DVMM.json").exists())
+
     def test_identidade_registra_caminho_e_hash_do_json_de_calibracao(self):
         with tempfile.TemporaryDirectory() as temporario:
             raiz = Path(temporario)
@@ -246,6 +275,9 @@ class TesteCarregamentoCalibracao(unittest.TestCase):
             raiz = Path(temporario)
             with patch.object(
                 calibrar_baseline, "carregar_baselines", return_value=proposta()
+            ), patch.object(
+                calibrar_baseline, "identidade_calibracao",
+                return_value=identidade_teste(),
             ), patch.object(calibrar_baseline, "RAIZ", raiz):
                 codigo = calibrar_baseline.principal([
                     "--backend", "L-DVMM",
@@ -262,6 +294,9 @@ class TesteCarregamentoCalibracao(unittest.TestCase):
 
         self.assertEqual(codigo, 0)
         self.assertEqual(resultado["tipo"], "proposta_nao_oficial")
+        self.assertEqual(
+            resultado["identidade_codigo_proposta"], identidade_teste()
+        )
         self.assertIn(hash_esperado, conteudo_sidecar)
 
     def test_script_fecha_somente_json_exato_com_git_mockado(self):

@@ -2,6 +2,7 @@ import csv
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -53,6 +54,27 @@ class TestBaseline(unittest.TestCase):
         }
         caminho.write_text(json.dumps(documento), encoding="utf-8")
         return baseline.carregar_calibracao_baseline(backend, caminho)
+
+    def test_identidade_calibracao_registra_hashes_dos_quatro_scripts_e_python(self):
+        identidade_git = {
+            "commit": "abc123",
+            "worktree_limpo": True,
+            "arquivos_sha256": {
+                arquivo: "a" * 64
+                for arquivo in baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+            },
+        }
+        with patch.object(
+            baseline, "identidade_codigo", return_value=identidade_git
+        ) as capturar:
+            identidade = baseline.identidade_calibracao(self.pasta)
+
+        capturar.assert_called_once_with(
+            self.pasta, baseline.ARQUIVOS_IDENTIDADE_CALIBRACAO
+        )
+        self.assertNotIn("worktree_status_porcelain", identidade)
+        self.assertEqual(identidade["versao_python"], sys.version)
+        self.assertIsNone(baseline.validar_identidade_calibracao(identidade))
 
     @staticmethod
     def resumo_valido():

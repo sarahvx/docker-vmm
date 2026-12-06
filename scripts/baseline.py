@@ -6,6 +6,7 @@ import json
 import math
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -18,6 +19,12 @@ COLUNAS_AMOSTRA = {
     "swap_usada_kib", "pswpin_delta_paginas", "pswpout_delta_paginas",
     "prazos_periodicos_pulados", "amostra_com_valores_invalidos", "deltas_invalidos",
 }
+ARQUIVOS_IDENTIDADE_CALIBRACAO = (
+    "scripts/orchestrator.py",
+    "scripts/baseline.py",
+    "scripts/host_monitor.py",
+    "scripts/calibrar_baseline.py",
+)
 
 
 def pasta_categoria(raiz, categoria, workload):
@@ -98,6 +105,47 @@ def identidade_codigo(raiz, arquivos, arquivo_calibracao=None):
             "arquivo": caminho_calibracao_relativo,
             "sha256": sha256,
         }
+    return identidade
+
+
+def validar_identidade_calibracao(identidade, *, exigir_worktree_limpa=True):
+    if not isinstance(identidade, dict):
+        return "identidade de código ausente ou inválida"
+    commit = identidade.get("commit")
+    if not isinstance(commit, str) or not commit.strip():
+        return "commit da identidade de código ausente"
+    worktree_limpa = identidade.get("worktree_limpo")
+    if not isinstance(worktree_limpa, bool):
+        return "estado da worktree ausente na identidade de código"
+    if exigir_worktree_limpa and not worktree_limpa:
+        return "identidade de código registra worktree suja"
+    if not isinstance(identidade.get("versao_python"), str) or not identidade[
+        "versao_python"
+    ].strip():
+        return "versão do Python ausente na identidade de código"
+    hashes = identidade.get("arquivos_sha256")
+    if not isinstance(hashes, dict) or set(hashes) != set(
+        ARQUIVOS_IDENTIDADE_CALIBRACAO
+    ):
+        return "hashes dos scripts ausentes ou incompletos na identidade"
+    for arquivo, sha256 in hashes.items():
+        if (
+            not isinstance(sha256, str)
+            or len(sha256) != 64
+            or any(caractere not in "0123456789abcdef" for caractere in sha256)
+        ):
+            return f"SHA-256 inválido na identidade: {arquivo}"
+    return None
+
+
+def identidade_calibracao(raiz=None):
+    raiz = (
+        Path(raiz) if raiz is not None
+        else Path(__file__).resolve().parent.parent
+    )
+    identidade = identidade_codigo(raiz, ARQUIVOS_IDENTIDADE_CALIBRACAO)
+    identidade.pop("worktree_status_porcelain", None)
+    identidade["versao_python"] = sys.version
     return identidade
 
 
@@ -446,6 +494,17 @@ def carregar_calibracao_baseline(backend, caminho=None):
                 "proposta deve declarar regra v1 e exatamente 8 baselines"
             ]
             return base
+        for campo in (
+            "identidade_codigo_coleta", "identidade_codigo_proposta",
+        ):
+            erro_identidade = validar_identidade_calibracao(
+                documento.get(campo)
+            )
+            if erro_identidade:
+                base["motivos"] = [
+                    f"{campo}: identidade de código inválida: {erro_identidade}"
+                ]
+                return base
         leave_one_out = documento.get("leave_one_out")
         if (
             not isinstance(leave_one_out, dict)
