@@ -58,7 +58,10 @@ if __package__:
         validar_identidade_calibracao,
         validar_metadados_sessao,
     )
-    from .host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
+    from .host_monitor import (
+        CAMPOS_EVENTO, ColetorHost, PRE_RODADA_S, configuracao_host,
+        registrar_evento,
+    )
 else:
     from baseline import (
         DURACAO_BASELINE_RODADA_S,
@@ -75,7 +78,10 @@ else:
         validar_identidade_calibracao,
         validar_metadados_sessao,
     )
-    from host_monitor import ColetorHost, PRE_RODADA_S, configuracao_host
+    from host_monitor import (
+        CAMPOS_EVENTO, ColetorHost, PRE_RODADA_S, configuracao_host,
+        registrar_evento,
+    )
 
 VERSAO = "0.6"
 
@@ -2157,6 +2163,23 @@ def registrar_interrupcao(pasta, erro):
         print(f"  AVISO: falha ao registrar interrupção da sessão: {exc}", flush=True)
 
 
+def registrar_sinal_recebido(pasta, numero):
+    if pasta is None:
+        return
+    pasta = Path(pasta)
+    eventos = pasta / "eventos_host.csv"
+    if not eventos.exists():
+        try:
+            with eventos.open("x", newline="", encoding="utf-8") as arquivo:
+                csv.writer(arquivo).writerow(CAMPOS_EVENTO)
+        except FileExistsError:
+            pass
+    registrar_evento(
+        pasta, "sessao", "sinal_recebido",
+        detalhe=signal.Signals(numero).name,
+    )
+
+
 def principal(argv=None):
     """Chama main() e traduz o resultado em codigo de saida (0 = tudo ok, 1 = problema)."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -2206,6 +2229,10 @@ def principal(argv=None):
         parser.error("K de --somente-baseline deve ser positivo")
 
     def interromper(numero, _):
+        try:
+            registrar_sinal_recebido(PASTA_SESSAO_ATUAL, numero)
+        except Exception as erro:
+            print(f"AVISO: falha ao registrar sinal recebido: {erro}", flush=True)
         raise TerminoSolicitado() if numero == signal.SIGTERM else KeyboardInterrupt()
 
     sinais = (signal.SIGTERM, signal.SIGINT)

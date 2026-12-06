@@ -875,15 +875,95 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(resultado["status"], "bloqueado_worktree_sujo")
 
     def test_ctrl_c_no_baseline_de_sessao_registra_e_para_coletor(self):
-        with patch.object(o, "capturar_janela", side_effect=KeyboardInterrupt):
+        handlers = {}
+
+        def registrar_handler(numero, handler):
+            if callable(handler):
+                handlers[numero] = handler
+            return signal.SIG_DFL
+
+        def enviar_sigint(*_):
+            handlers[signal.SIGINT](signal.SIGINT, None)
+
+        with (
+            patch.object(o.signal, "signal", side_effect=registrar_handler),
+            patch.object(o, "capturar_janela", side_effect=enviar_sigint),
+        ):
             self.assertEqual(o.principal(), 130)
 
         sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
         self.assertIn("Ctrl+C", (sessao / "SESSAO_INTERROMPIDA.txt").read_text())
+        eventos = ler_csv(sessao / "eventos_host.csv")
+        sinal, = [evento for evento in eventos if evento["evento"] == "sinal_recebido"]
+        self.assertEqual(sinal["detalhe"], "SIGINT")
+        self.assertGreater(int(sinal["epoch_ns"]), 0)
+        self.assertGreater(int(sinal["monotonic_ns"]), 0)
         resultado = json.loads((sessao / "resultado_sessao.json").read_text())
         self.assertEqual(resultado["status"], "interrompida")
         self.coletor_sessao.parar.assert_called_once_with()
         self.preflight.assert_not_called()
+
+    def test_sinal_term_registra_nome_e_dois_relogios(self):
+        pasta = self.raiz / "eventos"
+        pasta.mkdir()
+
+        o.registrar_sinal_recebido(pasta, signal.SIGTERM)
+
+        evento, = ler_csv(pasta / "eventos_host.csv")
+        self.assertEqual(evento["evento"], "sinal_recebido")
+        self.assertEqual(evento["detalhe"], "SIGTERM")
+        self.assertGreater(int(evento["epoch_ns"]), 0)
+        self.assertGreater(int(evento["monotonic_ns"]), 0)
+
+    def test_falha_ao_registrar_sinal_nao_impede_codigo_ctrl_c_130(self):
+        for indice, erro in enumerate(
+            (OSError("falha OSError"), RuntimeError("falha RuntimeError")), 1
+        ):
+            with self.subTest(erro=type(erro).__name__):
+                handlers = {}
+
+                def registrar_handler(numero, handler):
+                    if callable(handler):
+                        handlers[numero] = handler
+                    return signal.SIG_DFL
+
+                def enviar_sigint(*_):
+                    handlers[signal.SIGINT](signal.SIGINT, None)
+
+                saida = io.StringIO()
+                with (
+                    patch.object(o.signal, "signal", side_effect=registrar_handler),
+                    patch.object(o, "registrar_sinal_recebido", side_effect=erro),
+                    patch.object(o, "capturar_janela", side_effect=enviar_sigint),
+                    patch.object(
+                        o, "uuid4", return_value=UUID(int=indice << 104)
+                    ),
+                    redirect_stdout(saida),
+                ):
+                    codigo = o.principal()
+
+                self.assertEqual(codigo, 130, saida.getvalue())
+                self.assertIn("AVISO: falha ao registrar sinal recebido", saida.getvalue())
+
+    def test_sigterm_pelo_handler_devolve_codigo_143(self):
+        handlers = {}
+
+        def registrar_handler(numero, handler):
+            if callable(handler):
+                handlers[numero] = handler
+            return signal.SIG_DFL
+
+        def enviar_sigterm(*_):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+        with (
+            patch.object(o.signal, "signal", side_effect=registrar_handler),
+            patch.object(o, "registrar_sinal_recebido"),
+            patch.object(o, "capturar_janela", side_effect=enviar_sigterm),
+        ):
+            codigo = o.principal()
+
+        self.assertEqual(codigo, 143)
 
     def test_docker_nao_responsivo_aborta_antes_do_baseline_da_sessao(self):
         with patch.object(
