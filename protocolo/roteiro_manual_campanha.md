@@ -56,6 +56,44 @@ SE FALHAR: não rode de novo e não apague nada. Copie toda a saída e mande ao
 revisor. Se o JSON foi criado e o commit falhou, o sorteio **está feito**: só
 falta o commit.
 
+## 1b. Selecionar o backend que abre (ANTES do reboot) — [ESTIMATIVA] 3 min
+
+Logo depois do passo 1, ainda antes do primeiro reboot. Só lê o sorteio; não
+usa Docker.
+
+```bash
+cd ~/docker-vmm
+if (cd protocolo && sha256sum -c --quiet sorteio_sessoes.json.sha256) 2>/dev/null; then
+  ORDEM="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sequencia"])' protocolo/sorteio_sessoes.json)"
+  case "$ORDEM" in
+    ABBA) printf 'ORDEM=ABBA: a sessão 1 é L-DVMM.\nTROQUE o Docker Desktop para Docker VMM ANTES do reboot.\n' ;;
+    BAAB) printf 'ORDEM=BAAB: a sessão 1 é L-QEMU.\nMANTENHA o QEMU no Docker Desktop. Não mude nada.\n' ;;
+    *) printf 'PARE: sequência inesperada no sorteio: %s\n' "$ORDEM" ;;
+  esac
+else
+  printf 'PARE: sorteio ausente ou SHA-256 divergente; faça o passo 1 primeiro.\n'
+fi
+```
+
+OK se aparecer: `ORDEM=ABBA` com `TROQUE…` ou `ORDEM=BAAB` com `MANTENHA…`.
+SE FALHAR: `PARE` → não troque nada no Docker Desktop e avise o revisor.
+
+Como trocar (só se a mensagem disser `TROQUE`):
+
+1. Abra o Settings do Docker Desktop, na opção de VMM / Virtual Machine, e
+   selecione **Docker VMM** (para L-DVMM) ou **QEMU** (para L-QEMU). Aplique.
+   **[PENDENTE]** O caminho exato do menu não foi conferido pelo Claude Code:
+   na primeira vez, anote o nome real do menu e da opção e passe ao revisor,
+   para registrar aqui.
+2. Espere o Docker Desktop terminar de aplicar a mudança. Não rode comandos
+   `docker` para conferir agora: a conferência é feita no checklist do passo 3,
+   depois do reboot (processos `qemu`), e o orquestrador confere de novo e
+   recusa a execução se o backend detectado não bater com o `--backend` (D15).
+3. Siga para o passo 3 (reboot).
+
+A mesma regra vale para **toda** troca de backend entre sessões (passo 13):
+trocar no Docker Desktop **antes** do reboot daquela sessão.
+
 ## 2. Carregar variáveis (depois de CADA reboot e em todo terminal novo)
 
 ```bash
@@ -185,11 +223,13 @@ esac
 Faça isto antes de **cada** K=8 e de **cada** sessão oficial (inclusive
 continuação e extras).
 
-1. Se for trocar de backend, troque no Docker Desktop **antes** do reboot.
+1. Se for trocar de backend, troque no Docker Desktop **antes** do reboot
+   (como no passo 1b).
 2. Feche VS Code, Claude Code, Copilot, Codex, navegador, Discord e Claude
    Desktop. Reboot.
-3. Depois do login, abra **um** terminal, espere o Docker Desktop subir e rode
-   o bloco 2 (variáveis e `BACKEND`).
+3. Depois do login, abra **um** terminal, espere o Docker Desktop **terminar**
+   de subir e rode o bloco 2 (variáveis e `BACKEND`). Se o checklist rodar cedo
+   demais, o processo `qemu` do L-QEMU pode ainda não existir: espere e repita.
 4. Checklist:
 
 ```bash
@@ -202,6 +242,14 @@ printf 'Claude Desktop instalado: '; dpkg -l | grep -i claude-desktop | grep '^i
 printf -- '--- processos qemu:\n'; pgrep -a qemu || printf 'nenhum\n'
 printf -- '--- editores/agentes/VirtualBox:\n'; pgrep -a -f 'code|claude|codex|copilot|VBox' || printf 'nenhum\n'
 printf 'git status (deve ser 0): '; git -C "$REPO" status --porcelain --untracked-files=normal | wc -l
+printf -- '--- backend esperado: %s\n' "${BACKEND:-VAZIO}"
+qemus="$(pgrep -a qemu || true)"
+n_qemu="$(printf '%s' "$qemus" | grep -c . || true)"
+case "$BACKEND" in
+  L-DVMM) if [[ "$n_qemu" -eq 0 ]]; then printf 'BACKEND OK: nenhum qemu (L-DVMM)\n'; else printf 'PARE: há %s processo(s) qemu, mas o BACKEND é L-DVMM\n' "$n_qemu"; fi ;;
+  L-QEMU) if [[ "$n_qemu" -eq 1 && "$qemus" == *qemu-system*docker-desktop* ]]; then printf 'BACKEND OK: um qemu do Docker Desktop (L-QEMU)\n'; else printf 'PARE: esperado exatamente 1 qemu do Docker Desktop; há %s\n' "$n_qemu"; fi ;;
+  *) printf 'PARE: BACKEND vazio; rode o bloco 2 de novo\n' ;;
+esac
 ```
 
 OK se aparecer:
@@ -212,12 +260,18 @@ OK se aparecer:
 - em L-DVMM, `nenhum` processo qemu; em L-QEMU, **uma** linha
   `/usr/bin/qemu-system-x86_64 … -m 4084 -smp 4 -kernel /opt/docker-desktop/…`
   e nenhuma outra;
-- nenhum editor/agente; `git status (deve ser 0): 0`.
+- nenhum editor/agente; `git status (deve ser 0): 0`;
+- `BACKEND OK: …` coerente com o backend selecionado. Além disso, o
+  orquestrador confere o backend de novo e recusa a execução se ele não bater
+  com o `--backend` (D15).
 
 SE FALHAR: `vboxdrv` ativo → rode você mesma `sudo systemctl stop vboxdrv.service`
 e repita. Suspensão → Configurações → Energia, desligar a suspensão automática
 na tomada. Claude Desktop instalado → desinstale, faça um reboot e repita. Um
-segundo processo qemu ou qualquer outro item → pare.
+segundo processo qemu ou qualquer outro item → pare. `PARE` na conferência do
+backend → confira no Docker Desktop qual backend está selecionado; se estava
+errado, troque, faça um novo reboot e repita o passo 3 inteiro. Se o Docker
+Desktop ainda estava subindo, espere e rode o checklist de novo.
 
 5. Confira à mão: carregador ligado, tampa **aberta**, Resource Saver
    **inativo**. Tire o print e salve em `~/campanha_logs/prints/` com backend e
@@ -520,7 +574,8 @@ SE FALHAR:
 
 ## 13. Troca de backend
 
-1. Selecione o outro backend no Docker Desktop e aplique.
+1. Selecione o outro backend no Docker Desktop e aplique, **antes** do reboot
+   (mesmo caminho do passo 1b: Settings, opção de VMM / Virtual Machine).
 2. Passo 3 completo (reboot, bloco 2 com o novo `BACKEND`, checklist, print),
    depois os passos 4 e 5.
 3. Primeira vez deste backend (D16): passos 6, 7, 8 (se L-QEMU) e 9, e depois
@@ -603,7 +658,7 @@ OK se aparecer: `PID: …`. SE FALHAR: `PARE` = nada foi lançado.
 
 | Ordem | Passos | Tempo estimado |
 |---|---|---|
-| Preparar L-DVMM | 3, 4, 5, 6, 7, 9; reboot, 3, 5, 10 | 1h |
+| Preparar L-DVMM | 1b (trocar para Docker VMM), 3, 4, 5, 6, 7, 9; reboot, 3, 5, 10 | 1h |
 | Sessão 1 (L-DVMM) | 11 com `K=1`, 12 | 1h50 |
 | Troca → L-QEMU | 13: 3, 4, 5, 6, 7, 8, 9; reboot, 3, 5, 10 | 1h20 |
 | Sessão 2 (L-QEMU) | 11 com `K=2`, 12 | 1h50 |
@@ -615,7 +670,7 @@ OK se aparecer: `PID: …`. SE FALHAR: `PARE` = nada foi lançado.
 
 | Ordem | Passos | Tempo estimado |
 |---|---|---|
-| Preparar L-QEMU | 3, 4, 5, 6, 7, 8, 9; reboot, 3, 5, 10 | 1h20 |
+| Preparar L-QEMU | 1b (manter QEMU), 3, 4, 5, 6, 7, 8, 9; reboot, 3, 5, 10 | 1h20 |
 | Sessão 1 (L-QEMU) | 11 com `K=1`, 12 | 1h50 |
 | Troca → L-DVMM | 13: 3, 4, 5, 6, 7, 9; reboot, 3, 5, 10 | 1h |
 | Sessão 2 (L-DVMM) | 11 com `K=2`, 12 | 1h50 |
@@ -644,6 +699,8 @@ O bloco do passo 11 recusa o lançamento se `backend_sessao K` não for o
 
 ## Histórico do ambiente
 
+- 06/12/2026 ~11h: o Docker Desktop está configurado em L-QEMU **[RELATADO]**
+  pela Sarah. Por isso o passo 1b só exige troca se o sorteio der ABBA.
 - 06/12/2026 ~10h30: o app Claude Desktop (Linux beta) estava instalado; o
   Cowork desse app usa VM QEMU/KVM. A Sarah vai desinstalá-lo antes de
   qualquer K=8 oficial. **[PENDENTE]** Em 06/12 ~10h50 o pacote
