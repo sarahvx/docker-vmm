@@ -333,7 +333,7 @@ agregado das rodadas com `latencia_confiavel`.
 (memtier_benchmark.cpp:2070-2071). A resolução é de pelo menos 50 eventos/s:
 o memtier manda `ceil(r/50)` requisições a cada intervalo
 (memtier_benchmark.cpp:4791-4799), então a taxa efetiva pode ficar alguns %
-abaixo de r (ex.: r = 101 → ~99/s). Se r não puder ser atingido, "memtier will
+abaixo de r quando r > 50 (ex.: r = 101 → 3 a cada 30,3 ms ≈ 99/s); com r ≤ 50 é exata (1 a cada 1/r s). Se r não puder ser atingido, "memtier will
 do as many requests as possible" (mesmas linhas 2662-2665). O JSON grava
 `rate_limit` (linha 721). **[HIPÓTESE, leitura de shard_connection.cpp:1357-1440]**
 é um teto por conexão, não um agendamento aberto: com pipeline 1, uma
@@ -347,7 +347,7 @@ resposta lenta atrasa as próximas e o atraso não vira fila medida.
 | Custo em tempo de código | nenhum (já implementado e testado) | ~1–2 h: parâmetro no driver e no cliente, registro de r, critério de "taxa atingida", testes | igual a P2, mais a divisão por N |
 | Custo em tempo de notebook | nenhum além do piloto | r só pode ser escolhido depois do piloto P1 (capacidade no N máximo, no backend mais lento) + ~30 min por backend de confirmação de r no N máximo | piloto P1 + confirmação em N = 1 (um só memtier com 1 thread precisa dar R) e no N máximo, ~30–40 min por backend |
 | Duração da rodada | igual (60 s) | igual | igual |
-| Riscos | latência medida sob saturação, com cargas diferentes nos dois backends (a latência compara situações diferentes); em N alto a latência mistura fila e contenção de CPU | se r ficar alto, no N máximo o backend mais lento não atinge 16·r·N e vira P1 sem avisar → precisa de critério pré-declarado de taxa atingida (ex.: ≥ 95 % do alvo), que é critério sobre valor medido (decisão da Sarah); se r ficar baixo, N baixo fica ocioso e as diferenças somem | R ≤ capacidade de 1 par (N = 1) → em N alto a carga fica muito leve; R/(16·N) tem de ser inteiro para todos os N (para 1, 4, 16, 64: R múltiplo de 1024); taxa por conexão baixa (ex.: 20/s) fica perto da resolução de 50 eventos/s |
+| Riscos | latência medida sob saturação, com cargas diferentes nos dois backends (a latência compara situações diferentes); em N alto a latência mistura fila e contenção de CPU | se r ficar alto, no N máximo o backend mais lento não atinge 16·r·N e vira P1 sem avisar → precisa de critério pré-declarado de taxa atingida (ex.: ≥ 95 % do alvo), que é critério sobre valor medido (decisão da Sarah); se r ficar baixo, N baixo fica ocioso e as diferenças somem | R ≤ capacidade de 1 par (N = 1) → em N alto a carga fica muito leve; R/(16·N) tem de ser inteiro para todos os N (para 1, 4, 16, 64: R múltiplo de 1024); em N alto a taxa por conexão fica baixa (ex.: R = 20 480 → 20/s por conexão em N = 64) e a latência passa a medir um serviço quase ocioso |
 | Comparabilidade com o Sysbench | igual (Sysbench também é loop fechado, saturando CPU) | diferente | diferente |
 
 ## 11. Limitações
