@@ -29,15 +29,17 @@ Como usar:
 
 | Decisão | Resumo operacional |
 |---|---|
-| D17 | `--repeticoes` = número de **blocos**. Sessão oficial: `--niveis 1 2 4 --repeticoes 15` (45 rodadas). |
+| D17 | `--repeticoes` = número de **blocos**. Sessão oficial (emenda 3): `--niveis 1 4 16 64 --repeticoes 15` (60 rodadas). |
 | D18 | Reboot limpo antes de **cada** sessão oficial e de **cada** K=8, seguido de checklist e preflight oficial. |
 | D19 | S = 20261206. Sessões 1–4 usam S+1…S+4. |
 | D20 | Plano de análise congelado no protocolo. |
-| D21 | Só critério técnico invalida rodada. Continuação: semente S+10+k. Blocos extras: até 3 por backend, semente S+20+k. Todas as rodadas válidas entram; todas as tentativas são relatadas. Inválidas acima de 10% numa condição: parar. Último bloco iniciado só conta como concluído se as 3 rodadas forem válidas. |
+| D21 | Só critério técnico invalida rodada. Continuação: semente S+10+k. Blocos extras: até 3 por backend, semente S+20+k. Todas as rodadas válidas entram; todas as tentativas são relatadas. Inválidas acima de 10% numa condição: parar. Último bloco iniciado só conta como concluído se as 4 rodadas (emenda 3) forem válidas. |
 | D22 | Frequência e temperatura não são amostradas (limitação declarada). |
 | D23 | Parar sempre com **um único** Ctrl+C (primeiro plano) ou **um único** `kill -INT -- -<PID>` (launcher) e esperar a limpeza. Nunca mandar um segundo sinal. |
 | Emenda 1a | Depois do Docker Desktop "running": checklist, captura só de leitura e `sleep 300` antes do preflight de todo K=8 e de toda sessão oficial (inclusive continuação e extras). |
 | Emenda 1b | O `docker run … --version` da captura fica para depois dos pilotos, junto do manifesto. |
+| Emenda 2 | No máximo 2 tentativas de K=8 por backend; mitigação de tela exigida pelo checklist depois de aplicada. |
+| Emenda 3 | D24: N = 1, 4, 16, 64; 15 blocos de 4 rodadas por sessão; ABBA. D25: recuperação de 30 s mantida (dados dos pilotos de capacidade). D26: logs e limpeza sem otimização. Ordem: L-QEMU calibrado primeiro, depois a tentativa 2 do L-DVMM, depois a sessão 1. |
 
 ## 1. Sorteio — FEITO
 
@@ -55,19 +57,20 @@ Como usar:
 | 3 | L-QEMU | QEMU | 20261209 |
 | 4 | L-DVMM | Docker VMM | 20261210 |
 
-## 2. Sequência ABBA — [ESTIMATIVA] ~12 h no total
+## 2. Sequência (emenda 3) — [ESTIMATIVA] ~12 h no total
+
+Os pilotos de capacidade (BLOCO P) dos dois backends já foram feitos. A ordem
+de preparação mudou: os **dois** backends ficam calibrados antes da sessão 1
+(D16 substituída).
 
 | Quando | O que fazer | Tempo |
 |---|---|---|
-| Agora, ainda com o VS Code | BLOCO A (colar); trocar para **Docker VMM**; fechar tudo; reboot | 10 min |
-| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos/bloco_B.sh 1` → mandar a tabela ao revisor | 25 min + revisão |
-| Depois do ok do revisor | `bash ~/campanha_blocos/bloco_C.sh 1` | 10 min |
-| Reboot | `bash ~/campanha_blocos/bloco_D.sh 1` (sessão 1) | 10 min + 1h50 |
-| Fim da sessão 1 | `bash ~/campanha_blocos/bloco_E.sh 1` | 5 min |
-| Trocar para **QEMU** antes do reboot; reboot | `bloco_B.sh 2` → revisor → `bloco_C.sh 2` (inclui o piloto L-QEMU) | 1h |
-| Reboot | `bloco_D.sh 2`, e no fim `bloco_E.sh 2` | 2h |
-| Reboot | `bloco_D.sh 3`, e no fim `bloco_E.sh 3` (extras L-QEMU, se o E pedir) | 2h |
-| Trocar para **Docker VMM** antes do reboot; reboot | `bloco_D.sh 4`, e no fim `bloco_E.sh 4` (extras L-DVMM, se o E pedir) | 2h |
+| Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos/bloco_B.sh 2` → revisor → `bash ~/campanha_blocos/bloco_C.sh 2` (inclui o piloto L-QEMU de 1 bloco) | ~50 min + revisão |
+| Trocar para **Docker VMM** antes do reboot; reboot | `bash ~/campanha_blocos/bloco_B.sh 1 tentativa2` → revisor → `bash ~/campanha_blocos/bloco_C.sh 1` | ~40 min + revisão |
+| Reboot | `bash ~/campanha_blocos/bloco_D.sh 1` (sessão 1), e no fim `bloco_E.sh 1` | 10 min + ~2h15 |
+| Trocar para **QEMU** antes do reboot; reboot | `bloco_D.sh 2`, e no fim `bloco_E.sh 2` | ~2h30 |
+| Reboot | `bloco_D.sh 3`, e no fim `bloco_E.sh 3` (extras L-QEMU, se o E pedir) | ~2h30 |
+| Trocar para **Docker VMM** antes do reboot; reboot | `bloco_D.sh 4`, e no fim `bloco_E.sh 4` (extras L-DVMM, se o E pedir) | ~2h25 |
 
 O BLOCO E sempre imprime o próximo passo.
 
@@ -193,11 +196,11 @@ faça o reboot.
 `~/campanha_blocos/` tem 5 arquivos e o `SHA256SUMS`:
 
 ```text
-ea5036d8f066cfa80c61021299d041dbbf473b5f77d9be1c0618c0a759f35979  bloco_B.sh
-211d3c5ffa6c6d3488a6b587a608843c80070183363423e4827e389eb8f4ab96  bloco_C.sh
-0cd98229368d8a7b7d3193b1a3f3026ef00324498e3276dfb3754fc72ac4f48f  bloco_D.sh
-8eec31841ab721cd2ad1f381deae8007c7f58f82e9424c1e7e35f229ef0755c7  bloco_E.sh
-be66aa9bd7aec7a6b2209503becef5b2ae8b1aa66ce9ff8dea42571e547dfbd6  bloco_P.sh
+9d1fe166e94b54df7065ec229a9947bca7989743b3609491f66150bbced8158c  bloco_B.sh
+dd61cfe613859d721e3b9289656bdc2fc9bb536ab9fa0438767d5639205ccbad  bloco_C.sh
+c3246c6fc9cd7637ff75e6653fd8e70e1732b0ad8eb9e83a63340904d21dd728  bloco_D.sh
+d6199c93c9350272c07da2dce2a5dedae50a9f50f53b00412fb8a2994145f773  bloco_E.sh
+2b4877df0d71f8a6341cf4a232c33a53a9471ab7a59cc1b827a370bfcbbb58d6  bloco_P.sh
 ```
 
 Para conferir à mão: `(cd ~/campanha_blocos && sha256sum -c SHA256SUMS)`.
@@ -289,6 +292,9 @@ BLOCOS="$HOME/campanha_blocos"
 INICIO="$(date +%Y%m%d_%H%M%S)"
 ETAPA="início"
 RESUMO=()
+# Emenda 3 (D24): níveis oficiais e blocos por sessão.
+NIVEIS_OFICIAIS=(1 4 16 64)
+BLOCOS_SESSAO=15
 mkdir -p "$LOGS/prints"
 
 etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
@@ -719,7 +725,7 @@ recusa se ela não tiver LOO 0/8 (emenda 2). Depois faz:
    manda **um** `kill -INT -- -PID`;
 5. em cada piloto, confere `sinal_recebido SIGINT` e que não sobraram
    containers, volumes ou redes `dvmm`;
-6. só no L-QEMU: piloto N=1,2,4 ×2;
+6. só no L-QEMU: piloto funcional de 1 bloco com N = 1, 4, 16, 64 (D10, emenda 3);
 7. manifesto;
 8. `docker run … --version`, anexado à captura. **Para aqui.**
 
@@ -728,7 +734,7 @@ SE FALHAR: siga o `PARE`. Nunca mande um segundo sinal.
 
 ```bash
 #!/usr/bin/env bash
-# Campanha Sysbench (Linux) — BLOCO C: aprovação (depois do ok do revisor), pilotos de parada, piloto L-QEMU (só L-QEMU), manifesto e versão do Sysbench.
+# Campanha Sysbench (Linux) — BLOCO C: aprovação (depois do ok do revisor), pilotos de parada, piloto L-QEMU de 1 bloco (só L-QEMU), manifesto e versão do Sysbench.
 # Uso: bash ~/campanha_blocos/bloco_C.sh K        (mesmo K do BLOCO B)
 # Rode num terminal comum, com bash (não cole no terminal). Não edite:
 # o SHA256SUMS de ~/campanha_blocos confere este arquivo, que é idêntico ao
@@ -742,6 +748,9 @@ BLOCOS="$HOME/campanha_blocos"
 INICIO="$(date +%Y%m%d_%H%M%S)"
 ETAPA="início"
 RESUMO=()
+# Emenda 3 (D24): níveis oficiais e blocos por sessão.
+NIVEIS_OFICIAIS=(1 4 16 64)
+BLOCOS_SESSAO=15
 mkdir -p "$LOGS/prints"
 
 etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
@@ -1147,9 +1156,9 @@ piloto_launcher() {
 }
 
 piloto_qemu() {
-  etapa "Piloto funcional L-QEMU N=1,2,4 x2 (D10, ~16 min). Não toque no notebook."
+  etapa "Piloto funcional L-QEMU: 1 bloco de N=${NIVEIS_OFICIAIS[*]} (D10 + emenda 3, ~10 min). Não toque no notebook."
   lancar "piloto_qemu" --backend L-QEMU --categoria piloto \
-    --resource-saver inativo --niveis 1 2 4 --repeticoes 2 || return 1
+    --resource-saver inativo --niveis "${NIVEIS_OFICIAIS[@]}" --repeticoes 1 || return 1
   if ! esperar_fim "$PID_ATUAL" 3600; then
     pare "o piloto L-QEMU ainda roda depois de 60 min; NÃO mande sinal"
     return 1
@@ -1160,7 +1169,7 @@ piloto_qemu() {
     pare "o piloto L-QEMU não terminou limpo (log: $LOG_ATUAL)"
     return 1
   fi
-  nota "piloto L-QEMU N=1,2,4 x2 encerrado sem falhas"
+  nota "piloto L-QEMU (1 bloco de N=${NIVEIS_OFICIAIS[*]}) encerrado sem falhas"
 }
 
 manifesto_e_versao() {
@@ -1249,7 +1258,7 @@ Depois do reboot, com o Docker Desktop aberto e "running". O bloco faz:
 4. preflight;
 5. worktree limpa;
 6. lança a sessão a partir de `~/campanha_logs`, com
-   `--niveis 1 2 4 --repeticoes 15 --semente S+K`, o `sessao_id`, a
+   `--niveis 1 4 16 64 --repeticoes 15 --semente S+K`, o `sessao_id`, a
    sequência, a posição e a origem do sorteio;
 7. confere os primeiros 2 min (gate) e imprime o PID, o comando de parada e o
    `tail` recomendado.
@@ -1277,6 +1286,9 @@ BLOCOS="$HOME/campanha_blocos"
 INICIO="$(date +%Y%m%d_%H%M%S)"
 ETAPA="início"
 RESUMO=()
+# Emenda 3 (D24): níveis oficiais e blocos por sessão.
+NIVEIS_OFICIAIS=(1 4 16 64)
+BLOCOS_SESSAO=15
 mkdir -p "$LOGS/prints"
 
 etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
@@ -1561,11 +1573,12 @@ ultima_posicao_do_backend() {
 
 blocos_restantes() {
   # Regra aprovada (D21b): o último bloco iniciado só conta como concluído se
-  # as 3 rodadas dele forem válidas; restantes = 15 - concluídos.
-  python3 -B - "$1" <<'PY'
+  # as ${#NIVEIS_OFICIAIS[@]} rodadas dele forem válidas (emenda 3);
+  # restantes = $BLOCOS_SESSAO - concluídos.
+  python3 -B - "$1" "${#NIVEIS_OFICIAIS[@]}" "$BLOCOS_SESSAO" <<'PY'
 import json, re, sys
 from pathlib import Path
-pasta = Path(sys.argv[1])
+pasta, por_bloco, total_blocos = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 padrao = re.compile(r"^bloco(?P<b>\d+)_pos\d+_N\d+$")
 blocos = {}
 for p in (pasta.iterdir() if pasta.is_dir() else []):
@@ -1577,11 +1590,11 @@ for p in (pasta.iterdir() if pasta.is_dir() else []):
             valida = False
         blocos.setdefault(int(m["b"]), []).append(valida)
 ultimo = max(blocos, default=0)
-ultimo_ok = ultimo > 0 and len(blocos[ultimo]) == 3 and all(blocos[ultimo])
+ultimo_ok = ultimo > 0 and len(blocos[ultimo]) == por_bloco and all(blocos[ultimo])
 concluidos = ultimo if ultimo_ok else max(ultimo - 1, 0)
 print(f"último bloco iniciado: {ultimo}; rodadas nele: {len(blocos.get(ultimo, []))}; "
       f"todas válidas: {ultimo_ok}; blocos concluídos: {concluidos}", file=sys.stderr)
-print(15 - concluidos)
+print(total_blocos - concluidos)
 PY
 }
 
@@ -1594,7 +1607,7 @@ preparar_modo() {
         pare "a sessão $K já foi lançada antes; não relance (D21: só continuação ou extras)"
         return 1
       fi
-      ROTULO="sessao-$K"; SESSAO_ID="sessao-$K"; REPETICOES=15; SEMENTE=$((S + K))
+      ROTULO="sessao-$K"; SESSAO_ID="sessao-$K"; REPETICOES=$BLOCOS_SESSAO; SEMENTE=$((S + K))
       ORIGEM="protocolo/sorteio_sessoes.json SHA256=$SHA_SORTEIO"
       ;;
     continuacao)
@@ -1612,8 +1625,8 @@ preparar_modo() {
         return 1
       fi
       REPETICOES="$(blocos_restantes "$pasta")"
-      if [[ ! "$REPETICOES" =~ ^[0-9]+$ ]] || ((REPETICOES < 1 || REPETICOES > 15)); then
-        pare "blocos restantes fora de 1-15: $REPETICOES"
+      if [[ ! "$REPETICOES" =~ ^[0-9]+$ ]] || ((REPETICOES < 1 || REPETICOES > BLOCOS_SESSAO)); then
+        pare "blocos restantes fora de 1-$BLOCOS_SESSAO: $REPETICOES"
         return 1
       fi
       kc=$(( $(compgen -G "$LOGS/continuacao-*_lancamento.txt" | wc -l) + 1 ))
@@ -1644,7 +1657,7 @@ preparar_modo() {
       ;;
   esac
   printf 'Modo %s: sessao_id=%s, %s blocos (%s rodadas), semente %s\n' \
-    "$MODO" "$SESSAO_ID" "$REPETICOES" "$((REPETICOES * 3))" "$SEMENTE"
+    "$MODO" "$SESSAO_ID" "$REPETICOES" "$((REPETICOES * ${#NIVEIS_OFICIAIS[@]}))" "$SEMENTE"
   if [[ "$MODO" != sessao ]]; then
     confirmar "O revisor autorizou esta $MODO?" || { pare "sem autorização do revisor"; return 1; }
   fi
@@ -1677,7 +1690,7 @@ principal() {
   if ! worktree_limpa; then pare "worktree suja antes do lançamento"; return 1; fi
   lancar "$ROTULO" --backend "$BACKEND" --categoria oficial --resource-saver inativo \
     --sessao-id "$SESSAO_ID" --sequencia "$ORDEM" --posicao-sessao "$K" \
-    --origem-sorteio "$ORIGEM" --niveis 1 2 4 --repeticoes "$REPETICOES" \
+    --origem-sorteio "$ORIGEM" --niveis "${NIVEIS_OFICIAIS[@]}" --repeticoes "$REPETICOES" \
     --semente "$SEMENTE" || return 1
   if [[ "$MODO" == extra ]]; then printf '%s\n' "$REPETICOES" >>"$LOGS/extras_${BACKEND}.txt"; fi
   printf 'K=%s\nMODO=%s\nROTULO=%s\nSESSAO_ID=%s\nBACKEND=%s\nREPETICOES=%s\nSEMENTE=%s\nPID=%s\nLOG=%s\nLANCAMENTO=%s\n' \
@@ -1738,6 +1751,9 @@ BLOCOS="$HOME/campanha_blocos"
 INICIO="$(date +%Y%m%d_%H%M%S)"
 ETAPA="início"
 RESUMO=()
+# Emenda 3 (D24): níveis oficiais e blocos por sessão.
+NIVEIS_OFICIAIS=(1 4 16 64)
+BLOCOS_SESSAO=15
 mkdir -p "$LOGS/prints"
 
 etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
@@ -2023,12 +2039,13 @@ ultima_posicao_do_backend() {
 contagem_validas() {
   # Válida = valida:true no orquestrador E verificador independente OK (D21a).
   # Lista as inválidas da sessão, a tabela backend x N de todas as sessões
-  # oficiais e, na última linha, "RESUMO <válidas N1> <N2> <N4> <alerta10> <inválidas na sessão>".
-  python3 -B - "$REPO" "$1" "$BACKEND" <<'PY'
+  # oficiais e, na última linha, "RESUMO <alerta10> <inválidas na sessão> <válidas por N, na ordem de NIVEIS_OFICIAIS>".
+  python3 -B - "$REPO" "$1" "$BACKEND" "${NIVEIS_OFICIAIS[@]}" <<'PY'
 import json, sys
 from collections import Counter
 from pathlib import Path
 repo, pasta_alvo, backend_alvo = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+niveis = [int(n) for n in sys.argv[4:]]
 sys.path.insert(0, str(repo))
 from scripts.verificar_agregado_independente import FalhaVerificacao, RE_RODADA, verificar_rodada
 base = repo / "dados" / "oficial" / "testes_basicos"
@@ -2064,13 +2081,13 @@ for sessao in sorted(p for p in base.iterdir() if p.is_dir()):
             validas[chave] += 1
 print("backend | N | rodadas | válidas | inválidas | inválidas %")
 alerta = 0
-for chave in sorted(total, key=str):
+for chave in sorted(total, key=lambda c: (str(c[0]), c[1])):
     inv = total[chave] - validas[chave]
     pct = 100 * inv / total[chave]
     marca = "  <-- ACIMA DE 10% (D21e)" if pct > 10 else ""
     alerta |= pct > 10
     print(f"{chave[0]} | {chave[1]} | {total[chave]} | {validas[chave]} | {inv} | {pct:.1f}{marca}")
-print("RESUMO", *(validas[(backend_alvo, n)] for n in (1, 2, 4)), int(alerta), invalidas_alvo)
+print("RESUMO", int(alerta), invalidas_alvo, *(validas[(backend_alvo, n)] for n in niveis))
 PY
 }
 
@@ -2079,14 +2096,14 @@ proximo_passo() {
   local proxima=$((K + 1)) b_prox falta feitos v
   if [[ "$(ultima_posicao_do_backend "$BACKEND")" == "$K" ]]; then
     falta=0
-    for v in "$V1" "$V2" "$V4"; do ((30 - v > falta)) && falta=$((30 - v)); done
+    for v in "${VALIDAS[@]}"; do ((30 - v > falta)) && falta=$((30 - v)); done
     feitos="$(awk '{s += $1} END {print s + 0}' "$LOGS/extras_${BACKEND}.txt" 2>/dev/null || echo 0)"
     if ((falta > 0)); then
       if ((feitos + falta > 3)); then
         PROXIMO="PARE: faltam $falta blocos em $BACKEND e só restam $((3 - feitos)) extras (D21c). Avise o revisor."
         return 1
       fi
-      PROXIMO="avise o revisor (faltam rodadas: N1=$V1 N2=$V2 N4=$V4 de 30). Com o ok: reboot e bash ~/campanha_blocos/bloco_D.sh $K extra $falta"
+      PROXIMO="avise o revisor (faltam rodadas: $TEXTO_VALIDAS de 30). Com o ok: reboot e bash ~/campanha_blocos/bloco_D.sh $K extra $falta"
       return 0
     fi
   fi
@@ -2136,7 +2153,7 @@ principal() {
   printf 'Pasta: %s\n' "$pasta"
   status_codigo="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("status"), d.get("codigo"))' "$pasta/resultado_sessao.json" 2>/dev/null)"
   rodadas="$(find "$pasta" -maxdepth 1 -type d -name 'bloco*_pos*_N*' | wc -l)"
-  esperado=$((E_REPETICOES * 3))
+  esperado=$((E_REPETICOES * ${#NIVEIS_OFICIAIS[@]}))
   printf 'resultado: %s; rodadas: %s de %s\n' "${status_codigo:-ausente}" "$rodadas" "$esperado"
   if [[ "${status_codigo%% *}" != concluida* || "$rodadas" -ne "$esperado" ]]; then completa=0; fi
   if [[ -f "$pasta/SHA256SUMS" ]]; then
@@ -2159,9 +2176,17 @@ principal() {
   fi
   printf '%s\n' "$saida" | grep -v '^RESUMO '
   resumo="$(printf '%s\n' "$saida" | sed -n 's/^RESUMO //p')"
-  read -r V1 V2 V4 alerta inval_sessao <<<"$resumo"
+  local campos i
+  read -r -a campos <<<"$resumo"
+  alerta="${campos[0]:-1}"; inval_sessao="${campos[1]:-?}"; VALIDAS=("${campos[@]:2}")
+  if ((${#VALIDAS[@]} != ${#NIVEIS_OFICIAIS[@]})); then
+    pare "RESUMO da contagem ilegível: '$resumo'"
+    return 1
+  fi
+  TEXTO_VALIDAS=""
+  for i in "${!NIVEIS_OFICIAIS[@]}"; do TEXTO_VALIDAS+="${TEXTO_VALIDAS:+ }N${NIVEIS_OFICIAIS[$i]}=${VALIDAS[$i]}"; done
   nota "$E_SESSAO_ID: ${status_codigo:-sem resultado}; $rodadas/$esperado rodadas; $inval_sessao inválida(s) nesta sessão"
-  nota "válidas acumuladas em $BACKEND: N1=$V1 N2=$V2 N4=$V4 (meta 30)"
+  nota "válidas acumuladas em $BACKEND: $TEXTO_VALIDAS (meta 30)"
 
   etapa "Limpeza e worktree"
   local recursos
@@ -2241,6 +2266,9 @@ BLOCOS="$HOME/campanha_blocos"
 INICIO="$(date +%Y%m%d_%H%M%S)"
 ETAPA="início"
 RESUMO=()
+# Emenda 3 (D24): níveis oficiais e blocos por sessão.
+NIVEIS_OFICIAIS=(1 4 16 64)
+BLOCOS_SESSAO=15
 mkdir -p "$LOGS/prints"
 
 etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
@@ -2698,6 +2726,11 @@ principal "$@"
 
 ## Histórico do ambiente
 
+- 06/12/2026 ~17h: pilotos de capacidade feitos nos dois backends; emenda 3
+  (D24–D26): N oficiais = 1, 4, 16, 64; recuperação de 30 s mantida; blocos
+  C, D e E parametrizados; nova ordem: L-QEMU primeiro, depois a tentativa 2
+  do L-DVMM, depois a sessão 1. Código congelado de novo
+  (`pre-k8-codigo-congelado-3`).
 - 06/12/2026 ~15h: decisão da operadora e do revisor de testar N alto. Ordem
   nova: código mínimo (`77a385d`, níveis até 128) → BLOCO P nos dois backends,
   sem calibração → escolha dos níveis → emenda 3 + tag → calibrações (L-QEMU
