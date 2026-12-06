@@ -15,6 +15,7 @@ RESULTADOS = Path("/tmp/redis-resultados")
 VERSAO_MEMTIER = "2.5.1"
 FASES = (("aquecimento", 10), ("medicao", 60))
 ESPERA_LIBERACAO_S = 90
+PAR_MAXIMO = 64  # igual ao maior N de redis_prototipo.NIVEIS_N
 
 
 class FalhaCliente(RuntimeError):
@@ -188,7 +189,7 @@ def interromper(numero, _):
 
 def main():
     argumentos = argparse.ArgumentParser(description=__doc__)
-    argumentos.add_argument("--par", type=int, choices=range(1, 5), required=True)
+    argumentos.add_argument("--par", type=int, choices=range(1, PAR_MAXIMO + 1), required=True)
     argumentos.add_argument("--servidor", required=True)
     args = argumentos.parse_args()
     for sinal in (signal.SIGTERM, signal.SIGINT):

@@ -42,12 +42,22 @@ TAMANHO_VALOR = 256
 PREFIXO = "piloto:"
 FASES = dict(FASES_CLIENTE)
 ANTECEDENCIA_S = 2
+# N = pares cliente/servidor; cada N cria 2N containers. 64 pares = 128
+# containers, o mesmo teto de containers do Sysbench (N até 128).
+NIVEIS_N = (1, 2, 4, 8, 16, 32, 64)
 
 # Limites operacionais da validação funcional. Os pilotos definirão a metodologia.
 FOLGA_DURACAO_MS = 1_000
 LIMITE_DISPERSAO_MS = 250
 MIN_SOBREPOSICAO_MS = 59_000
 LIMITE_OSCILACAO_RELOGIO_MS = 50
+# Prazo operacional (não é critério de validade) para os clientes publicarem
+# estados e encerrarem. Cresce com N porque as chamadas Docker são sequenciais.
+PRAZO_CLIENTES_BASE_S = 25
+
+
+def prazo_clientes_s(n):
+    return PRAZO_CLIENTES_BASE_S + n // 2
 
 PUBLICAR_LIBERACAO = """
 import json, sys, time
@@ -138,7 +148,11 @@ def validar_janelas(pares):
     dispersao_fim = max(fins) - min(fins)
     sobreposicao = min(fins) - max(inicios)
     if max(dispersao_inicio, dispersao_fim) > LIMITE_DISPERSAO_MS or sobreposicao < MIN_SOBREPOSICAO_MS:
-        raise ValueError("Janelas de medição insuficientemente alinhadas.")
+        raise ValueError(
+            "Janelas de medição insuficientemente alinhadas "
+            f"(dispersão início {dispersao_inicio} ms, fim {dispersao_fim} ms, "
+            f"sobreposição {sobreposicao} ms)."
+        )
     intervalos = [f["medicao"]["inicio_epoch_ms"] - f["aquecimento"]["fim_epoch_ms"] for f in pares]
     return {"dispersao_inicio_ms": dispersao_inicio, "dispersao_fim_ms": dispersao_fim,
             "sobreposicao_ms": sobreposicao, "intervalos_entre_fases_ms": intervalos}
@@ -375,7 +389,7 @@ class RodadaRedis:
 
     def esperar_arquivos(self, nome):
         caminhos = [f"/dados/par-{par.numero}/{nome}" for par in self.pares]
-        prazo = time.monotonic() + 25
+        prazo = time.monotonic() + prazo_clientes_s(self.n)
         while time.monotonic() < prazo:
             resposta = docker("container", "exec", self.pares[0].cliente, "python3", "-B",
                               "-c", CONSULTAR_ESTADOS, *caminhos, limite=5)
@@ -413,7 +427,7 @@ class RodadaRedis:
         self.evento("janela_carga_inicio")
         self.carga_iniciada = True
         self.liberar("medicao")
-        prazo = time.monotonic() + ANTECEDENCIA_S + FASES["medicao"] + 25
+        prazo = time.monotonic() + ANTECEDENCIA_S + FASES["medicao"] + prazo_clientes_s(self.n)
         for par in self.pares:
             restante = prazo - time.monotonic()
             if restante <= 0:
@@ -768,7 +782,7 @@ class Interrupcao(KeyboardInterrupt):
 def principal(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ambiente", required=True, choices=("L-DVMM", "L-QEMU"))
-    parser.add_argument("--n", type=int, default=1, choices=(1, 2, 4))
+    parser.add_argument("--n", type=int, default=1, choices=NIVEIS_N)
     parser.add_argument("--imagem-redis", default=IMAGEM_REDIS)
     parser.add_argument("--imagem-cliente", default=IMAGEM_CLIENTE)
     parser.add_argument("--categoria", choices=("piloto", "oficial"), default="piloto")
