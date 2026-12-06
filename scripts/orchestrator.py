@@ -549,6 +549,14 @@ def capturar_ambiente_host(inicio_rodada=None, erro_inicio_rodada=None):
     return ambiente
 
 
+def avaliar_preflight_host(modo):
+    if __package__:
+        from .preflight_ambiente import avaliar_preflight
+    else:
+        from preflight_ambiente import avaliar_preflight
+    return avaliar_preflight(capturar_ambiente_host(), modo)
+
+
 def capturar_diagnostico_falha(pasta_rodada, rotulo, nome_guarda, criados):
     """Salva consultas de melhor esforço sem fazer a limpeza depender delas."""
     comando_ps = [
@@ -1498,6 +1506,7 @@ def coletar_baselines(quantidade, estado_resource_saver):
     PASTA_SESSAO_ATUAL = pasta
     coletados = []
     backend_info = None
+    preflight_relatorio = None
     ambiente_pre_sessao = None
 
     def salvar_resumo(status, erro=None):
@@ -1506,6 +1515,12 @@ def coletar_baselines(quantidade, estado_resource_saver):
             "backend_declarado": AMBIENTE,
             "backend_conferido": backend_info,
             "ambiente_pre_sessao": ambiente_pre_sessao,
+            "preflight_ambiente": (
+                None if preflight_relatorio is None else {
+                    "arquivo": "preflight_ambiente.json",
+                    "status": preflight_relatorio["status"],
+                }
+            ),
             "resource_saver": estado_resource_saver,
             "identidade_codigo": identidade,
             "quantidade_solicitada": quantidade,
@@ -1514,6 +1529,52 @@ def coletar_baselines(quantidade, estado_resource_saver):
         if erro is not None:
             dados["erro"] = f"{type(erro).__name__}: {erro}"
         salvar_json(pasta / "resumo.json", dados)
+
+    try:
+        preflight_relatorio = avaliar_preflight_host("oficial")
+    except (OSError, RuntimeError, ValueError) as erro:
+        salvar_resumo("falha_preflight", erro)
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "falha_preflight",
+            "categoria": "piloto",
+            "etapa": "preflight",
+            "erro": f"{type(erro).__name__}: {erro}",
+        })
+        print(f"ERRO: pré-voo oficial falhou: {erro}")
+        return 1
+    if (
+        not isinstance(preflight_relatorio, dict)
+        or preflight_relatorio.get("modo") != "oficial"
+        or preflight_relatorio.get("status") not in ("PASS", "FAIL")
+        or not isinstance(preflight_relatorio.get("ambiente"), dict)
+        or not isinstance(preflight_relatorio.get("checks"), list)
+    ):
+        erro = ValueError("relatório de pré-voo oficial incompleto ou inválido")
+        salvar_resumo("falha_preflight", erro)
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "falha_preflight",
+            "categoria": "piloto",
+            "etapa": "preflight",
+            "erro": str(erro),
+        })
+        print(f"ERRO: {erro}")
+        return 1
+
+    salvar_json(pasta / "preflight_ambiente.json", preflight_relatorio)
+    ambiente_pre_sessao = preflight_relatorio["ambiente"]
+    if preflight_relatorio["status"] == "FAIL":
+        salvar_resumo("bloqueado_preflight")
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "bloqueado_preflight",
+            "categoria": "piloto",
+            "etapa": "preflight",
+            "preflight": "preflight_ambiente.json",
+        })
+        print("Pré-voo oficial FAIL; coleta de baselines cancelada.")
+        return 1
 
     for indice in range(1, quantidade + 1):
         try:

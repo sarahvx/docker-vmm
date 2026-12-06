@@ -487,6 +487,15 @@ class TesteSessao(unittest.TestCase):
             o, "capturar_ambiente_host",
             return_value={"hipervisor_concorrente_detectado": False},
         ))
+        self.preflight_host = self.enterContext(patch.object(
+            o, "avaliar_preflight_host",
+            return_value={
+                "modo": "oficial",
+                "status": "PASS",
+                "checks": [{"item": "modulo_vbox", "status": "WARN"}],
+                "ambiente": {"hipervisor_concorrente_detectado": False},
+            },
+        ))
         self.enterContext(patch.object(
             o, "conferir_backend_sem_criar_container",
             return_value={
@@ -904,6 +913,15 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(resumo["status"], "concluida")
         self.assertEqual(len(resumo["baselines_coletados"]), 2)
         self.assertEqual(resumo["identidade_codigo"], self.identidade)
+        self.assertEqual(
+            resumo["preflight_ambiente"],
+            {"arquivo": "preflight_ambiente.json", "status": "PASS"},
+        )
+        preflight = json.loads(
+            (pasta / "preflight_ambiente.json").read_text()
+        )
+        self.assertEqual(preflight["modo"], "oficial")
+        self.assertEqual(preflight["checks"][0]["status"], "WARN")
         self.assertFalse(
             resumo["ambiente_pre_sessao"]["hipervisor_concorrente_detectado"]
         )
@@ -918,7 +936,34 @@ class TesteSessao(unittest.TestCase):
             self.assertIn("processos_top15", baseline)
             self.assertTrue((pasta / baseline["arquivos_brutos"]).is_dir())
         self.assertEqual(self.comandos, [("version",), ("version",)])
+        self.preflight_host.assert_called_once_with("oficial")
         self.preflight.assert_not_called()
+
+    def test_somente_baseline_fail_no_preflight_aborta_antes_da_coleta(self):
+        self.preflight_host.return_value = {
+            "modo": "oficial",
+            "status": "FAIL",
+            "checks": [{"item": "alimentacao_ac", "status": "FAIL"}],
+            "ambiente": {"hipervisor_concorrente_detectado": False},
+        }
+
+        codigo = o.principal(["--somente-baseline", "2"])
+
+        self.assertEqual(codigo, 1)
+        pasta, = (self.raiz / "dados" / "piloto" / "calibracao").iterdir()
+        preflight = json.loads(
+            (pasta / "preflight_ambiente.json").read_text()
+        )
+        resultado = json.loads(
+            (pasta / "resultado_sessao.json").read_text()
+        )
+        self.assertEqual(preflight["status"], "FAIL")
+        self.assertEqual(resultado["status"], "bloqueado_preflight")
+        self.assertFalse(list(pasta.glob("baseline_*.json")))
+        self.assertFalse(list(pasta.glob("brutos_baseline_*")))
+        self.assertEqual(self.comandos, [])
+        self.coletor_sessao.iniciar.assert_not_called()
+        self.assertTrue((pasta / "SHA256SUMS").is_file())
 
     def test_somente_baseline_recusa_worktree_suja_antes_de_criar_recursos(self):
         identidade_suja = {
@@ -937,6 +982,7 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(self.comandos, [])
         self.coletor_sessao.iniciar.assert_not_called()
         self.preflight.assert_not_called()
+        self.preflight_host.assert_not_called()
         self.assertIn("worktree suja", self.terminal.getvalue())
 
     def test_somente_baseline_aborta_sem_coletor_se_docker_nao_responde(self):
