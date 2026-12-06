@@ -1,0 +1,278 @@
+"""Sessão Redis com Docker simulado (sem Docker real)."""
+
+import csv
+import json
+import os
+import signal
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import orchestrator
+from scripts import redis_prototipo as prototipo
+from scripts import redis_sessao as sessao
+from test_redis_latencia import hgrm
+from test_redis_prototipo import DockerSimulado, capturar_janela_simulada
+
+MEMINFO = "MemTotal:        4058000 kB\nMemFree:  100 kB\nMemAvailable:    3000000 kB\n"
+IDS = {"redis": "sha256:" + "a" * 64, "memtier": "sha256:" + "b" * 64}
+REFERENCIAS = {prototipo.IMAGEM_REDIS: IDS["redis"], prototipo.IMAGEM_CLIENTE: IDS["memtier"]}
+
+
+class DockerSessao(DockerSimulado):
+    """Acrescenta o que a sessão usa: image inspect, meminfo e .hgrm coerente."""
+
+    def __init__(self, problema=None, ao_esperar=None, ao_parar=None):
+        super().__init__(problema)
+        self.ao_esperar = ao_esperar
+        self.ao_parar = ao_parar
+
+    def __call__(self, *args, entrada=None, **kwargs):
+        if args[:2] == ("image", "inspect"):
+            self.chamadas.append(args)
+            return subprocess.CompletedProcess(args, 0, REFERENCIAS[args[-1]] + "\n", "")
+        if args[:2] == ("container", "exec") and "/proc/meminfo" in args:
+            self.chamadas.append(args)
+            return subprocess.CompletedProcess(args, 0, MEMINFO, "")
+        if args[:2] == ("container", "wait") and self.ao_esperar:
+            acao, self.ao_esperar = self.ao_esperar, None
+            acao()
+        if args[:2] == ("container", "stop") and self.ao_parar:
+            acao, self.ao_parar = self.ao_parar, None
+            acao()
+        return super().__call__(*args, entrada=entrada, **kwargs)
+
+    def copiar_cliente(self, origem, destino):
+        super().copiar_cliente(origem, destino)
+        if self.contadores:
+            idx = int(self.recursos["container"][origem.split(":")[0]]["nome"].split("-")[-1])
+            ops = 600 * idx
+            (Path(destino) / "medicao-latencia_GET_command_run_1.hgrm").write_text(hgrm([
+                (0.05, 0.0, 1), (0.1, 0.5, ops // 2), (0.4, 0.99, ops * 99 // 100),
+                (0.5, 1.0, ops)]))
+
+
+def resumo_host(*_args):
+    return {"cpu_pct": {"cpu_total_pct": {"media": 42.0}}, "ram_disponivel_kib": {"minimo": 123},
+            "pswpin_delta_paginas": 0, "pswpout_delta_paginas": 0}
+
+
+class TestSessaoRedis(unittest.TestCase):
+    def executar(self, argumentos, fake=None, gate="nao_calibrado", saude=None, manifesto=None):
+        fake = fake or DockerSessao()
+        identidade = {"commit": "abc", "worktree_limpo": True, "worktree_status_porcelain": [],
+                      "arquivos_sha256": {}}
+
+        def pre_voo(rodada):
+            rodada.configuracao["imagens"] = {"redis": {"id": IDS["redis"]},
+                                              "memtier": {"id": IDS["memtier"]}}
+
+        with tempfile.TemporaryDirectory() as raiz:
+            raiz = Path(raiz)
+            extra = []
+            if manifesto is not None:
+                caminho = raiz / "manifesto.json"
+                caminho.write_text(json.dumps(manifesto))
+                extra = ["--manifesto-imagens", str(caminho)]
+            with patch.object(sessao, "RAIZ", raiz), patch.object(sessao, "REPO_RAIZ", raiz), \
+                    patch.object(prototipo, "RAIZ", raiz), patch.object(prototipo, "docker", fake), \
+                    patch.object(prototipo, "ColetorHost") as coletor_rodada, \
+                    patch.object(sessao, "ColetorHost") as coletor_sessao, \
+                    patch.object(prototipo.RodadaRedis, "pre_voo", pre_voo), \
+                    patch.object(prototipo, "capturar_janela", side_effect=capturar_janela_simulada), \
+                    patch.object(sessao, "capturar_janela", side_effect=capturar_janela_simulada), \
+                    patch.object(sessao, "capturar_processos", return_value={}), \
+                    patch.object(prototipo, "avaliar_suficiencia",
+                                 return_value={"estado": True, "motivos": [], "amostras": 60}), \
+                    patch.object(sessao, "avaliar_gate_sessao",
+                                 return_value={"estado": gate, "motivos": []}), \
+                    patch.object(prototipo, "identidade_codigo", return_value=identidade), \
+                    patch.object(sessao, "identidade_codigo", return_value=identidade), \
+                    patch.object(sessao, "verificar_saude_docker",
+                                 side_effect=saude or (lambda: "ok")), \
+                    patch.object(sessao, "capturar_ambiente_host",
+                                 return_value={"hipervisor_concorrente_detectado": False}), \
+                    patch.object(sessao, "avaliar_preflight", return_value={"resultado": "PASS"}), \
+                    patch.object(sessao, "conferir_backend_sem_criar_container",
+                                 return_value={"backend_conferido": "ok"}), \
+                    patch.object(sessao, "resumir_janela", side_effect=resumo_host), \
+                    patch.object(prototipo.time, "sleep"):
+                coletor_rodada.return_value.parar.return_value = 0
+                coletor_sessao.return_value.parar.return_value = 0
+                codigo = sessao.principal(["--backend", "L-DVMM", *argumentos, *extra])
+            pastas = list((raiz / "dados").glob("*/redis/*")) if (raiz / "dados").exists() else []
+            dados = {}
+            linhas = []
+            if pastas:
+                pasta, = pastas
+                for arquivo in pasta.rglob("*.json"):
+                    dados[str(arquivo.relative_to(pasta))] = json.loads(arquivo.read_text())
+                if (pasta / "resultados_redis.csv").exists():
+                    with (pasta / "resultados_redis.csv").open(encoding="utf-8") as f:
+                        linhas = list(csv.DictReader(f))
+                dados["_SHA256SUMS"] = (pasta / "SHA256SUMS").exists()
+                eventos = pasta / "eventos_host.csv"
+                dados["_eventos"] = eventos.read_text() if eventos.exists() else ""
+        return codigo, dados, linhas, fake
+
+    def test_parametros(self):
+        sessao.validar_parametros([1, 64], 30, None, "piloto")
+        casos = (([3], 1, None, "piloto", False), ([1, 1], 1, None, "piloto", False),
+                 ([1], 0, None, "piloto", False), ([1], 31, None, "piloto", False),
+                 ([1], 1, None, "oficial", False), ([1], 1, 5, "oficial", True),
+                 ([128], 1, None, "piloto", False), ([1], 1, -1, "piloto", False))
+        for caso in casos:
+            with self.subTest(caso=caso), self.assertRaises(ValueError):
+                sessao.validar_parametros(*caso)
+
+    def test_cronograma_igual_ao_do_sysbench_e_ordem_fixa(self):
+        niveis = [1, 4, 16, 64]
+        cronograma = sessao.montar_cronograma(niveis, 15, 123)
+        esperado = orchestrator.gerar_cronograma(niveis, 15, 123)
+        self.assertEqual(cronograma["blocos"], esperado["blocos"])
+        self.assertEqual(cronograma["workload"], "redis")
+        fixo = sessao.montar_cronograma(niveis, 2, 123, ordem_fixa=True)
+        self.assertEqual([b["ordem_niveis"] for b in fixo["blocos"]], [niveis, niveis])
+
+    def test_mostrar_cronograma_nao_usa_docker(self):
+        with tempfile.TemporaryDirectory() as raiz, patch.object(prototipo, "docker") as docker, \
+                patch("sys.stdout"):
+            destino = Path(raiz) / "c.json"
+            codigo = sessao.principal(["--mostrar-cronograma", str(destino), "--semente", "7",
+                                       "--niveis", "1", "8", "--repeticoes", "3"])
+            self.assertEqual(codigo, 0)
+            self.assertEqual(len(json.loads(destino.read_text())["blocos"]), 3)
+            self.assertTrue(Path(str(destino) + ".sha256").exists())
+            docker.assert_not_called()
+
+    def test_meminfo(self):
+        self.assertEqual(sessao.ler_meminfo(MEMINFO),
+                         {"memtotal_kib": 4058000, "memavailable_kib": 3000000})
+
+    def test_sessao_piloto_com_dois_niveis_validos_e_limpa(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "2", "--repeticoes", "1", "--semente", "1"])
+        self.assertEqual(codigo, 0)
+        resultado = dados["resultado_sessao.json"]
+        self.assertEqual(resultado["status"], "concluida")
+        self.assertEqual((resultado["rodadas_tentadas"], resultado["rodadas_validas"]), (2, 2))
+        self.assertEqual(sorted(int(l["n"]) for l in linhas), [1, 2])
+        por_n = {int(l["n"]): l for l in linhas}
+        self.assertEqual(float(por_n[2]["get_s_redis_agregado"]), 30.0)
+        self.assertEqual(float(por_n[2]["ops_s_memtier_agregado"]), 30.0)
+        self.assertEqual(por_n[2]["latencia_confiavel"], "True")
+        self.assertEqual(float(por_n[2]["p99_ms_agregado"]), 0.4)
+        self.assertEqual(float(por_n[2]["cpu_total_media_pct_carga"]), 42.0)
+        self.assertEqual(int(por_n[2]["vm_memavailable_kib_pos_preparo"]), 3000000)
+        self.assertEqual(por_n[2]["containers"], "4")
+        self.assertFalse(any(fake.recursos.values()))
+        self.assertTrue(dados["_SHA256SUMS"])
+        rodada = next(v for k, v in dados.items() if k.endswith("resultado_rodada.json"))
+        self.assertTrue(rodada["valida"])
+        self.assertEqual(dados["configuracao_sessao.json"]["imagens_ids"], IDS)
+
+    def test_oficial_exige_manifesto_antes_de_criar_pasta(self):
+        with patch("sys.stdout"):
+            codigo, dados, _, fake = self.executar(
+                ["--categoria", "oficial", "--semente", "1", "--resource-saver", "inativo",
+                 "--sessao-id", "r1", "--sequencia", "ABBA", "--posicao-sessao", "1",
+                 "--origem-sorteio", "teste"])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados, {})
+        self.assertEqual(fake.chamadas, [])
+
+    def oficial(self, manifesto_ids, gate="aprovado"):
+        manifesto = {"imagens": {nome: {"id": valor} for nome, valor in manifesto_ids.items()},
+                     "tar_sha256": "c" * 64}
+        with patch("sys.stdout"):
+            return self.executar(
+                ["--categoria", "oficial", "--semente", "1", "--resource-saver", "inativo",
+                 "--sessao-id", "r1", "--sequencia", "ABBA", "--posicao-sessao", "1",
+                 "--origem-sorteio", "teste", "--niveis", "1"], gate=gate, manifesto=manifesto)
+
+    def test_oficial_bloqueado_pelo_gate_sem_criar_containers(self):
+        codigo, dados, _, fake = self.oficial(IDS, gate="nao_calibrado")
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "bloqueado_por_gate_baseline")
+        self.assertFalse(any(c[:2] == ("container", "create") for c in fake.chamadas))
+
+    def test_oficial_recusa_imagem_com_id_diferente_do_manifesto(self):
+        codigo, dados, _, fake = self.oficial({"redis": IDS["redis"], "memtier": "sha256:" + "f" * 64})
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "falha_infraestrutura")
+        self.assertFalse(any(c[:2] == ("container", "create") for c in fake.chamadas))
+
+    def test_oficial_com_manifesto_correto_roda(self):
+        codigo, dados, linhas, _ = self.oficial(IDS)
+        self.assertEqual(codigo, 0, dados.get("resultado_sessao.json"))
+        self.assertEqual(len(linhas), 1)
+        self.assertEqual(dados["configuracao_sessao.json"]["manifesto_imagens"]["ids"], IDS)
+
+    def test_docker_sem_resposta_encerra_a_sessao(self):
+        chamadas = []
+
+        def saude():
+            chamadas.append(1)
+            if len(chamadas) == 4:  # início, conferência, rodada 1, rodada 2
+                raise orchestrator.DockerNaoResponsivo("sem resposta")
+            return "ok"
+
+        with patch("sys.stdout"):
+            codigo, dados, linhas, _ = self.executar(
+                ["--niveis", "1", "2", "--semente", "1"], saude=saude)
+        self.assertEqual(codigo, 1)
+        resultado = dados["resultado_sessao.json"]
+        self.assertEqual(resultado["status"], "docker_nao_responsivo")
+        self.assertIn("falha_infraestrutura", resultado["categorias_falha"])
+        self.assertEqual(resultado["rodadas_tentadas"], 1)
+        self.assertEqual(len(linhas), 1)
+
+    def test_limpeza_nao_confirmada_encerra_a_sessao(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, _ = self.executar(
+                ["--niveis", "1", "2", "--ordem-fixa"], fake=DockerSessao("copia_falha"))
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "limpeza_nao_confirmada")
+        self.assertEqual(len(linhas), 1)
+        self.assertEqual(linhas[0]["valida"], "False")
+        self.assertIn("falha_infraestrutura", linhas[0]["categorias_falha"])
+
+    def test_desalinhamento_invalida_e_registra_diagnostico(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "2"], fake=DockerSessao("desalinhado"))
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "concluida_com_invalidas")
+        linha, = linhas
+        self.assertEqual(linha["valida"], "False")
+        self.assertIn("dispersão início", linha["motivo"])
+        self.assertGreaterEqual(float(linha["dispersao_inicio_ms"]), 1000)
+        self.assertIn("falha_workload", linha["categorias_falha"])
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_um_sinal_real_para_a_sessao_e_o_segundo_so_e_registrado(self):
+        def sinal():
+            os.kill(os.getpid(), signal.SIGINT)
+
+        fake = DockerSessao(ao_esperar=sinal, ao_parar=sinal)
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "2", "--repeticoes", "2", "--semente", "3"], fake=fake)
+        self.assertEqual(codigo, 130)
+        resultado = dados["resultado_sessao.json"]
+        self.assertEqual(resultado["status"], "interrompida")
+        self.assertEqual(resultado["rodadas_tentadas"], 1)
+        linha, = linhas
+        self.assertEqual(linha["interrupcao"], "SIGINT")
+        self.assertEqual(linha["valida"], "False")
+        self.assertEqual(dados["_eventos"].count("sinal_recebido"), 2)
+        self.assertFalse(any(fake.recursos.values()))
+        self.assertTrue(dados["_SHA256SUMS"])
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
+
+if __name__ == "__main__":
+    unittest.main()
