@@ -133,7 +133,8 @@ def principal(argv=None):
         livre = "?" if l["memoria_vm_livre_min"] is None else f"{100 * l['memoria_vm_livre_min']:.0f}%"
         print(f"{l['backend']} | {l['n']} | {l['containers']} | {l['validas']}/{l['tentadas']} "
               f"| {l['duracao_media_s']:.0f} | {l['dispersao_max_ms']} | {livre} "
-              f"| {l['get_s_mediana']:.0f} | {'SIM' if l['aprovado'] else 'NÃO'} "
+              f"| {'-' if l['get_s_mediana'] != l['get_s_mediana'] else round(l['get_s_mediana'])} "
+              f"| {'SIM' if l['aprovado'] else 'NÃO'} "
               f"| {'; '.join(l['motivos'])}")
     maximo = n_maximo(tabela)
     print(f"N máximo aprovado em todos os backends: {maximo}")
