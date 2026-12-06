@@ -1509,7 +1509,10 @@ def coletar_baselines(quantidade, estado_resource_saver):
     coletados = []
     backend_info = None
     preflight_relatorio = None
+    preflight_sha256 = None
     ambiente_pre_sessao = None
+    id_coleta_k8 = None
+    boot_id = None
 
     def salvar_resumo(status, erro=None):
         dados = {
@@ -1525,6 +1528,9 @@ def coletar_baselines(quantidade, estado_resource_saver):
             ),
             "resource_saver": estado_resource_saver,
             "identidade_codigo": identidade,
+            "id_coleta_k8": id_coleta_k8,
+            "boot_id": boot_id,
+            "preflight_sha256": preflight_sha256,
             "quantidade_solicitada": quantidade,
             "baselines_coletados": coletados,
         }
@@ -1553,6 +1559,8 @@ def coletar_baselines(quantidade, estado_resource_saver):
         or preflight_relatorio.get("status") not in ("PASS", "FAIL")
         or not isinstance(preflight_relatorio.get("ambiente"), dict)
         or not isinstance(preflight_relatorio.get("checks"), list)
+        or not isinstance(preflight_relatorio.get("resource_saver"), dict)
+        or preflight_relatorio["resource_saver"].get("estado") != "inativo"
     ):
         erro = ValueError("relatório de pré-voo oficial incompleto ou inválido")
         salvar_resumo("falha_preflight", erro)
@@ -1579,6 +1587,24 @@ def coletar_baselines(quantidade, estado_resource_saver):
         })
         print("Pré-voo oficial FAIL; coleta de baselines cancelada.")
         return 1
+
+    preflight_sha256 = hashlib.sha256(
+        (pasta / "preflight_ambiente.json").read_bytes()
+    ).hexdigest()
+    boot_id = configuracao_host().get("boot_id")
+    if not isinstance(boot_id, str) or not boot_id.strip():
+        erro = ValueError("boot_id do host indisponível para rastrear o K=8")
+        salvar_resumo("falha_preflight", erro)
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "falha_preflight",
+            "categoria": "piloto",
+            "etapa": "boot_id",
+            "erro": str(erro),
+        })
+        print(f"ERRO: {erro}")
+        return 1
+    id_coleta_k8 = str(uuid4())
 
     for indice in range(1, quantidade + 1):
         try:
@@ -1649,9 +1675,30 @@ def coletar_baselines(quantidade, estado_resource_saver):
         finally:
             codigo_coletor = coletor.parar()
 
+        host_csv = pasta_bruta / "host.csv"
+        try:
+            if not host_csv.is_file():
+                raise FileNotFoundError(f"CSV do host ausente: {host_csv}")
+            host_csv_sha256 = hashlib.sha256(host_csv.read_bytes()).hexdigest()
+        except OSError as erro:
+            salvar_resumo("falha_instrumentacao", erro)
+            salvar_json(pasta / "resultado_sessao.json", {
+                "codigo": 1,
+                "status": "falha_instrumentacao",
+                "categoria": "piloto",
+                "etapa": f"baseline_{indice:02d}",
+                "erro": f"{type(erro).__name__}: {erro}",
+            })
+            print(f"ERRO: {erro}")
+            return 1
+
         baseline = {
             "indice": indice,
             "horario_utc": datetime.now(timezone.utc).isoformat(),
+            "id_coleta_k8": id_coleta_k8,
+            "boot_id": boot_id,
+            "preflight_sha256": preflight_sha256,
+            "host_csv_sha256": host_csv_sha256,
             "backend": backend_info["backend_declarado"],
             "backend_conferido": backend_info["backend_conferido"],
             "resource_saver": estado_resource_saver,

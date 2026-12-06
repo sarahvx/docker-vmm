@@ -482,7 +482,9 @@ class TesteSessao(unittest.TestCase):
         # Substitui o subprocesso. O tratamento de returncode em executar_docker continua real.
         self.enterContext(patch.object(o.subprocess, "run", side_effect=self.docker_simulado))
         self.preflight = self.enterContext(patch.object(o, "conferir_ambiente", return_value={}))
-        self.enterContext(patch.object(o, "configuracao_host", return_value={}))
+        self.enterContext(patch.object(
+            o, "configuracao_host", return_value={"boot_id": "boot-teste"}
+        ))
         self.enterContext(patch.object(
             o, "capturar_ambiente_host",
             return_value={"hipervisor_concorrente_detectado": False},
@@ -493,6 +495,10 @@ class TesteSessao(unittest.TestCase):
                 "modo": "oficial",
                 "status": "PASS",
                 "checks": [{"item": "modulo_vbox", "status": "WARN"}],
+                "resource_saver": {
+                    "estado": "inativo",
+                    "origem": "declaracao_operador",
+                },
                 "ambiente": {"hipervisor_concorrente_detectado": False},
             },
         ))
@@ -990,6 +996,10 @@ class TesteSessao(unittest.TestCase):
         )
         self.assertEqual(preflight["modo"], "oficial")
         self.assertEqual(preflight["checks"][0]["status"], "WARN")
+        self.assertEqual(preflight["resource_saver"]["estado"], "inativo")
+        self.assertEqual(resumo["boot_id"], "boot-teste")
+        self.assertTrue(resumo["id_coleta_k8"])
+        self.assertEqual(len(resumo["preflight_sha256"]), 64)
         self.assertFalse(
             resumo["ambiente_pre_sessao"]["hipervisor_concorrente_detectado"]
         )
@@ -1000,6 +1010,17 @@ class TesteSessao(unittest.TestCase):
             self.assertEqual(baseline["backend"], o.AMBIENTE)
             self.assertEqual(baseline["resource_saver"], "inativo")
             self.assertEqual(baseline["identidade_codigo"], self.identidade)
+            self.assertEqual(baseline["id_coleta_k8"], resumo["id_coleta_k8"])
+            self.assertEqual(baseline["boot_id"], "boot-teste")
+            self.assertEqual(
+                baseline["preflight_sha256"], resumo["preflight_sha256"]
+            )
+            self.assertEqual(
+                baseline["host_csv_sha256"],
+                hashlib.sha256(
+                    (pasta / baseline["arquivos_brutos"] / "host.csv").read_bytes()
+                ).hexdigest(),
+            )
             self.assertIs(baseline["suficiencia"]["estado"], True)
             self.assertIn("processos_top15", baseline)
             self.assertTrue((pasta / baseline["arquivos_brutos"]).is_dir())
@@ -1007,11 +1028,27 @@ class TesteSessao(unittest.TestCase):
         self.preflight_host.assert_called_once_with("oficial", "inativo")
         self.preflight.assert_not_called()
 
+    def test_somente_baseline_sem_boot_id_aborta_antes_da_coleta(self):
+        with patch.object(o, "configuracao_host", return_value={}):
+            codigo = o.principal([
+                "--somente-baseline", "1", "--resource-saver", "inativo",
+            ])
+
+        self.assertEqual(codigo, 1)
+        pasta, = (self.raiz / "dados" / "piloto" / "calibracao").iterdir()
+        resultado = json.loads((pasta / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "falha_preflight")
+        self.assertEqual(resultado["etapa"], "boot_id")
+        self.assertFalse(list(pasta.glob("baseline_*.json")))
+        self.assertEqual(self.comandos, [])
+        self.coletor_sessao.iniciar.assert_not_called()
+
     def test_somente_baseline_fail_no_preflight_aborta_antes_da_coleta(self):
         self.preflight_host.return_value = {
             "modo": "oficial",
             "status": "FAIL",
             "checks": [{"item": "alimentacao_ac", "status": "FAIL"}],
+            "resource_saver": {"estado": "inativo"},
             "ambiente": {"hipervisor_concorrente_detectado": False},
         }
 

@@ -124,7 +124,8 @@ Uma execução plenamente aprovada da suíte em clone limpo ainda está
 O preflight isolado do host não consulta Docker nem usa sudo:
 
 ```bash
-python3 -B scripts/preflight_ambiente.py --modo oficial --resource-saver inativo --saida preflight_oficial.json
+python3 -B scripts/preflight_ambiente.py \
+  --modo oficial --resource-saver inativo --saida preflight_oficial.json
 ```
 
 - **[VERIFICADO]** No host desta inspeção, o comando retornou `FAIL`: o check
@@ -154,7 +155,8 @@ worktree; preserve-os e distribua-os separadamente com seus hashes.
    L-QEMU:
 
    ```bash
-   python3 -B scripts/orchestrator.py --categoria piloto --resource-saver inativo --somente-baseline 8
+   python3 -B scripts/orchestrator.py \
+     --categoria piloto --resource-saver inativo --somente-baseline 8
    ```
 
    **[NÃO VERIFICADO nesta auditoria]** O comando exige Docker responsivo,
@@ -162,7 +164,11 @@ worktree; preserve-os e distribua-os separadamente com seus hashes.
    `Baselines coletados em: <pasta>`; essa saída não foi produzida nesta
    auditoria.
 3. Revise os oito JSONs, suficiência, códigos do coletor, preflight, identidade
-   do código, CSVs e `SHA256SUMS`. Preserve também tentativas incompletas.
+   do código, CSVs e `SHA256SUMS`. Cada baseline registra o ID da coleta,
+   `boot_id`, hash do preflight oficial e hash do próprio `host.csv`. O
+   calibrador verifica que os oito registros coincidem e preserva esses hashes
+   e as seis métricas por baseline na proposta. Preserve também tentativas
+   incompletas.
 4. Gere uma proposta sem ativá-la:
 
    ```bash

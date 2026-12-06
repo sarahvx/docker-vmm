@@ -154,7 +154,7 @@ def _motivos_reprovacao(amostra, limiares):
     return motivos
 
 
-def gerar_proposta(baselines, backend):
+def gerar_proposta(baselines, backend, rastreabilidade=None):
     if backend not in BACKENDS:
         raise ValueError(f"backend inválido: {backend}")
     if len(baselines) != QUANTIDADE_BASELINES:
@@ -202,7 +202,7 @@ def gerar_proposta(baselines, backend):
         })
     reprovadas = sum(item["reprovado"] for item in leave_one_out)
 
-    return {
+    proposta = {
         "tipo": "proposta_nao_oficial",
         "regra": "v1",
         "backend": backend,
@@ -226,6 +226,113 @@ def gerar_proposta(baselines, backend):
             "uso": "registrados nos baselines; não entram nos limiares nem no gate",
         },
     }
+    if rastreabilidade is not None:
+        metricas_rastreaveis = (
+            *METRICAS_CPU,
+            "ram_disponivel_min_kib",
+            "pswpin_total",
+            "pswpout_total",
+        )
+        proposta.update({
+            "criado_em": datetime.now(timezone.utc).isoformat(),
+            "id_coleta_k8": rastreabilidade["id_coleta_k8"],
+            "boot_id": rastreabilidade["boot_id"],
+            "preflight_sha256": rastreabilidade["preflight_sha256"],
+            "baselines_sha256": rastreabilidade["baselines_sha256"],
+            "metricas_por_baseline": [
+                {
+                    "baseline": indice,
+                    **{
+                        metrica: amostra[metrica]
+                        for metrica in metricas_rastreaveis
+                    },
+                }
+                for indice, amostra in enumerate(amostras, 1)
+            ],
+        })
+    return proposta
+
+
+def _sha256_valido(valor):
+    return (
+        isinstance(valor, str)
+        and len(valor) == 64
+        and all(caractere in "0123456789abcdef" for caractere in valor)
+    )
+
+
+def _validar_rastreabilidade_baselines(diretorio, caminhos, baselines):
+    diretorio = Path(diretorio).resolve()
+    caminho_preflight = diretorio / "preflight_ambiente.json"
+    try:
+        bytes_preflight = caminho_preflight.read_bytes()
+    except OSError as erro:
+        raise ValueError(f"pré-voo oficial ausente ou ilegível: {erro}") from erro
+    try:
+        preflight = json.loads(bytes_preflight)
+    except (json.JSONDecodeError, UnicodeDecodeError) as erro:
+        raise ValueError(f"JSON do pré-voo inválido: {erro}") from erro
+    if (
+        not isinstance(preflight, dict)
+        or preflight.get("modo") != "oficial"
+        or preflight.get("status") != "PASS"
+        or not isinstance(preflight.get("resource_saver"), dict)
+        or preflight["resource_saver"].get("estado") != "inativo"
+    ):
+        raise ValueError("é necessário um preflight oficial PASS com Resource Saver inativo")
+    preflight_sha256 = hashlib.sha256(bytes_preflight).hexdigest()
+
+    for campo in ("id_coleta_k8", "boot_id"):
+        valores = [item.get(campo) for item in baselines]
+        if any(not isinstance(valor, str) or not valor.strip() for valor in valores):
+            raise ValueError(f"{campo} ausente em um ou mais baselines")
+        if len(set(valores)) != 1:
+            raise ValueError(f"{campo} diverge entre os baselines")
+
+    hashes_preflight = [item.get("preflight_sha256") for item in baselines]
+    if any(not _sha256_valido(valor) for valor in hashes_preflight):
+        raise ValueError("preflight_sha256 ausente ou inválido nos baselines")
+    if len(set(hashes_preflight)) != 1 or hashes_preflight[0] != preflight_sha256:
+        raise ValueError("preflight_sha256 diverge do preflight oficial PASS")
+
+    digest_baselines = hashlib.sha256()
+    for caminho_json, baseline in zip(caminhos, baselines):
+        bruto_relativo = baseline.get("arquivos_brutos")
+        if not isinstance(bruto_relativo, str) or not bruto_relativo.strip():
+            raise ValueError(f"{caminho_json.name}: caminho dos brutos ausente")
+        pasta_bruta = (diretorio / bruto_relativo).resolve()
+        try:
+            pasta_bruta.relative_to(diretorio)
+        except ValueError as erro:
+            raise ValueError(
+                f"{caminho_json.name}: caminho dos brutos fora do K=8"
+            ) from erro
+        host_csv = pasta_bruta / "host.csv"
+        try:
+            bytes_host = host_csv.read_bytes()
+            bytes_baseline = caminho_json.read_bytes()
+        except OSError as erro:
+            raise ValueError(
+                f"{caminho_json.name}: host.csv ou baseline ilegível: {erro}"
+            ) from erro
+        host_sha256 = hashlib.sha256(bytes_host).hexdigest()
+        declarado = baseline.get("host_csv_sha256")
+        if not _sha256_valido(declarado) or declarado != host_sha256:
+            raise ValueError(f"{caminho_json.name}: SHA-256 de host.csv diverge")
+        for nome, conteudo in (
+            (caminho_json.name, bytes_baseline),
+            ((pasta_bruta / "host.csv").relative_to(diretorio).as_posix(), bytes_host),
+        ):
+            digest_baselines.update(nome.encode("utf-8"))
+            digest_baselines.update(b"\0")
+            digest_baselines.update(hashlib.sha256(conteudo).digest())
+
+    return {
+        "id_coleta_k8": baselines[0]["id_coleta_k8"],
+        "boot_id": baselines[0]["boot_id"],
+        "preflight_sha256": preflight_sha256,
+        "baselines_sha256": digest_baselines.hexdigest(),
+    }
 
 
 def carregar_baselines(diretorio, backend):
@@ -242,7 +349,10 @@ def carregar_baselines(diretorio, backend):
             baselines.append(json.loads(caminho.read_text(encoding="utf-8")))
         except (OSError, json.JSONDecodeError) as erro:
             raise ValueError(f"{caminho}: não foi possível ler JSON: {erro}") from erro
-    return gerar_proposta(baselines, backend)
+    rastreabilidade = _validar_rastreabilidade_baselines(
+        diretorio, caminhos, baselines
+    )
+    return gerar_proposta(baselines, backend, rastreabilidade)
 
 
 def salvar_proposta(proposta, *, raiz=None, agora=None):

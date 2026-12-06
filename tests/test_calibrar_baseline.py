@@ -1,4 +1,8 @@
+import hashlib
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from scripts import baseline, calibrar_baseline
 
@@ -45,6 +49,39 @@ class TestCalibracaoBaseline(unittest.TestCase):
                 },
             })
         return baselines
+
+    def preparar_k8(self, diretorio):
+        diretorio = Path(diretorio)
+        relatorio = {
+            "modo": "oficial",
+            "status": "PASS",
+            "resource_saver": {"estado": "inativo"},
+        }
+        bytes_preflight = (
+            json.dumps(relatorio, indent=2, ensure_ascii=False) + "\n"
+        ).encode("utf-8")
+        (diretorio / "preflight_ambiente.json").write_bytes(bytes_preflight)
+        preflight_sha256 = hashlib.sha256(bytes_preflight).hexdigest()
+
+        for indice, baseline in enumerate(self.baselines(), 1):
+            pasta_bruta = diretorio / f"brutos_baseline_{indice:02d}"
+            pasta_bruta.mkdir(parents=True)
+            host_csv = pasta_bruta / "host.csv"
+            host_csv.write_text(f"amostra,{indice}\n", encoding="utf-8")
+            baseline.update({
+                "id_coleta_k8": "coleta-k8-teste",
+                "boot_id": "boot-teste",
+                "preflight_sha256": preflight_sha256,
+                "host_csv_sha256": hashlib.sha256(
+                    host_csv.read_bytes()
+                ).hexdigest(),
+                "arquivos_brutos": pasta_bruta.name,
+            })
+            (diretorio / f"baseline_{indice:02d}.json").write_text(
+                json.dumps(baseline, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        return preflight_sha256
 
     def test_proposta_v1_tem_seis_metricas_e_margens_aprovadas(self):
         proposta = calibrar_baseline.gerar_proposta(self.baselines(), "L-DVMM")
@@ -137,6 +174,80 @@ class TestCalibracaoBaseline(unittest.TestCase):
         baselines[0]["resource_saver"] = "ativo"
         with self.assertRaisesRegex(ValueError, "Resource Saver diverge"):
             calibrar_baseline.gerar_proposta(baselines, "L-DVMM")
+
+    def test_carregar_baselines_registra_hashes_e_seis_metricas_por_baseline(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            pasta = Path(temporario)
+            preflight_sha256 = self.preparar_k8(pasta)
+
+            proposta = calibrar_baseline.carregar_baselines(
+                pasta, "L-DVMM"
+            )
+
+        self.assertEqual(proposta["id_coleta_k8"], "coleta-k8-teste")
+        self.assertEqual(proposta["boot_id"], "boot-teste")
+        self.assertEqual(proposta["preflight_sha256"], preflight_sha256)
+        self.assertEqual(len(proposta["baselines_sha256"]), 64)
+        self.assertTrue(proposta["criado_em"])
+        self.assertEqual(len(proposta["metricas_por_baseline"]), 8)
+        self.assertEqual(
+            len(proposta["metricas_por_baseline"][0]) - 1, 6
+        )
+
+    def test_carregar_baselines_rejeita_id_boot_preflight_e_host_csv_divergentes(self):
+        alteracoes = (
+            (
+                "id_coleta_k8",
+                lambda item: item.update(id_coleta_k8="outra-coleta"),
+                "id_coleta_k8 diverge",
+            ),
+            (
+                "boot_id",
+                lambda item: item.update(boot_id="outro-boot"),
+                "boot_id diverge",
+            ),
+            (
+                "preflight_sha256",
+                lambda item: item.update(preflight_sha256="0" * 64),
+                "preflight_sha256 diverge",
+            ),
+        )
+        for campo, alterar, motivo in alteracoes:
+            with self.subTest(campo=campo), tempfile.TemporaryDirectory() as temporario:
+                pasta = Path(temporario)
+                self.preparar_k8(pasta)
+                caminho = pasta / "baseline_02.json"
+                item = json.loads(caminho.read_text(encoding="utf-8"))
+                alterar(item)
+                caminho.write_text(json.dumps(item), encoding="utf-8")
+
+                with self.assertRaisesRegex(ValueError, motivo):
+                    calibrar_baseline.carregar_baselines(pasta, "L-DVMM")
+
+        with tempfile.TemporaryDirectory() as temporario:
+            pasta = Path(temporario)
+            self.preparar_k8(pasta)
+            host_csv = pasta / "brutos_baseline_01" / "host.csv"
+            host_csv.write_text("conteudo alterado\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "SHA-256 de host.csv diverge"):
+                calibrar_baseline.carregar_baselines(pasta, "L-DVMM")
+
+    def test_carregar_baselines_exige_preflight_oficial_pass(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            pasta = Path(temporario)
+            self.preparar_k8(pasta)
+            preflight = {
+                "modo": "oficial",
+                "status": "FAIL",
+                "resource_saver": {"estado": "inativo"},
+            }
+            (pasta / "preflight_ambiente.json").write_text(
+                json.dumps(preflight), encoding="utf-8"
+            )
+
+            with self.assertRaisesRegex(ValueError, "preflight oficial PASS"):
+                calibrar_baseline.carregar_baselines(pasta, "L-DVMM")
 
 
 if __name__ == "__main__":
