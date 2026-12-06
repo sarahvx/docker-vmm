@@ -75,14 +75,15 @@ class TesteLauncherSessao(unittest.TestCase):
     def test_ctrl_c_no_pid_impresso_encaminha_sinal_ao_processo(self):
         temporario, raiz, captura, pid, _ = self.executar_launcher(
             "trap 'printf interrupted > \"$DVMM_CAPTURE.signal\"; exit 0' INT\n"
+            "printf ready > \"$DVMM_CAPTURE.ready\"\n"
             "while :; do sleep 0.1; done\n"
         )
         try:
+            pronto = Path(f"{captura}.ready")
             limite = time.monotonic() + 5
-            while time.monotonic() < limite and not Path(
-                f"{captura}.inhibit"
-            ).exists():
+            while time.monotonic() < limite and not pronto.exists():
                 time.sleep(0.02)
+            self.assertTrue(pronto.exists(), "o handler de SIGINT não ficou pronto")
             sinal = raiz / "captura.txt.signal"
             os.kill(pid, signal.SIGINT)
             limite = time.monotonic() + 5
