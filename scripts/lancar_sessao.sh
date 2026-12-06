@@ -4,6 +4,37 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 log_file="$PWD/lancamento_$(date +%Y%m%d_%H%M%S_%N).log"
 
+argumentos=("$@")
+backend=""
+backend_count=0
+while (($#)); do
+    case "$1" in
+        --backend)
+            if (($# < 2)); then
+                printf 'ERRO: --backend exige L-DVMM ou L-QEMU.\n' >&2
+                exit 2
+            fi
+            backend="$2"
+            backend_count=$((backend_count + 1))
+            shift 2
+            ;;
+        --backend=*)
+            backend="${1#*=}"
+            backend_count=$((backend_count + 1))
+            shift
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+set -- "${argumentos[@]}"
+
+if ((backend_count != 1)) || [[ "$backend" != "L-DVMM" && "$backend" != "L-QEMU" ]]; then
+    printf 'ERRO: informe exatamente um --backend {L-DVMM,L-QEMU}.\n' >&2
+    exit 2
+fi
+
 nohup env --default-signal=INT setsid systemd-inhibit \
     --what=sleep:idle:handle-lid-switch \
     --why="dvmm sessao" \

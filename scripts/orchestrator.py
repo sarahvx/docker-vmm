@@ -5,7 +5,7 @@ Execute dentro de ~/docker-vmm/scripts:
     python3 orchestrator.py
 
 v0.2: confere QUAL backend esta ligado (Docker VMM ou QEMU) e PARA se nao for
-      o declarado em AMBIENTE. Se algum container falhar, sai com codigo 1.
+      o declarado pela opção --backend. Se algum container falhar, sai com codigo 1.
 v0.3: INICIO SINCRONIZADO. Os N containers sao criados e ficam esperando numa
       "porta trancada"; quando todos chegaram, a porta abre para todos ao mesmo
       tempo. Cada container anota a hora em que comecou (T_START), e o programa
@@ -86,8 +86,7 @@ else:
 VERSAO = "0.6"
 
 
-# ====== CONFIGURACOES: ALTERE SOMENTE ESTA PARTE ======
-AMBIENTE = "L-QEMU"        # "L-DVMM" (Linux + Docker VMM) ou "L-QEMU" (Linux + QEMU)
+# ====== CONFIGURACOES DO WORKLOAD ======
 IMAGEM = "dockervmm-benchmark:1.0"
 DURACAO = 72              # 10 s de aquecimento + relatorios 11..70 + folga
 THREADS = 1               # Threads dentro de cada container
@@ -99,7 +98,7 @@ FIM_JANELA = 70           # Ultimo relatorio analisado (60 intervalos)
 # Configuracao de referencia validada nos 4 ambientes (nao mude sem avisar o grupo).
 VCPUS_ESPERADAS = 4
 MEMORIA_QEMU_MIB = 4084    # valor do "-m" do processo QEMU
-AMBIENTES_VALIDOS = ("L-DVMM", "L-QEMU")
+BACKENDS_VALIDOS = ("L-DVMM", "L-QEMU")
 
 # Tempos de espera da barreira (segundos). Se estourar, o programa para com erro claro.
 LIMITE_GUARDA_S = 30       # esperar o guarda trancar a porta
@@ -854,13 +853,13 @@ def avaliar_backend(processos_kvm, ambiente):
         return True, (f"Docker VMM confirmado (sem QEMU; pid {docker_desktop[0]['pid']} "
                       f"usando KVM com {docker_desktop[0]['fds_kvm']} descritores).")
 
-    return False, f"AMBIENTE desconhecido: {ambiente!r}. Use um de {AMBIENTES_VALIDOS}."
+    return False, f"Backend desconhecido: {ambiente!r}. Use um de {BACKENDS_VALIDOS}."
 
 
-def conferir_ambiente():
+def conferir_ambiente(backend):
     """Impede um teste acidental em outro backend, contexto ou sem imagem local."""
-    if AMBIENTE not in AMBIENTES_VALIDOS:
-        raise RuntimeError(f"AMBIENTE {AMBIENTE!r} invalido. Use um de {AMBIENTES_VALIDOS}.")
+    if backend not in BACKENDS_VALIDOS:
+        raise RuntimeError(f"Backend {backend!r} inválido. Use um de {BACKENDS_VALIDOS}.")
     if not sys.platform.startswith("linux"):
         raise RuntimeError("Esta versao so sabe conferir o backend no Linux.")
 
@@ -875,6 +874,11 @@ def conferir_ambiente():
     if info.get("NCPU") != VCPUS_ESPERADAS or info.get("OSType") != "linux":
         raise RuntimeError(f"Esperada uma VM Docker Linux com {VCPUS_ESPERADAS} CPUs.")
 
+    processos_kvm = listar_processos_kvm()
+    backend_ok, backend_mensagem = avaliar_backend(processos_kvm, backend)
+    if not backend_ok:
+        raise RuntimeError(backend_mensagem)
+
     imagem_id = executar_docker("image", "inspect", "--format", "{{.Id}}",
                                  IMAGEM).stdout.strip()
 
@@ -887,25 +891,20 @@ def conferir_ambiente():
         raise RuntimeError("A imagem nao tem programas necessarios para a barreira: "
                            + ", ".join(item.replace("FALTA:", "") for item in faltando))
 
-    # O docker ja respondeu, entao a VM esta acordada: agora vemos quem a roda.
-    processos_kvm = listar_processos_kvm()
-    backend_ok, backend_mensagem = avaliar_backend(processos_kvm, AMBIENTE)
-    if not backend_ok:
-        raise RuntimeError(backend_mensagem)
     print(f"Backend: {backend_mensagem}", flush=True)
 
     return {"contexto": contexto, "sistema_docker": info.get("OperatingSystem"),
             "kernel_vm": info.get("KernelVersion"), "cpus_vm": info["NCPU"],
             "memoria_vm_bytes": info.get("MemTotal"), "imagem_id": imagem_id,
             "ferramentas_na_imagem": "ok: " + " ".join(FERRAMENTAS_IMAGEM),
-            "backend_declarado": AMBIENTE, "backend_conferido": backend_mensagem,
+            "backend_declarado": backend, "backend_conferido": backend_mensagem,
             "processos_kvm": processos_kvm}
 
 
-def conferir_backend_sem_criar_container():
+def conferir_backend_sem_criar_container(backend):
     """Conferência curta do backend para baselines, sem usar o pré-voo com docker run."""
-    if AMBIENTE not in AMBIENTES_VALIDOS:
-        raise RuntimeError(f"AMBIENTE {AMBIENTE!r} invalido. Use um de {AMBIENTES_VALIDOS}.")
+    if backend not in BACKENDS_VALIDOS:
+        raise RuntimeError(f"Backend {backend!r} inválido. Use um de {BACKENDS_VALIDOS}.")
     if not sys.platform.startswith("linux"):
         raise RuntimeError("Esta versao so sabe conferir o backend no Linux.")
     try:
@@ -925,7 +924,7 @@ def conferir_backend_sem_criar_container():
     if info.get("NCPU") != VCPUS_ESPERADAS or info.get("OSType") != "linux":
         raise RuntimeError(f"Esperada uma VM Docker Linux com {VCPUS_ESPERADAS} CPUs.")
     processos_kvm = listar_processos_kvm()
-    backend_ok, mensagem = avaliar_backend(processos_kvm, AMBIENTE)
+    backend_ok, mensagem = avaliar_backend(processos_kvm, backend)
     if not backend_ok:
         raise RuntimeError(mensagem)
     return {
@@ -933,7 +932,7 @@ def conferir_backend_sem_criar_container():
         "sistema_docker": info.get("OperatingSystem"),
         "kernel_vm": info.get("KernelVersion"),
         "cpus_vm": info["NCPU"],
-        "backend_declarado": AMBIENTE,
+        "backend_declarado": backend,
         "backend_conferido": mensagem,
         "processos_kvm": processos_kvm,
     }
@@ -1496,7 +1495,7 @@ def testar_rodada(n, repeticao, pasta, escritor, categoria="piloto", posicao=1):
     }
 
 
-def coletar_baselines(quantidade, estado_resource_saver):
+def coletar_baselines(quantidade, estado_resource_saver, backend):
     """Coleta referências consecutivas sem executar carga ou criar containers."""
     global PASTA_SESSAO_ATUAL
     identidade = identidade_calibracao(REPO_RAIZ)
@@ -1523,7 +1522,8 @@ def coletar_baselines(quantidade, estado_resource_saver):
     def salvar_resumo(status, erro=None):
         dados = {
             "status": status,
-            "backend_declarado": AMBIENTE,
+            "backend_declarado": backend,
+            "backend_fonte": "flag",
             "backend_conferido": backend_info,
             "ambiente_pre_sessao": ambiente_pre_sessao,
             "preflight_ambiente": (
@@ -1633,7 +1633,7 @@ def coletar_baselines(quantidade, estado_resource_saver):
 
         if backend_info is None:
             try:
-                backend_info = conferir_backend_sem_criar_container()
+                backend_info = conferir_backend_sem_criar_container(backend)
             except DockerNaoResponsivo as erro:
                 salvar_resumo("docker_nao_responsivo", erro)
                 salvar_json(pasta / "resultado_sessao.json", {
@@ -1705,6 +1705,8 @@ def coletar_baselines(quantidade, estado_resource_saver):
             "boot_id": boot_id,
             "preflight_sha256": preflight_sha256,
             "host_csv_sha256": host_csv_sha256,
+            "backend_declarado": backend,
+            "backend_fonte": "flag",
             "backend": backend_info["backend_declarado"],
             "backend_conferido": backend_info["backend_conferido"],
             "resource_saver": estado_resource_saver,
@@ -1743,15 +1745,17 @@ def coletar_baselines(quantidade, estado_resource_saver):
 def _executar_main(
     categoria="piloto", estado_resource_saver="desconhecido",
     metadados_sessao=None, niveis=(1,), repeticoes=1, semente=None,
-    somente_baseline=None,
+    somente_baseline=None, *, backend,
 ):
     """Roda todas as rodadas. Devolve o total de containers com falha."""
+    if backend not in BACKENDS_VALIDOS:
+        raise ValueError(f"--backend deve ser um de {BACKENDS_VALIDOS}.")
     if somente_baseline is not None:
         if categoria != "piloto":
             raise ValueError("--somente-baseline só pode ser usado na categoria piloto.")
         if isinstance(somente_baseline, bool) or somente_baseline < 1:
             raise ValueError("K de --somente-baseline deve ser positivo.")
-        return coletar_baselines(somente_baseline, estado_resource_saver)
+        return coletar_baselines(somente_baseline, estado_resource_saver, backend)
     if __package__:
         from .baseline import (
             metadados_codigo_calibracao, validar_codigo_calibracao,
@@ -1778,46 +1782,51 @@ def _executar_main(
     cronograma_sha256 = salvar_json_com_sha256(
         pasta / "cronograma_sessao.json", cronograma
     )
-    caminho_calibracao = Path("config") / f"limiares_{AMBIENTE}.json"
+    caminho_calibracao = Path("config") / f"limiares_{backend}.json"
     calibracao = carregar_calibracao_baseline(
-        AMBIENTE, REPO_RAIZ / caminho_calibracao
+        backend, REPO_RAIZ / caminho_calibracao
     )
     codigo = identidade_codigo(
         REPO_RAIZ,
         ("scripts/orchestrator.py", "scripts/host_monitor.py", "scripts/baseline.py"),
         arquivo_calibracao=caminho_calibracao,
     )
-    parametros = {"versao_orquestrador": VERSAO, "ambiente_declarado": AMBIENTE,
-                  "categoria": categoria,
-                  "sessao": metadados_sessao,
-                  "resource_saver": {
-                      "estado": estado_resource_saver, "origem": "declaracao_operador",
-                  },
-                  "imagem": IMAGEM, "niveis": list(niveis), "repeticoes": repeticoes,
-                  "semente": semente,
-                  "cronograma_sessao": {
-                      "arquivo": "cronograma_sessao.json",
-                      "sha256": cronograma_sha256,
-                  },
-                  "duracao_s": DURACAO, "aquecimento_s": AQUECIMENTO,
-                  "janela_relatorios": [AQUECIMENTO + 1, FIM_JANELA],
-                  "threads": THREADS,
-                  "limite_primos": LIMITE_PRIMOS,
-                  "sincronizacao": "barreira com flock: guarda tranca, containers esperam, docker kill solta",
-                  "data_utc": datetime.now(timezone.utc).isoformat(),
-                  "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO",
-                  "codigo": codigo,
-                  "calibracao_codigo": metadados_codigo_calibracao(
-                      calibracao, REPO_RAIZ
-                  ) if calibracao["estado"] == "calibrado" else {
-                      "commit_coleta": None,
-                      "commit_aprovacao": None,
-                      "orchestrator_diferente_da_calibracao": None,
-                  },
-                  "calibracao_baseline": {
-                      chave: valor for chave, valor in calibracao.items()
-                      if chave != "limiares"
-                  }}
+    parametros = {
+        "versao_orquestrador": VERSAO,
+        "backend_declarado": backend,
+        "backend_fonte": "flag",
+        "ambiente_declarado": backend,
+        "categoria": categoria,
+        "sessao": metadados_sessao,
+        "resource_saver": {
+            "estado": estado_resource_saver, "origem": "declaracao_operador",
+        },
+        "imagem": IMAGEM, "niveis": list(niveis), "repeticoes": repeticoes,
+        "semente": semente,
+        "cronograma_sessao": {
+            "arquivo": "cronograma_sessao.json",
+            "sha256": cronograma_sha256,
+        },
+        "duracao_s": DURACAO, "aquecimento_s": AQUECIMENTO,
+        "janela_relatorios": [AQUECIMENTO + 1, FIM_JANELA],
+        "threads": THREADS,
+        "limite_primos": LIMITE_PRIMOS,
+        "sincronizacao": "barreira com flock: guarda tranca, containers esperam, docker kill solta",
+        "data_utc": datetime.now(timezone.utc).isoformat(),
+        "uso": "APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO",
+        "codigo": codigo,
+        "calibracao_codigo": metadados_codigo_calibracao(
+            calibracao, REPO_RAIZ
+        ) if calibracao["estado"] == "calibrado" else {
+            "commit_coleta": None,
+            "commit_aprovacao": None,
+            "orchestrator_diferente_da_calibracao": None,
+        },
+        "calibracao_baseline": {
+            chave: valor for chave, valor in calibracao.items()
+            if chave != "limiares"
+        },
+    }
     salvar_json(pasta / "configuracao_usada.json", parametros)
     salvar_json(pasta / "cronograma.json", cronograma)
     if categoria == "oficial" and not codigo["worktree_limpo"]:
@@ -1954,6 +1963,8 @@ def _executar_main(
     )
     baseline_sessao = {
         "duracao_nominal_s": DURACAO_BASELINE_SESSAO_S,
+        "backend_declarado": backend,
+        "backend_fonte": "flag",
         "ambiente_pre_sessao": ambiente_pre_sessao,
         "calibracao_baseline": {
             chave: valor for chave, valor in calibracao.items()
@@ -1980,7 +1991,7 @@ def _executar_main(
 
     try:
         verificar_saude_docker()
-        parametros["ambiente"] = conferir_ambiente()
+        parametros["ambiente"] = conferir_ambiente(backend)
         parametros["monitoramento_host"] = configuracao_host()
     except KeyboardInterrupt as erro:
         registrar_interrupcao(pasta, erro)
@@ -2021,7 +2032,7 @@ def _executar_main(
             for bloco in cronograma["blocos"]:
                 repeticao = bloco["bloco"]
                 for posicao, n in enumerate(bloco["ordem_niveis"], 1):
-                    celula = f"{AMBIENTE}|sysbench|N={n}"
+                    celula = f"{backend}|sysbench|N={n}"
                     contagem = estatisticas.setdefault(celula, {
                         "tentadas": 0, "validas": 0, "invalidas": 0,
                         "falhas_instrumentacao": 0,
@@ -2129,7 +2140,7 @@ def gerar_sha256sums(pasta):
 def main(
     categoria="piloto", estado_resource_saver="desconhecido",
     metadados_sessao=None, niveis=(1,), repeticoes=1, semente=None,
-    somente_baseline=None,
+    somente_baseline=None, *, backend,
 ):
     """Executa a sessão e grava hashes de todos os artefatos ao sair."""
     global PASTA_SESSAO_ATUAL
@@ -2137,7 +2148,7 @@ def main(
     try:
         return _executar_main(
             categoria, estado_resource_saver, metadados_sessao, niveis,
-            repeticoes, semente, somente_baseline,
+            repeticoes, semente, somente_baseline, backend=backend,
         )
     finally:
         if PASTA_SESSAO_ATUAL is not None:
@@ -2183,6 +2194,7 @@ def registrar_sinal_recebido(pasta, numero):
 def principal(argv=None):
     """Chama main() e traduz o resultado em codigo de saida (0 = tudo ok, 1 = problema)."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=BACKENDS_VALIDOS)
     parser.add_argument("--categoria", choices=("piloto", "oficial"), default="piloto")
     parser.add_argument(
         "--resource-saver",
@@ -2221,6 +2233,8 @@ def principal(argv=None):
         except (OSError, ValueError) as erro:
             parser.error(str(erro))
         return 0
+    if args.backend is None:
+        parser.error("--backend é obrigatório para sessões e --somente-baseline")
     if args.arquivo_cronograma is not None:
         parser.error("--arquivo-cronograma só pode ser usado com --mostrar-cronograma")
     if args.somente_baseline is not None and args.categoria != "piloto":
@@ -2251,6 +2265,7 @@ def principal(argv=None):
             args.repeticoes,
             args.semente,
             args.somente_baseline,
+            backend=args.backend,
         )
     except KeyboardInterrupt as erro:
         term = isinstance(erro, TerminoSolicitado)

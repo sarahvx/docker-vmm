@@ -147,6 +147,11 @@ devem ser calibrados para o host que os produziu. Não reutilize os limiares de
 outra máquina. Os dois arquivos ativos de calibração são ignorados pelo Git
 para permitir manter as calibrações locais dos dois backends sem sujar a
 worktree; preserve-os e distribua-os separadamente com seus hashes.
+Em toda coleta de baseline ou sessão, informe explicitamente
+`--backend L-DVMM` ou `--backend L-QEMU`. O programa confirma a opção contra o
+backend detectado e aborta antes de inspecionar/executar a imagem ou criar
+recursos de workload se houver divergência. A configuração e os baselines
+registram `backend_declarado` e `backend_fonte: "flag"`.
 
 1. Confirme no Docker Desktop o backend que será estudado, Resource Saver
    inativo, alimentação AC e ausência de processos VirtualBox e aplicativos
@@ -156,7 +161,8 @@ worktree; preserve-os e distribua-os separadamente com seus hashes.
 
    ```bash
    python3 -B scripts/orchestrator.py \
-     --categoria piloto --resource-saver inativo --somente-baseline 8
+     --backend L-QEMU --categoria piloto \
+     --resource-saver inativo --somente-baseline 8
    ```
 
    **[NÃO VERIFICADO nesta auditoria]** O comando exige Docker responsivo,
@@ -216,7 +222,7 @@ aprovação nem o gate oficial.
   executado:
 
   ```bash
-  scripts/lancar_sessao.sh --categoria piloto --resource-saver inativo --niveis 1 --repeticoes 1 --semente <semente-registrada>
+  scripts/lancar_sessao.sh --backend L-QEMU --categoria piloto --resource-saver inativo --niveis 1 --repeticoes 1 --semente <semente-registrada>
   ```
 
 - **[VERIFICADO no código]** `scripts/sortear_sessoes.py` aceita uma semente

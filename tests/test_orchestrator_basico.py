@@ -6,7 +6,7 @@ import json
 import signal
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from itertools import count
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
@@ -15,6 +15,23 @@ from uuid import UUID
 
 from scripts import baseline, orchestrator as o
 from scripts.host_monitor import CAMPOS_EVENTO, registrar_evento
+
+
+BACKEND_TESTE = "L-QEMU"
+
+
+def principal_com_backend(argumentos=()):
+    return o.principal(["--backend", BACKEND_TESTE, *argumentos])
+
+
+class TesteBackendCLI(unittest.TestCase):
+    def test_backend_e_obrigatorio_para_sessao(self):
+        saida_erro = io.StringIO()
+        with redirect_stderr(saida_erro):
+            with self.assertRaises(SystemExit) as erro:
+                o.principal(["--categoria", "piloto"])
+        self.assertEqual(erro.exception.code, 2)
+        self.assertIn("--backend é obrigatório", saida_erro.getvalue())
 
 
 def saida_sysbench(worker=1, *, ausente=None, duplicado=None, threads_erradas=None):
@@ -200,7 +217,7 @@ class TesteComandoDocker(unittest.TestCase):
             ),
         )
 
-        resultado = o.conferir_backend_sem_criar_container()
+        resultado = o.conferir_backend_sem_criar_container(BACKEND_TESTE)
 
         self.assertEqual(resultado["backend_conferido"], "backend simulado")
         self.assertEqual(
@@ -211,7 +228,67 @@ class TesteComandoDocker(unittest.TestCase):
             ],
         )
         listar.assert_called_once_with()
-        avaliar.assert_called_once_with([], o.AMBIENTE)
+        avaliar.assert_called_once_with([], BACKEND_TESTE)
+
+    def test_detecta_os_dois_backends_declarados(self):
+        for backend in o.BACKENDS_VALIDOS:
+            with self.subTest(backend=backend):
+                with (
+                    patch.object(o, "listar_processos_kvm", return_value=[]),
+                    patch.object(o, "avaliar_backend", return_value=(True, "confirmado")) as avaliar,
+                    patch.object(o, "executar_docker") as executar,
+                ):
+                    executar.side_effect = (
+                        CompletedProcess(["docker", "context", "show"], 0, "desktop-linux\n", ""),
+                        CompletedProcess(
+                            ["docker", "info"], 0,
+                            json.dumps({
+                                "OperatingSystem": "Docker Desktop",
+                                "NCPU": 4,
+                                "OSType": "linux",
+                                "KernelVersion": "kernel",
+                                "MemTotal": 123,
+                            }),
+                            "",
+                        ),
+                    )
+                    resultado = o.conferir_backend_sem_criar_container(backend)
+
+                self.assertEqual(resultado["backend_declarado"], backend)
+                avaliar.assert_called_once_with([], backend)
+                self.assertEqual(executar.call_count, 2)
+
+    @patch.object(o, "listar_processos_kvm", return_value=[])
+    @patch.object(o, "avaliar_backend", return_value=(False, "backend incompatível"))
+    @patch.object(o, "executar_docker")
+    def test_backend_incompativel_aborta_antes_de_inspecionar_ou_rodar_imagem(
+        self, executar, avaliar, listar,
+    ):
+        executar.side_effect = (
+            CompletedProcess(["docker", "context", "show"], 0, "desktop-linux\n", ""),
+            CompletedProcess(
+                ["docker", "info"], 0,
+                json.dumps({
+                    "OperatingSystem": "Docker Desktop",
+                    "NCPU": 4,
+                    "OSType": "linux",
+                    "KernelVersion": "kernel",
+                    "MemTotal": 123,
+                }),
+                "",
+            ),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "backend incompatível"):
+            o.conferir_ambiente("L-DVMM")
+
+        self.assertEqual(executar.call_count, 2)
+        self.assertEqual(
+            [chamada.args[0] for chamada in executar.call_args_list],
+            ["context", "info"],
+        )
+        avaliar.assert_called_once_with([], "L-DVMM")
+        listar.assert_called_once_with()
 
 
 class TesteAmbienteHost(unittest.TestCase):
@@ -505,7 +582,7 @@ class TesteSessao(unittest.TestCase):
         self.enterContext(patch.object(
             o, "conferir_backend_sem_criar_container",
             return_value={
-                "backend_declarado": o.AMBIENTE,
+                "backend_declarado": BACKEND_TESTE,
                 "backend_conferido": "backend simulado",
                 "contexto": "desktop-linux",
             },
@@ -614,7 +691,7 @@ class TesteSessao(unittest.TestCase):
         self.n = n
         with patch.multiple(o, DURACAO=72, THREADS=1,
                             AQUECIMENTO=10, FIM_JANELA=70):
-            codigo = o.principal([
+            codigo = principal_com_backend([
                 "--niveis", str(n), "--repeticoes", "1", "--semente", "123",
             ])
         sessoes = list((self.raiz / "dados" / "piloto" / "testes_basicos").iterdir())
@@ -645,6 +722,8 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(self.executar_sessao(n), 0)
         configuracao = json.loads((self.sessao / "configuracao_usada.json").read_text())
         self.assertEqual(configuracao["categoria"], "piloto")
+        self.assertEqual(configuracao["backend_declarado"], BACKEND_TESTE)
+        self.assertEqual(configuracao["backend_fonte"], "flag")
         self.assertEqual(configuracao["codigo"]["commit"], "abc")
         self.assertEqual(configuracao["semente"], 123)
         self.assertEqual(
@@ -653,7 +732,7 @@ class TesteSessao(unittest.TestCase):
         self.assertIsNone(configuracao["calibracao_baseline"]["sha256"])
         self.assertEqual(
             configuracao["calibracao_baseline"]["arquivo"],
-            f"config/limiares_{o.AMBIENTE}.json",
+            f"config/limiares_{BACKEND_TESTE}.json",
         )
         self.assertIn("scripts/orchestrator.py", configuracao["codigo"]["arquivos_sha256"])
         cronograma = json.loads((self.sessao / "cronograma.json").read_text())
@@ -661,6 +740,8 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(cronograma["blocos"][0]["ordem_niveis"], [n])
         baseline_sessao = json.loads((self.sessao / "baseline_sessao.json").read_text())
         self.assertEqual(baseline_sessao["duracao_nominal_s"], 60)
+        self.assertEqual(baseline_sessao["backend_declarado"], BACKEND_TESTE)
+        self.assertEqual(baseline_sessao["backend_fonte"], "flag")
         self.assertEqual(baseline_sessao["gate"]["estado"], "nao_calibrado")
         self.assertIsNone(
             baseline_sessao["calibracao_baseline"]["sha256"]
@@ -710,7 +791,7 @@ class TesteSessao(unittest.TestCase):
         self.verificar_limpeza(tuple(f"c{i:03d}" for i in range(1, n + 1)))
 
     def test_categoria_oficial_bloqueia_antes_do_preflight_sem_calibracao(self):
-        codigo = o.principal([
+        codigo = principal_com_backend([
             "--categoria", "oficial", "--sessao-id", "sessao-1",
             "--sequencia", "AB", "--posicao-sessao", "1",
             "--origem-sorteio", "sequência sorteada e registrada antes da coleta",
@@ -730,7 +811,7 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
 
     def test_resource_saver_nao_inativo_bloqueia_oficial_antes_de_docker(self):
-        codigo = o.principal([
+        codigo = principal_com_backend([
             "--categoria", "oficial", "--sessao-id", "sessao-rs",
             "--sequencia", "AB", "--posicao-sessao", "1",
             "--origem-sorteio", "sequência registrada",
@@ -766,7 +847,7 @@ class TesteSessao(unittest.TestCase):
         with patch.object(
             o, "carregar_calibracao_baseline", return_value=calibracao,
         ):
-            codigo = o.principal([
+            codigo = principal_com_backend([
                 "--categoria", "oficial", "--sessao-id", "sessao-codigo",
                 "--sequencia", "AB", "--posicao-sessao", "1",
                 "--origem-sorteio", "sequência registrada",
@@ -826,6 +907,7 @@ class TesteSessao(unittest.TestCase):
                 niveis=[1],
                 repeticoes=1,
                 semente=123,
+                backend=BACKEND_TESTE,
             )
 
         self.assertEqual(codigo, 1)
@@ -840,7 +922,7 @@ class TesteSessao(unittest.TestCase):
         self.coletor_sessao.iniciar.assert_not_called()
 
     def test_oficial_exige_semente_antes_de_criar_dados(self):
-        codigo = o.principal([
+        codigo = principal_com_backend([
             "--categoria", "oficial", "--sessao-id", "sessao-1",
             "--sequencia", "AB", "--posicao-sessao", "1",
             "--origem-sorteio", "sequência registrada",
@@ -856,7 +938,7 @@ class TesteSessao(unittest.TestCase):
             "arquivos_sha256": {},
         }
         with patch.object(o, "identidade_codigo", return_value=codigo_sujo):
-            codigo = o.principal([
+            codigo = principal_com_backend([
                 "--categoria", "oficial", "--sessao-id", "sessao-1",
                 "--sequencia", "AB", "--posicao-sessao", "1",
                 "--origem-sorteio", "sorteio documentado",
@@ -889,7 +971,7 @@ class TesteSessao(unittest.TestCase):
             patch.object(o.signal, "signal", side_effect=registrar_handler),
             patch.object(o, "capturar_janela", side_effect=enviar_sigint),
         ):
-            self.assertEqual(o.principal(), 130)
+            self.assertEqual(principal_com_backend(), 130)
 
         sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
         self.assertIn("Ctrl+C", (sessao / "SESSAO_INTERROMPIDA.txt").read_text())
@@ -940,7 +1022,7 @@ class TesteSessao(unittest.TestCase):
                     ),
                     redirect_stdout(saida),
                 ):
-                    codigo = o.principal()
+                    codigo = principal_com_backend()
 
                 self.assertEqual(codigo, 130, saida.getvalue())
                 self.assertIn("AVISO: falha ao registrar sinal recebido", saida.getvalue())
@@ -961,7 +1043,7 @@ class TesteSessao(unittest.TestCase):
             patch.object(o, "registrar_sinal_recebido"),
             patch.object(o, "capturar_janela", side_effect=enviar_sigterm),
         ):
-            codigo = o.principal()
+            codigo = principal_com_backend()
 
         self.assertEqual(codigo, 143)
 
@@ -970,7 +1052,7 @@ class TesteSessao(unittest.TestCase):
             o, "verificar_saude_docker",
             side_effect=o.DockerNaoResponsivo("timeout simulado"),
         ):
-            codigo = o.principal([])
+            codigo = principal_com_backend()
 
         self.assertEqual(codigo, 1)
         sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
@@ -991,7 +1073,7 @@ class TesteSessao(unittest.TestCase):
                 side_effect=o.DockerNaoResponsivo("timeout simulado"),
             ),
         ):
-            codigo = o.principal([
+            codigo = principal_com_backend([
                 "--categoria", "oficial",
                 "--sessao-id", "sessao-oficial",
                 "--sequencia", "AB",
@@ -1015,7 +1097,7 @@ class TesteSessao(unittest.TestCase):
             o, "verificar_saude_docker",
             side_effect=[None, o.DockerNaoResponsivo("timeout no preflight")],
         ):
-            codigo = o.principal([])
+            codigo = principal_com_backend()
 
         self.assertEqual(codigo, 1)
         sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
@@ -1030,7 +1112,7 @@ class TesteSessao(unittest.TestCase):
             o, "verificar_saude_docker",
             side_effect=[None, None, o.DockerNaoResponsivo("timeout na rodada")],
         ):
-            codigo = o.principal([])
+            codigo = principal_com_backend()
 
         self.assertEqual(codigo, 1)
         sessao, = (self.raiz / "dados" / "piloto" / "testes_basicos").iterdir()
@@ -1057,7 +1139,7 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(self.comandos, [])
 
     def test_somente_baseline_coleta_k_sem_preflight_ou_recursos(self):
-        codigo = o.principal([
+        codigo = principal_com_backend([
             "--somente-baseline", "2", "--resource-saver", "inativo",
         ])
 
@@ -1065,6 +1147,8 @@ class TesteSessao(unittest.TestCase):
         pasta, = (self.raiz / "dados" / "piloto" / "calibracao").iterdir()
         resumo = json.loads((pasta / "resumo.json").read_text())
         self.assertEqual(resumo["status"], "concluida")
+        self.assertEqual(resumo["backend_declarado"], BACKEND_TESTE)
+        self.assertEqual(resumo["backend_fonte"], "flag")
         self.assertEqual(len(resumo["baselines_coletados"]), 2)
         self.assertEqual(resumo["identidade_codigo"], self.identidade)
         self.assertEqual(
@@ -1087,7 +1171,9 @@ class TesteSessao(unittest.TestCase):
             baseline = json.loads(
                 (pasta / f"baseline_{indice:02d}.json").read_text()
             )
-            self.assertEqual(baseline["backend"], o.AMBIENTE)
+            self.assertEqual(baseline["backend_declarado"], BACKEND_TESTE)
+            self.assertEqual(baseline["backend_fonte"], "flag")
+            self.assertEqual(baseline["backend"], BACKEND_TESTE)
             self.assertEqual(baseline["resource_saver"], "inativo")
             self.assertEqual(baseline["identidade_codigo"], self.identidade)
             self.assertEqual(baseline["id_coleta_k8"], resumo["id_coleta_k8"])
@@ -1110,7 +1196,7 @@ class TesteSessao(unittest.TestCase):
 
     def test_somente_baseline_sem_boot_id_aborta_antes_da_coleta(self):
         with patch.object(o, "configuracao_host", return_value={}):
-            codigo = o.principal([
+            codigo = principal_com_backend([
                 "--somente-baseline", "1", "--resource-saver", "inativo",
             ])
 
@@ -1132,7 +1218,7 @@ class TesteSessao(unittest.TestCase):
             "ambiente": {"hipervisor_concorrente_detectado": False},
         }
 
-        codigo = o.principal(["--somente-baseline", "2"])
+        codigo = principal_com_backend(["--somente-baseline", "2"])
 
         self.assertEqual(codigo, 1)
         pasta, = (self.raiz / "dados" / "piloto" / "calibracao").iterdir()
@@ -1158,7 +1244,7 @@ class TesteSessao(unittest.TestCase):
         with patch.object(
             o, "identidade_calibracao", return_value=identidade_suja,
         ):
-            codigo = o.principal(["--somente-baseline", "1"])
+            codigo = principal_com_backend(["--somente-baseline", "1"])
 
         self.assertEqual(codigo, 1)
         self.assertFalse(
@@ -1175,7 +1261,7 @@ class TesteSessao(unittest.TestCase):
             o, "verificar_saude_docker",
             side_effect=o.DockerNaoResponsivo("timeout simulado"),
         ):
-            codigo = o.principal(["--somente-baseline", "1"])
+            codigo = principal_com_backend(["--somente-baseline", "1"])
 
         self.assertEqual(codigo, 1)
         pasta, = (self.raiz / "dados" / "piloto" / "calibracao").iterdir()

@@ -13,7 +13,7 @@ LAUNCHER = RAIZ / "scripts" / "lancar_sessao.sh"
 
 
 class TesteLauncherSessao(unittest.TestCase):
-    def executar_launcher(self, conteudo_python):
+    def chamar_launcher(self, conteudo_python, argumentos):
         temporario = tempfile.TemporaryDirectory()
         raiz = Path(temporario.name)
         binarios = raiz / "bin"
@@ -35,8 +35,14 @@ class TesteLauncherSessao(unittest.TestCase):
         ambiente["PATH"] = f"{binarios}:{ambiente['PATH']}"
         ambiente["DVMM_CAPTURE"] = str(captura)
         processo = subprocess.run(
-            [str(LAUNCHER), "--categoria", "piloto"],
+            [str(LAUNCHER), *argumentos],
             cwd=raiz, env=ambiente, capture_output=True, text=True, timeout=10,
+        )
+        return temporario, raiz, captura, processo
+
+    def executar_launcher(self, conteudo_python):
+        temporario, raiz, captura, processo = self.chamar_launcher(
+            conteudo_python, ["--backend", "L-QEMU", "--categoria", "piloto"],
         )
         self.assertEqual(processo.returncode, 0, processo.stderr)
         pid = int(next(
@@ -63,7 +69,9 @@ class TesteLauncherSessao(unittest.TestCase):
             )
             args = python_args.read_text().splitlines()
             self.assertEqual(args[0], str(RAIZ / "scripts" / "orchestrator.py"))
-            self.assertEqual(args[1:], ["--categoria", "piloto"])
+            self.assertEqual(
+                args[1:], ["--backend", "L-QEMU", "--categoria", "piloto"]
+            )
             self.assertIn(f"kill -INT {pid}", saida)
             self.assertEqual(len(list(raiz.glob("lancamento_*.log"))), 1)
         finally:
@@ -72,6 +80,21 @@ class TesteLauncherSessao(unittest.TestCase):
             except ProcessLookupError:
                 pass
             temporario.cleanup()
+
+    def test_backend_obrigatorio_e_rejeita_valor_invalido_antes_de_lancar(self):
+        for argumentos in (["--categoria", "piloto"], ["--backend", "Windows"]):
+            with self.subTest(argumentos=argumentos):
+                temporario, raiz, captura, processo = self.chamar_launcher(
+                    'printf launched > "$DVMM_CAPTURE.python"\n', argumentos,
+                )
+                try:
+                    self.assertEqual(processo.returncode, 2)
+                    self.assertIn("--backend", processo.stderr)
+                    self.assertFalse(Path(f"{captura}.python").exists())
+                    self.assertFalse(list(raiz.glob("lancamento_*.log")))
+                finally:
+                    temporario.cleanup()
+
     def test_ctrl_c_no_pid_impresso_encaminha_sinal_ao_processo(self):
         temporario, raiz, captura, pid, _ = self.executar_launcher(
             "trap 'printf interrupted > \"$DVMM_CAPTURE.signal\"; exit 0' INT\n"
