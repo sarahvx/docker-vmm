@@ -1,0 +1,46 @@
+"""Launcher falso da sessão Redis para os testes dos blocos (gera pastas e log)."""
+import json, os, sys, subprocess, uuid
+from pathlib import Path
+args = sys.argv[1:]
+def opt(nome, padrao=None):
+    return args[args.index(nome)+1] if nome in args else padrao
+repo = Path(os.environ["REPO_FAKE"])
+categoria = opt("--categoria")
+niveis = []
+i = args.index("--niveis") + 1
+while i < len(args) and not args[i].startswith("--"):
+    niveis.append(int(args[i])); i += 1
+reps = int(opt("--repeticoes"))
+pasta = repo / "dados" / categoria / "redis" / uuid.uuid4().hex[:8]
+pasta.mkdir(parents=True)
+(pasta / "configuracao_sessao.json").write_text(json.dumps({
+    "backend_declarado": opt("--backend"), "sessao": {"sessao_id": opt("--sessao-id")}}))
+limite_invalido = int(os.environ.get("FAKE_N_INVALIDO", "999"))
+validas = tentadas = 0
+for b in range(1, reps + 1):
+    for p, n in enumerate(niveis, 1):
+        r = pasta / f"rodada_b{b:02d}_p{p:02d}_N{n}"; r.mkdir()
+        valida = n < limite_invalido
+        validas += valida; tentadas += 1
+        (r / "resultado_rodada.json").write_text(json.dumps({
+            "n": n, "valida": valida, "duracao_rodada_s": 135 + 5 * n,
+            "memoria_vm_pos_preparo": {"memtotal_kib": 4000000, "memavailable_kib": 4000000 - 40000 * n},
+            "janela_vm": {"dispersao_inicio_ms": n, "dispersao_fim_ms": 1},
+            **({"metricas": {"throughput": {"get_s_redis_agregado": 1000.0 * n}}} if valida else
+               {"erro_validacao": "ValueError: Janelas de medição insuficientemente alinhadas"})}))
+(pasta / "resultado_sessao.json").write_text(json.dumps({
+    "status": "concluida" if validas == tentadas else "concluida_com_invalidas",
+    "rodadas_validas": validas, "rodadas_tentadas": tentadas, "etapa": None}))
+subprocess.run(["sh", "-c", "sha256sum $(find . -type f ! -name SHA256SUMS | sort) > SHA256SUMS"], cwd=pasta, check=True)
+log = Path.cwd() / f"lancamento_redis_{uuid.uuid4().hex[:6]}.log"
+log.write_text(f"Pasta da sessão: {pasta}\nSessão Redis encerrada.\nArquivos em: {pasta}\n")
+# Um processo intermediário espera (e recolhe) o "sleep"; assim o PID impresso
+# nunca fica zumbi e kill -0 reflete se a sessão falsa ainda roda.
+vigia = subprocess.Popen(
+    [sys.executable, "-c", "import subprocess, sys; p = subprocess.Popen(['/bin/sleep', sys.argv[1]]); "
+     "print(p.pid, flush=True); p.wait()", os.environ.get("FAKE_DURA", "0")],
+    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True,
+    start_new_session=True)
+pid = int(vigia.stdout.readline())
+vigia.stdout.close()
+print(f"PID: {pid}\nAcompanhar: tail -f {log}\nParar com segurança: kill -INT -- -{pid}")

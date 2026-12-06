@@ -1,0 +1,156 @@
+"""Blocos RP, RD e RE da campanha Redis com stubs (sem Docker, sem sudo, sem rede).
+
+Copia os arquivos rastreados do repositório para um HOME temporário, troca o
+launcher Redis e o preflight por versões falsas (commitadas só na cópia) e põe
+stubs de docker, pgrep, energia e sleep no PATH.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[1]
+BLOCOS = RAIZ / "protocolo" / "blocos_redis"
+STUBS = Path(__file__).resolve().parent / "stubs_blocos_redis"
+SIMPLES = {
+    "pgrep": '#!/bin/sh\nif [ -n "$QEMU" ] && [ "$*" = "-a qemu" ]; then '
+             'echo "4242 /usr/bin/qemu-system-x86_64 -smp 4 docker-desktop"; exit 0; fi\nexit 1\n',
+    "powerprofilesctl": "#!/bin/sh\necho balanced\n",
+    "gsettings": "#!/bin/sh\necho \"'nothing'\"\n",
+    "dpkg": "#!/bin/sh\nexit 0\n",
+    "systemctl": "#!/bin/sh\necho inactive\n",
+    "lsmod": "#!/bin/sh\nexit 0\n",
+    "sleep": "#!/bin/sh\nexit 0\n",
+    "sudo": "#!/bin/sh\necho 'sudo não deveria ser chamado' >&2\nexit 99\n",
+    "cat": '#!/bin/sh\ncase "$*" in *power_supply*) echo 1; exit 0;; esac\nexec /bin/cat "$@"\n',
+}
+
+
+def _git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+class TestBlocosRedis(unittest.TestCase):
+    def test_sintaxe_e_sha256sums_dos_blocos(self):
+        nomes = sorted(p.name for p in BLOCOS.glob("bloco_*.sh"))
+        self.assertEqual(nomes, ["bloco_RD.sh", "bloco_RE.sh", "bloco_RP.sh"])
+        linhas = (BLOCOS / "SHA256SUMS").read_text().splitlines()
+        esperado = {linha.split()[1]: linha.split()[0] for linha in linhas}
+        self.assertEqual(sorted(esperado), nomes)
+        for nome in nomes:
+            with self.subTest(bloco=nome):
+                subprocess.run(["bash", "-n", str(BLOCOS / nome)], check=True)
+                self.assertEqual(hashlib.sha256((BLOCOS / nome).read_bytes()).hexdigest(),
+                                 esperado[nome])
+
+    def test_funcoes_comuns_iguais_as_do_bloco_b_do_sysbench(self):
+        roteiro = (RAIZ / "protocolo" / "roteiro_manual_campanha.md").read_text()
+        bloco_b = roteiro[roteiro.index("## 6. BLOCO B"):roteiro.index("## 7. BLOCO C")]
+        for funcao in ("pare() {", "checklist() {", "espera_assentamento() {", "preflight() {",
+                       "esperar_fim() {", "conferir_backend_processos() {"):
+            inicio = bloco_b.index("\n" + funcao)
+            corpo = bloco_b[inicio:bloco_b.index("\n}\n", inicio) + 3]
+            for nome in ("bloco_RP.sh", "bloco_RD.sh", "bloco_RE.sh"):
+                with self.subTest(funcao=funcao, bloco=nome):
+                    self.assertIn(corpo, (BLOCOS / nome).read_text())
+
+    def preparar(self, raiz):
+        home = raiz / "home"
+        repo = home / "docker-vmm"
+        arquivos = subprocess.run(["git", "ls-files"], cwd=RAIZ, check=True, capture_output=True,
+                                  text=True).stdout.splitlines()
+        for arquivo in arquivos:
+            destino = repo / arquivo
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(RAIZ / arquivo, destino)
+        (repo / "scripts" / "lancar_redis.sh").write_text(
+            f'#!/bin/sh\nexec python3 "{STUBS / "fake_lancar.py"}" "$@"\n')
+        (repo / "scripts" / "preflight_ambiente.py").write_text('print("Resultado: PASS")\n')
+        for comando in (
+            ["python3", "-B", "scripts/sortear_sessoes.py", "--semente", "777",
+             "--saida", "protocolo/sorteio_sessoes_redis.json"],
+            ["python3", "-B", "-m", "scripts.redis_registrar_niveis", "--niveis", "1", "4",
+             "--origem", "teste"],
+        ):
+            subprocess.run(comando, cwd=repo, check=True, capture_output=True)
+        _git("init", "-q", "-b", "redis", cwd=repo)
+        _git("add", "-A", cwd=repo)
+        _git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "teste", cwd=repo)
+        (repo / "config").mkdir(exist_ok=True)
+        (repo / "config" / "limiares_L-DVMM.json").write_text("{}")
+        blocos = home / "campanha_blocos_redis"
+        blocos.mkdir()
+        for arquivo in BLOCOS.iterdir():
+            shutil.copy2(arquivo, blocos / arquivo.name)
+        binarios = raiz / "bin"
+        binarios.mkdir()
+        shutil.copy2(STUBS / "docker", binarios / "docker")
+        for nome, conteudo in SIMPLES.items():
+            (binarios / nome).write_text(conteudo)
+        for arquivo in binarios.iterdir():
+            arquivo.chmod(0o755)
+        ambiente = {k: v for k, v in os.environ.items() if k not in ("QEMU", "FAKE_N_INVALIDO")}
+        ambiente.update(HOME=str(home), PATH=f"{binarios}:{os.environ['PATH']}",
+                        REPO_FAKE=str(repo), DVMM_STUB_ESTADO=str(raiz / "docker_estado.json"),
+                        FAKE_DURA="0")
+        return home, repo, ambiente
+
+    def rodar(self, home, ambiente, bloco, *args, entrada="s\ns\ns\n", **extra):
+        processo = subprocess.run(
+            ["bash", str(home / "campanha_blocos_redis" / bloco), *args], input=entrada,
+            env={**ambiente, **extra}, capture_output=True, text=True, timeout=120)
+        return processo.stdout + processo.stderr
+
+    def test_piloto_sessao_e_fim_com_stubs(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            raiz = Path(temporario)
+            home, repo, ambiente = self.preparar(raiz)
+            logs = home / "campanha_logs"
+
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_N_INVALIDO="8")
+            self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
+            self.assertIn("N=8 reprovado no piloto", saida)
+            self.assertIn("N máximo aprovado em todos os backends: 4", saida)
+            manifesto = home / "campanha_redis_imagens" / "manifesto_imagens_redis.json"
+            self.assertTrue(manifesto.exists())
+
+            # Segundo backend sem as imagens: o bloco carrega o tar conferido.
+            (raiz / "docker_estado.json").write_text("{}")
+            (repo / "config" / "limiares_L-QEMU.json").write_text("{}")
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", QEMU="1")
+            self.assertIn("carregando o tar conferido", saida, saida[-2000:])
+            self.assertIn("BLOCO RP CONCLUÍDO", saida)
+            self.assertIn("L-QEMU | 64 | 128 | 2/2", saida)
+
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM")
+            self.assertIn("já foi lançado antes", saida)
+
+            # Na sessão o processo precisa estar vivo na conferência dos 2 min.
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_DURA="1")
+            self.assertIn("BLOCO RD CONCLUÍDO", saida, saida[-2000:])
+            self.assertIn("semente 778", saida)
+            ultimo = (logs / "ultimo_lancamento_redis.txt").read_text()
+            self.assertIn("SESSAO_ID=redis-sessao-1", ultimo)
+            time.sleep(1.2)
+
+            saida = self.rodar(home, ambiente, "bloco_RE.sh", "1")
+            self.assertIn("BLOCO RE CONCLUÍDO", saida, saida[-2000:])
+            self.assertIn("N=4: 15 válidas de 15 tentadas", saida)
+            self.assertIn("trocar o Docker Desktop para QEMU", saida)
+            self.assertFalse(list(logs.glob("PARE_bloco_RE_*")))
+
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1")
+            self.assertIn("já foi lançada antes", saida)
+            sessao = next((repo / "dados" / "oficial" / "redis").iterdir())
+            self.assertEqual(json.loads((sessao / "configuracao_sessao.json").read_text())
+                             ["sessao"]["sessao_id"], "redis-sessao-1")
+
+
+if __name__ == "__main__":
+    unittest.main()
