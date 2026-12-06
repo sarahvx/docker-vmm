@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 if __package__:
@@ -114,7 +115,46 @@ def _identidade_git(raiz):
     return head.stdout.strip()
 
 
-def aprovar_calibracao(caminho, backend, aprovador, *, raiz=None, agora=None):
+def _arquivar_calibracao_existente(destino, backend, agora):
+    sidecar = destino.with_suffix(destino.suffix + ".sha256")
+    if not destino.is_file():
+        raise FileNotFoundError(f"arquivo ativo de calibração ausente: {destino}")
+    historico = destino.parent / "historico"
+    historico.mkdir(parents=True, exist_ok=True)
+    identificador = agora.strftime("%Y%m%dT%H%M%SZ")
+    arquivo_historico = (
+        historico
+        / f"limiares_{backend}_{identificador}_substituido.json"
+    )
+    sidecar_historico = arquivo_historico.with_suffix(
+        arquivo_historico.suffix + ".sha256"
+    )
+    if arquivo_historico.exists() or sidecar_historico.exists():
+        raise FileExistsError(
+            f"arquivo de histórico já existe: {arquivo_historico}"
+        )
+
+    if sidecar.exists():
+        campos_hash = sidecar.read_text(encoding="ascii").split()
+        sha_ativo = hashlib.sha256(destino.read_bytes()).hexdigest()
+        if not campos_hash or campos_hash[0] != sha_ativo:
+            raise ValueError("sidecar SHA-256 da calibração ativa diverge")
+
+    shutil.move(str(destino), str(arquivo_historico))
+    if sidecar.exists():
+        shutil.move(str(sidecar), str(sidecar_historico))
+    else:
+        sha_historico = hashlib.sha256(
+            arquivo_historico.read_bytes()
+        ).hexdigest()
+        with sidecar_historico.open("x", encoding="ascii") as arquivo:
+            arquivo.write(f"{sha_historico}  {arquivo_historico.name}\n")
+    return arquivo_historico
+
+
+def aprovar_calibracao(
+    caminho, backend, aprovador, *, raiz=None, agora=None, substituir=False
+):
     raiz = Path(raiz) if raiz is not None else RAIZ
     if backend not in BACKENDS:
         raise ValueError(f"backend inválido: {backend}")
@@ -123,7 +163,8 @@ def aprovar_calibracao(caminho, backend, aprovador, *, raiz=None, agora=None):
 
     conteudo, sha256, proposta = _ler_proposta(caminho, backend, raiz)
     commit = _identidade_git(raiz)
-    aprovado_em = (agora or datetime.now(timezone.utc)).isoformat()
+    instante = agora or datetime.now(timezone.utc)
+    aprovado_em = instante.isoformat()
     documento = {
         **proposta,
         "proposta_original_json": conteudo.decode("utf-8"),
@@ -141,6 +182,17 @@ def aprovar_calibracao(caminho, backend, aprovador, *, raiz=None, agora=None):
 
     destino = raiz / "config" / f"limiares_{backend}.json"
     destino.parent.mkdir(parents=True, exist_ok=True)
+    if destino.exists():
+        if not substituir:
+            raise FileExistsError(
+                f"calibração ativa já existe; use --substituir para arquivá-la: "
+                f"{destino}"
+            )
+        _arquivar_calibracao_existente(destino, backend, instante)
+    elif destino.with_suffix(destino.suffix + ".sha256").exists():
+        raise FileExistsError(
+            f"sidecar ativo sem arquivo de calibração: {destino}"
+        )
     with destino.open("x", encoding="utf-8") as arquivo:
         json.dump(documento, arquivo, indent=2, ensure_ascii=False)
         arquivo.write("\n")
@@ -152,10 +204,16 @@ def principal(argv=None):
     parser.add_argument("proposta", type=Path)
     parser.add_argument("--backend", choices=BACKENDS, required=True)
     parser.add_argument("--aprovador", required=True)
+    parser.add_argument(
+        "--substituir",
+        action="store_true",
+        help="arquiva a calibração ativa antes de instalar a nova",
+    )
     args = parser.parse_args(argv)
     try:
         destino = aprovar_calibracao(
-            args.proposta, args.backend, args.aprovador
+            args.proposta, args.backend, args.aprovador,
+            substituir=args.substituir,
         )
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as erro:
         parser.error(str(erro))

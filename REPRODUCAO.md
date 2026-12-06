@@ -185,6 +185,10 @@ worktree; preserve-os e distribua-os separadamente com seus hashes.
    python3 -B scripts/aprovar_calibracao.py <proposta.json> --backend L-QEMU --aprovador "<nome>"
    ```
 
+   Se já houver calibração ativa, a aprovação recusa por padrão. A opção
+   `--substituir` arquiva a versão anterior em `config/historico/` com SHA-256
+   antes de gravar a nova; preserve esse histórico localmente.
+
    **[NÃO VERIFICADO nesta auditoria]** A proposta não foi gerada nem aprovada.
    O arquivo ativo `config/limiares_L-QEMU.json` não existia no checkout
    inspecionado. **[VERIFICADO]** A worktree de origem também tem alterações

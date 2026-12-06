@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
@@ -272,6 +273,98 @@ class TesteCarregamentoCalibracao(unittest.TestCase):
             self.assertFalse(
                 (raiz / "config" / "limiares_L-DVMM.json").exists()
             )
+
+    def test_aprovador_recusa_arquivo_ativo_sem_substituir(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            raiz = Path(temporario)
+            caminho_proposta = gravar_proposta(raiz, proposta())
+            destino = raiz / "config" / "limiares_L-DVMM.json"
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_text("calibração anterior\n", encoding="utf-8")
+
+            with (
+                patch.object(
+                    aprovar_calibracao, "_identidade_git",
+                    return_value="abc123",
+                ),
+                self.assertRaisesRegex(FileExistsError, "use --substituir"),
+            ):
+                aprovar_calibracao.aprovar_calibracao(
+                    caminho_proposta, "L-DVMM", "revisora", raiz=raiz
+                )
+
+            self.assertEqual(
+                destino.read_text(encoding="utf-8"), "calibração anterior\n"
+            )
+            self.assertFalse((raiz / "config" / "historico").exists())
+
+    def test_substituir_move_calibracao_ativa_e_preserva_hash_no_historico(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            raiz = Path(temporario)
+            caminho_proposta = gravar_proposta(raiz, proposta())
+            destino = raiz / "config" / "limiares_L-DVMM.json"
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            conteudo_anterior = b"calibracao anterior\n"
+            destino.write_bytes(conteudo_anterior)
+            instante = datetime(2026, 12, 6, tzinfo=timezone.utc)
+
+            with (
+                patch.object(
+                    aprovar_calibracao, "_identidade_git",
+                    return_value="abc123",
+                ),
+            ):
+                novo_destino = aprovar_calibracao.aprovar_calibracao(
+                    caminho_proposta, "L-DVMM", "revisora",
+                    raiz=raiz, agora=instante, substituir=True,
+                )
+
+            arquivo_historico = (
+                raiz / "config" / "historico"
+                / "limiares_L-DVMM_20261206T000000Z_substituido.json"
+            )
+            sidecar = arquivo_historico.with_suffix(
+                arquivo_historico.suffix + ".sha256"
+            )
+            self.assertEqual(arquivo_historico.read_bytes(), conteudo_anterior)
+            self.assertEqual(
+                sidecar.read_text(encoding="ascii"),
+                f"{hashlib.sha256(conteudo_anterior).hexdigest()}  "
+                f"{arquivo_historico.name}\n",
+            )
+            self.assertEqual(novo_destino, destino)
+            self.assertNotEqual(destino.read_bytes(), conteudo_anterior)
+
+    def test_substituir_recusa_colisao_de_nome_no_historico_sem_mover_ativo(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            raiz = Path(temporario)
+            caminho_proposta = gravar_proposta(raiz, proposta())
+            destino = raiz / "config" / "limiares_L-DVMM.json"
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_text("calibração anterior\n", encoding="utf-8")
+            historico = (
+                raiz / "config" / "historico"
+                / "limiares_L-DVMM_20261206T000000Z_substituido.json"
+            )
+            historico.parent.mkdir(parents=True)
+            historico.write_text("preservar\n", encoding="utf-8")
+
+            with (
+                patch.object(
+                    aprovar_calibracao, "_identidade_git",
+                    return_value="abc123",
+                ),
+                self.assertRaisesRegex(FileExistsError, "histórico já existe"),
+            ):
+                aprovar_calibracao.aprovar_calibracao(
+                    caminho_proposta, "L-DVMM", "revisora",
+                    raiz=raiz,
+                    agora=datetime(2026, 12, 6, tzinfo=timezone.utc),
+                    substituir=True,
+                )
+
+            self.assertEqual(destino.read_text(encoding="utf-8"), "calibração anterior\n")
+            self.assertEqual(historico.read_text(encoding="utf-8"), "preservar\n")
 
     def test_identidade_registra_caminho_e_hash_do_json_de_calibracao(self):
         with tempfile.TemporaryDirectory() as temporario:
