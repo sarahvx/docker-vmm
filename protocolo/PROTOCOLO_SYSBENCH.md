@@ -175,3 +175,32 @@ Categorias: `falha_workload`, `falha_instrumentacao`, `falha_infraestrutura`.
 - Incidente Docker de 04/12 ("kvm fail entry", com o VirtualBox usando
   `/dev/kvm`): causa relatada pela operadora, consistente com os logs; piloto
   contaminado; não afeta dados oficiais.
+
+## 8. Emenda 1 — declarada antes de qualquer dado (06/12/2026 ~11h20)
+
+Emenda aprovada pela Sarah e pelo revisor **antes** de qualquer K=8 oficial,
+piloto novo ou sessão oficial. O único registro novo desde o congelamento é o
+sorteio (commit `1595086`, ORDEM = ABBA). Não é um desvio: nenhum dado foi
+coletado sob a regra anterior. O texto das seções 1–7 fica como estava; a tag
+`protocolo-sysbench-congelado` não se move. Esta emenda tem a tag local
+`protocolo-sysbench-emenda-1`.
+
+- **(a) Espera de assentamento.** Depois que o Docker Desktop fica "running",
+  espera-se 300 s fixos (`sleep 300`, sem tocar no notebook) antes do
+  preflight oficial de **todo** K=8 e de **toda** sessão oficial, inclusive
+  sessões de continuação e blocos extras. Na operação, o bloco executa o
+  checklist e a captura só de leitura, depois `sleep 300`, e logo em seguida
+  o preflight; assim o intervalo entre o "running" e o preflight é de pelo
+  menos 300 s. Motivo: igualar o estado do host entre a calibração e as
+  sessões.
+- **(b) Container da captura depois dos pilotos.** A parte da captura do
+  ambiente que executa container
+  (`docker run --rm dockervmm-benchmark:1.0 --version`) sai da preparação
+  anterior ao K=8 e passa para **depois** dos pilotos, junto do manifesto de
+  imagens. A parte só de leitura (Python, `docker version`, `docker info`,
+  `docker image inspect`, `uname`, `lsmod`, perfil de energia, governor,
+  `no_turbo`) continua antes do preflight. Assim nenhum container é criado
+  entre o reboot e o fim do K=8.
+- Esta emenda não muda código. O container de conferência que o próprio
+  orquestrador cria no início de cada sessão oficial, depois do baseline de
+  sessão, continua como está (código congelado).
