@@ -8,10 +8,11 @@ repositório.
 
 ## Valores ainda pendentes
 
-Antes de qualquer sessão oficial, a Sarah deve confirmar o mapeamento A/B,
-escolher uma única semente mestra `S`, executar e registrar o sorteio em
-`protocolo/sorteio_sessoes.json` e preencher o SHA-256 produzido. Até lá,
-não há valores oficiais para a semente ou a ordem.
+O mapeamento A/B está aprovado pela decisão D14: A=L-DVMM e B=L-QEMU. A
+semente proposta é `S=20261206`, ainda aguardando confirmação final da Sarah.
+Ela deve confirmar ou trocar `S`, executar o sorteio uma única vez e registrar
+o resultado em `protocolo/sorteio_sessoes.json`; até então, não há ordem
+oficial.
 
 Depois que o JSON tiver sido registrado, carregue os valores dele sem
 sortear novamente:
@@ -259,8 +260,7 @@ apresenta EPS agregado coerente.
 
 ## Cenário 1 — L-DVMM abre a sessão 1
 
-Este cenário corresponde a `ABBA`, se o mapeamento proposto A=L-DVMM e B=L-QEMU
-for confirmado.
+Com o mapeamento D14, este cenário corresponde a `ABBA`.
 
 1. Faça boot limpo e confirme manualmente L-DVMM. No prompt de preparação
    comum, informe `L-DVMM`.
@@ -320,7 +320,7 @@ scripts/lancar_sessao.sh \
 
 ## Cenário 2 — L-QEMU abre a sessão 1
 
-Este cenário corresponde a `BAAB`, se o mapeamento proposto for confirmado.
+Com o mapeamento D14, este cenário corresponde a `BAAB`.
 
 1. Faça boot limpo e confirme manualmente L-QEMU. No prompt de preparação
    comum, informe `L-QEMU`.

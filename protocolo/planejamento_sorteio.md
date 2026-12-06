@@ -2,26 +2,27 @@
 
 ## Situação
 
-**Ainda não sorteado.** A inspeção dos arquivos rastreados e dos artefatos
-locais não encontrou uma sequência, semente mestra ou registro de sorteio.
-Nenhum sorteio foi executado nesta revisão.
+**Ainda não sorteado.** Não há sequência, semente confirmada ou registro de
+sorteio. Nenhum sorteio foi executado nesta revisão. A semente `20261206` foi
+proposta, mas aguarda a confirmação final da Sarah.
 
-## Mapeamento A/B proposto
+## Mapeamento A/B aprovado
 
-Esta proposta precisa de confirmação explícita antes de registrar a semente:
+Conforme a decisão D14:
 
 - A = L-DVMM
 - B = L-QEMU
 
 O resultado será `ABBA` ou `BAAB`. As quatro sementes das sessões oficiais
 serão, respectivamente, `S+1`, `S+2`, `S+3` e `S+4`, em que `S` é a semente
-mestra escolhida e registrada pela Sarah. Não preencher estes campos por
-estimativa:
+mestra confirmada e registrada pela Sarah. A proposta atual para `S` é
+`20261206`; não a use até a confirmação final. Não preencher os campos de
+sequência ou SHA por estimativa:
 
 | Campo | Registro |
 |---|---|
-| Mapeamento A/B confirmado | Pendente |
-| Semente mestra S | Pendente |
+| Mapeamento A/B confirmado | Sim — D14 |
+| Semente mestra S | Proposta `20261206`; confirmação pendente |
 | Sequência sorteada | Pendente |
 | SHA-256 do JSON | Pendente |
 | Data/hora local do sorteio | Pendente |
@@ -34,7 +35,8 @@ para esses campos.
 ## Comando a executar uma única vez, após a confirmação
 
 Primeiro confirme que `protocolo/sorteio_sessoes.json` ainda não existe.
-Depois que a Sarah escolher `S`, use o prompt para registrar esse valor:
+Depois que a Sarah confirmar ou substituir a proposta `S=20261206`, use o
+prompt para registrar o valor confirmado:
 
 ```bash
 test ! -e protocolo/sorteio_sessoes.json || {
