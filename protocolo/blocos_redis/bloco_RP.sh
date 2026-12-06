@@ -19,7 +19,6 @@ RESUMO=()
 mkdir -p "$LOGS/prints"
 
 etapa() { ETAPA="$*"; printf '\n== [%s] %s ==\n' "$(date +%H:%M:%S)" "$*"; }
-
 nota() { RESUMO+=("$*"); printf 'OK: %s\n' "$*"; }
 
 pare() {
@@ -76,6 +75,22 @@ conferir_backend_processos() {
   esac
 }
 
+conferir_mitigacao_tela() {
+  # Emenda 2: só vale depois que a operadora aplica a mitigação (o arquivo
+  # $LOGS/mitigacao_tela.txt existe). A partir daí, todo checklist a exige.
+  [[ -f "$LOGS/mitigacao_tela.txt" ]] || { MITIGACAO="NÃO aplicada"; return 0; }
+  local v1 v2 v3
+  v1="$(gsettings get org.gnome.desktop.session idle-delay 2>/dev/null)"
+  v2="$(gsettings get org.gnome.desktop.screensaver lock-enabled 2>/dev/null)"
+  v3="$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim 2>/dev/null)"
+  if [[ "$v1" == "uint32 0" && "$v2" == false && "$v3" == false ]]; then
+    MITIGACAO="ativa"
+    return 0
+  fi
+  MITIGACAO="QUEBRADA (idle-delay=$v1 lock-enabled=$v2 idle-dim=$v3)"
+  return 1
+}
+
 checklist() {
   etapa "Checklist ($BACKEND)"
   local falhas=() valor abertos
@@ -103,12 +118,16 @@ checklist() {
   worktree_limpa || falhas+=("worktree suja: $(git -C "$REPO" status --short | head -n 5 | tr '\n' ' ')")
   timeout 60 docker info >/dev/null 2>&1 || falhas+=("o Docker não respondeu ao 'docker info' (Docker Desktop está running?)")
   conferir_backend_processos || falhas+=("processos qemu não batem com $BACKEND: $(pgrep -a qemu | cut -c1-90 | tr '\n' ' ' || true)")
+  conferir_mitigacao_tela || falhas+=("mitigação de tela aplicada antes, mas $MITIGACAO (esperado 0, false, false)")
+  if [[ "$MITIGACAO" == "NÃO aplicada" ]]; then
+    printf 'AVISO: mitigação de tela (emenda 2) NÃO aplicada: a tela pode apagar e bloquear durante a medição.\n'
+  fi
   if ((${#falhas[@]})); then
     printf 'FALHOU: %s\n' "${falhas[@]}"
     pare "checklist com ${#falhas[@]} falha(s): $(printf '%s; ' "${falhas[@]}")"
     return 1
   fi
-  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa"
+  nota "checklist OK: $BACKEND confirmado pelos processos, carregador, balanced, sem suspensão, vboxdrv parado, sem agentes, worktree limpa; mitigação de tela $MITIGACAO"
 }
 
 espera_assentamento() {
@@ -337,6 +356,10 @@ principal() {
   conferir_branch || return 1
   if compgen -G "$LOGS/piloto_redis_${BACKEND}_N*_lancamento.txt" >/dev/null; then
     pare "o piloto Redis de $BACKEND já foi lançado antes; não repita sem o revisor"
+    return 1
+  fi
+  if [[ ! -f "$LOGS/mitigacao_tela.txt" ]]; then
+    pare "a mitigação de tela é obrigatória no BLOCO RP (como no BLOCO P): aplique os 3 gsettings do roteiro do Sysbench (seção 6.1) e crie $LOGS/mitigacao_tela.txt"
     return 1
   fi
   confirmar "O Docker Desktop está aberto, 'running', com $(nome_no_docker_desktop "$BACKEND") selecionado (reboot feito)?" \

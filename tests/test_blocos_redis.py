@@ -22,7 +22,8 @@ SIMPLES = {
     "pgrep": '#!/bin/sh\nif [ -n "$QEMU" ] && [ "$*" = "-a qemu" ]; then '
              'echo "4242 /usr/bin/qemu-system-x86_64 -smp 4 docker-desktop"; exit 0; fi\nexit 1\n',
     "powerprofilesctl": "#!/bin/sh\necho balanced\n",
-    "gsettings": "#!/bin/sh\necho \"'nothing'\"\n",
+    "gsettings": ('#!/bin/sh\ncase "$*" in *idle-delay*) echo "uint32 0";; '
+                  '*lock-enabled*|*idle-dim*) echo false;; *) echo "\'nothing\'";; esac\n'),
     "dpkg": "#!/bin/sh\nexit 0\n",
     "systemctl": "#!/bin/sh\necho inactive\n",
     "lsmod": "#!/bin/sh\nexit 0\n",
@@ -53,7 +54,8 @@ class TestBlocosRedis(unittest.TestCase):
         roteiro = (RAIZ / "protocolo" / "roteiro_manual_campanha.md").read_text()
         bloco_b = roteiro[roteiro.index("## 6. BLOCO B"):roteiro.index("## 7. BLOCO C")]
         for funcao in ("pare() {", "checklist() {", "espera_assentamento() {", "preflight() {",
-                       "esperar_fim() {", "conferir_backend_processos() {"):
+                       "esperar_fim() {", "conferir_backend_processos() {",
+                       "conferir_mitigacao_tela() {", "etapa() {"):
             inicio = bloco_b.index("\n" + funcao)
             corpo = bloco_b[inicio:bloco_b.index("\n}\n", inicio) + 3]
             for nome in ("bloco_RP.sh", "bloco_RD.sh", "bloco_RE.sh"):
@@ -86,6 +88,8 @@ class TestBlocosRedis(unittest.TestCase):
         (repo / "config" / "limiares_L-DVMM.json").write_text("{}")
         blocos = home / "campanha_blocos_redis"
         blocos.mkdir()
+        (home / "campanha_logs").mkdir()
+        (home / "campanha_logs" / "mitigacao_tela.txt").write_text("aplicada\n")
         for arquivo in BLOCOS.iterdir():
             shutil.copy2(arquivo, blocos / arquivo.name)
         binarios = raiz / "bin"
@@ -151,6 +155,15 @@ class TestBlocosRedis(unittest.TestCase):
             sessao = next((repo / "dados" / "oficial" / "redis").iterdir())
             self.assertEqual(json.loads((sessao / "configuracao_sessao.json").read_text())
                              ["sessao"]["sessao_id"], "redis-sessao-1")
+
+    def test_piloto_exige_mitigacao_de_tela(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            home, _, ambiente = self.preparar(Path(temporario))
+            (home / "campanha_logs" / "mitigacao_tela.txt").unlink()
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM")
+            self.assertIn("PARE no BLOCO RP", saida)
+            self.assertIn("mitigação de tela é obrigatória", saida)
+            self.assertFalse(list((home / "campanha_logs").glob("*lancamento*")))
 
     def test_freio_de_memoria_para_a_escalada_do_piloto(self):
         with tempfile.TemporaryDirectory() as temporario:
