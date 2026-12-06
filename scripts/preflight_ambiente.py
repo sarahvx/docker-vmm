@@ -45,9 +45,11 @@ def _registrar_indisponivel(item):
     }
 
 
-def avaliar_preflight(ambiente, modo):
+def avaliar_preflight(ambiente, modo, resource_saver="desconhecido"):
     if modo not in ("oficial", "piloto"):
         raise ValueError("modo deve ser 'oficial' ou 'piloto'")
+    if resource_saver not in ("ativo", "inativo", "desconhecido"):
+        raise ValueError("resource_saver deve ser ativo, inativo ou desconhecido")
 
     processos_item = ambiente.get("processos_hipervisores", {})
     processos = (
@@ -55,6 +57,15 @@ def avaliar_preflight(ambiente, modo):
         if processos_item.get("estado") == "ok" else None
     )
     checks = []
+    if resource_saver == "inativo":
+        checks.append(_check("resource_saver", "PASS", resource_saver))
+    else:
+        checks.append(_check(
+            "resource_saver",
+            "FAIL" if modo == "oficial" else "WARN",
+            resource_saver,
+            "o modo oficial exige Resource Saver inativo",
+        ))
     if processos is None:
         checks.append(_check(
             "virtualbox_usuario", "indisponivel",
@@ -149,6 +160,10 @@ def avaliar_preflight(ambiente, modo):
     return {
         "horario_utc": datetime.now(timezone.utc).isoformat(),
         "modo": modo,
+        "resource_saver": {
+            "estado": resource_saver,
+            "origem": "declaracao_operador",
+        },
         "status": status,
         "checks": checks,
         "leituras": leituras,
@@ -159,6 +174,11 @@ def avaliar_preflight(ambiente, modo):
 def principal(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--modo", choices=("oficial", "piloto"), required=True)
+    parser.add_argument(
+        "--resource-saver",
+        choices=("ativo", "inativo", "desconhecido"),
+        default="desconhecido",
+    )
     parser.add_argument("--saida", type=Path)
     args = parser.parse_args(argv)
     destino = args.saida or Path(
@@ -166,7 +186,9 @@ def principal(argv=None):
         f"{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
     )
     try:
-        relatorio = avaliar_preflight(capturar_ambiente_host(), args.modo)
+        relatorio = avaliar_preflight(
+            capturar_ambiente_host(), args.modo, args.resource_saver
+        )
         destino.write_text(
             json.dumps(relatorio, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",

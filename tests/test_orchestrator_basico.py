@@ -708,7 +708,7 @@ class TesteSessao(unittest.TestCase):
             "--categoria", "oficial", "--sessao-id", "sessao-1",
             "--sequencia", "AB", "--posicao-sessao", "1",
             "--origem-sorteio", "sequência sorteada e registrada antes da coleta",
-            "--semente", "123",
+            "--resource-saver", "inativo", "--semente", "123",
         ])
 
         self.assertEqual(codigo, 1)
@@ -722,6 +722,24 @@ class TesteSessao(unittest.TestCase):
         self.assertEqual(configuracao["sessao"]["posicao_sessao"], 1)
         self.assertEqual(configuracao["gate_baseline_sessao"]["estado"], "nao_calibrado")
         self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
+
+    def test_resource_saver_nao_inativo_bloqueia_oficial_antes_de_docker(self):
+        codigo = o.principal([
+            "--categoria", "oficial", "--sessao-id", "sessao-rs",
+            "--sequencia", "AB", "--posicao-sessao", "1",
+            "--origem-sorteio", "sequência registrada",
+            "--resource-saver", "desconhecido", "--semente", "123",
+        ])
+
+        self.assertEqual(codigo, 1)
+        sessao, = (self.raiz / "dados" / "oficial" / "testes_basicos").iterdir()
+        resultado = json.loads((sessao / "resultado_sessao.json").read_text())
+        self.assertEqual(resultado["status"], "bloqueado_preflight")
+        self.assertEqual(resultado["etapa"], "resource_saver")
+        self.assertEqual(resultado["resource_saver"], "desconhecido")
+        self.assertEqual(self.comandos, [])
+        self.coletor_sessao.iniciar.assert_not_called()
+        self.preflight.assert_not_called()
 
     def test_virtualbox_usuario_bloqueia_oficial_antes_de_docker_ou_coletor(self):
         ambiente = {
@@ -843,7 +861,7 @@ class TesteSessao(unittest.TestCase):
                 "--sequencia", "AB",
                 "--posicao-sessao", "1",
                 "--origem-sorteio", "sequência registrada",
-                "--semente", "123",
+                "--resource-saver", "inativo", "--semente", "123",
             ])
 
         self.assertEqual(codigo, 1)
@@ -936,7 +954,7 @@ class TesteSessao(unittest.TestCase):
             self.assertIn("processos_top15", baseline)
             self.assertTrue((pasta / baseline["arquivos_brutos"]).is_dir())
         self.assertEqual(self.comandos, [("version",), ("version",)])
-        self.preflight_host.assert_called_once_with("oficial")
+        self.preflight_host.assert_called_once_with("oficial", "inativo")
         self.preflight.assert_not_called()
 
     def test_somente_baseline_fail_no_preflight_aborta_antes_da_coleta(self):

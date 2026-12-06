@@ -81,7 +81,9 @@ class TesteAvaliacaoPreflight(unittest.TestCase):
         ambiente["processos_hipervisores"]["estado"] = "indisponivel"
         ambiente["free_k"]["estado"] = "indisponivel"
 
-        relatorio = preflight.avaliar_preflight(ambiente, "oficial")
+        relatorio = preflight.avaliar_preflight(
+            ambiente, "oficial", "inativo"
+        )
         checks = {item["item"]: item["status"] for item in relatorio["checks"]}
 
         self.assertEqual(relatorio["status"], "PASS")
@@ -89,6 +91,42 @@ class TesteAvaliacaoPreflight(unittest.TestCase):
         self.assertEqual(checks["virtualbox_usuario"], "indisponivel")
         self.assertEqual(checks["ram_disponivel_kib"], "indisponivel")
         self.assertEqual(checks["alimentacao_ac"], "indisponivel")
+
+    def test_resource_saver_ativo_ou_desconhecido_falha_oficial_e_gera_aviso_piloto(self):
+        ambiente = ambiente_simulado()
+        for estado in ("ativo", "desconhecido"):
+            with self.subTest(estado=estado):
+                oficial = preflight.avaliar_preflight(
+                    ambiente, "oficial", estado
+                )
+                piloto = preflight.avaliar_preflight(
+                    ambiente, "piloto", estado
+                )
+                checks_oficial = {
+                    item["item"]: item["status"]
+                    for item in oficial["checks"]
+                }
+                checks_piloto = {
+                    item["item"]: item["status"]
+                    for item in piloto["checks"]
+                }
+                self.assertEqual(oficial["status"], "FAIL")
+                self.assertEqual(checks_oficial["resource_saver"], "FAIL")
+                self.assertEqual(piloto["status"], "PASS")
+                self.assertEqual(checks_piloto["resource_saver"], "WARN")
+
+    def test_resource_saver_inativo_passes_em_ambos_os_modos(self):
+        ambiente = ambiente_simulado()
+        for modo in ("oficial", "piloto"):
+            with self.subTest(modo=modo):
+                relatorio = preflight.avaliar_preflight(
+                    ambiente, modo, "inativo"
+                )
+                checks = {
+                    item["item"]: item["status"]
+                    for item in relatorio["checks"]
+                }
+                self.assertEqual(checks["resource_saver"], "PASS")
 
     def test_cli_reutiliza_captura_e_grava_json_sem_docker(self):
         ambiente = ambiente_simulado()
@@ -99,12 +137,14 @@ class TesteAvaliacaoPreflight(unittest.TestCase):
                 patch("sys.stdout"),
             ):
                 codigo = preflight.principal([
-                    "--modo", "piloto", "--saida", str(destino),
+                    "--modo", "piloto", "--resource-saver", "inativo",
+                    "--saida", str(destino),
                 ])
 
             documento = json.loads(destino.read_text(encoding="utf-8"))
         captura.assert_called_once_with()
         self.assertEqual(codigo, 0)
         self.assertEqual(documento["modo"], "piloto")
+        self.assertEqual(documento["resource_saver"]["estado"], "inativo")
         self.assertEqual(documento["leituras"]["ram_disponivel_kib"], 10000000)
         self.assertEqual(documento["leituras"]["swap_usada_kib"], 500000)

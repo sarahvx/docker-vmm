@@ -549,12 +549,14 @@ def capturar_ambiente_host(inicio_rodada=None, erro_inicio_rodada=None):
     return ambiente
 
 
-def avaliar_preflight_host(modo):
+def avaliar_preflight_host(modo, estado_resource_saver="desconhecido"):
     if __package__:
         from .preflight_ambiente import avaliar_preflight
     else:
         from preflight_ambiente import avaliar_preflight
-    return avaliar_preflight(capturar_ambiente_host(), modo)
+    return avaliar_preflight(
+        capturar_ambiente_host(), modo, estado_resource_saver
+    )
 
 
 def capturar_diagnostico_falha(pasta_rodada, rotulo, nome_guarda, criados):
@@ -1531,7 +1533,9 @@ def coletar_baselines(quantidade, estado_resource_saver):
         salvar_json(pasta / "resumo.json", dados)
 
     try:
-        preflight_relatorio = avaliar_preflight_host("oficial")
+        preflight_relatorio = avaliar_preflight_host(
+            "oficial", estado_resource_saver
+        )
     except (OSError, RuntimeError, ValueError) as erro:
         salvar_resumo("falha_preflight", erro)
         salvar_json(pasta / "resultado_sessao.json", {
@@ -1758,6 +1762,21 @@ def _executar_main(
             "categoria": categoria,
             "motivo": motivo,
             "worktree_status_porcelain": codigo["worktree_status_porcelain"],
+        })
+        print(motivo)
+        return 1
+    if categoria == "oficial" and estado_resource_saver != "inativo":
+        motivo = (
+            "Modo oficial bloqueado: Resource Saver deve estar inativo; "
+            f"estado declarado: {estado_resource_saver}."
+        )
+        salvar_json(pasta / "resultado_sessao.json", {
+            "codigo": 1,
+            "status": "bloqueado_preflight",
+            "categoria": categoria,
+            "etapa": "resource_saver",
+            "resource_saver": estado_resource_saver,
+            "motivo": motivo,
         })
         print(motivo)
         return 1

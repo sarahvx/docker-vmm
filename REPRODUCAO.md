@@ -124,7 +124,7 @@ Uma execução plenamente aprovada da suíte em clone limpo ainda está
 O preflight isolado do host não consulta Docker nem usa sudo:
 
 ```bash
-python3 -B scripts/preflight_ambiente.py --modo oficial --saida preflight_oficial.json
+python3 -B scripts/preflight_ambiente.py --modo oficial --resource-saver inativo --saida preflight_oficial.json
 ```
 
 - **[VERIFICADO]** No host desta inspeção, o comando retornou `FAIL`: o check
