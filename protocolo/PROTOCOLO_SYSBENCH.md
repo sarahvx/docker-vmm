@@ -1,10 +1,10 @@
 # Protocolo Sysbench Linux — congelado antes da sessão 1
 
-**Estado:** rascunho para congelamento (06/12/2026). Os itens marcados
-**[PROPOSTA — aguarda ok da Sarah]** ainda não valem. O protocolo fica
-congelado no commit em que nenhum item [PROPOSTA] restar, e esse commit tem de
-existir antes do primeiro dado da sessão 1. Mudanças posteriores entram como
-desvio declarado, sem apagar o texto anterior. A operação está em
+**Estado:** CONGELADO em 06/12/2026, antes de qualquer K=8 oficial, sorteio ou
+sessão oficial. Tag local `protocolo-sysbench-congelado`. Decisões D1–D23
+aprovadas pela Sarah (operadora e responsável) e pelo revisor independente.
+Qualquer mudança posterior entra como desvio declarado, num commit próprio,
+sem apagar este texto. A operação está em
 [roteiro_manual_campanha.md](roteiro_manual_campanha.md).
 
 ## 1. Desenho
@@ -29,22 +29,26 @@ desvio declarado, sem apagar o texto anterior. A operação está em
 - **Coletor do host:** `host_monitor.py` lê `/proc/stat`, `/proc/meminfo` e
   `/proc/vmstat` a cada 1 s, em CSV, com registro de eventos.
 - **Sessões:** 4, em ABBA ou BAAB (D14: A = L-DVMM, B = L-QEMU). Cada sessão
-  tem 15 blocos completos aleatorizados de N = 1, 2, 4 (45 rodadas, ~1h45),
-  ou seja, `--repeticoes 15`. 2 sessões × 15 = 30 rodadas por condição.
-  **[PROPOSTA — aguarda ok da Sarah]** `--repeticoes 15` por sessão.
-- **Sorteio:** `random.Random(S).choice(("ABBA","BAAB"))` em
-  `scripts/sortear_sessoes.py`, rodado uma vez pela Sarah, salvo em
-  `protocolo/sorteio_sessoes.json` com a versão do Python e comitado. As
-  sessões 1–4 usam as sementes S+1, S+2, S+3, S+4 (ordem dos blocos).
-  **[PROPOSTA — aguarda ok da Sarah]** S = 20261206.
-- **Total Sysbench:** 2 backends × 3 N × 30 = 180 rodadas válidas, mais 5–10%
-  de reserva. **[PENDENTE]** A regra de uso da reserva precisa estar escrita
-  aqui antes da sessão 1; a diretriz é a da seção 5.
+  tem 15 blocos completos aleatorizados de N = 1, 2, 4 (45 rodadas, ~1h45).
+  2 sessões × 15 = 30 rodadas por condição.
+- **D17:** no orquestrador, `--repeticoes` é o número de **blocos**. Sessão
+  oficial = `--niveis 1 2 4 --repeticoes 15`. É uma correção do comando para
+  bater com o desenho, não uma mudança de desenho. O roteiro antigo
+  (`roteiro_operacional_pre_k8.md`, com `--repeticoes 30` = 90 rodadas por
+  sessão) estava errado e nunca foi executado.
+- **D19 — sementes:** semente mestra S = 20261206, confirmada pela Sarah.
+  Sorteio = `random.Random(S).choice(("ABBA","BAAB"))` em
+  `scripts/sortear_sessoes.py`, rodado uma vez pela Sarah; o
+  `protocolo/sorteio_sessoes.json`, o sidecar `.sha256` e a versão do Python
+  (`sorteio_sessoes.python.txt`) são comitados. Sessões 1–4: S+1…S+4.
+  Continuações: S+10+k. Blocos extras: S+20+k (D21).
+- **Total Sysbench:** 2 backends × 3 N × 30 = 180 rodadas válidas, mais a
+  reserva da D21.
 
 ## 2. Calibração e gate (regra v1)
 
-- K=8 baselines de 60 s por backend, com boot limpo, preflight oficial PASS,
-  Resource Saver inativo e o mesmo código (SHA de `host_monitor.py` e
+- K=8 baselines de 60 s por backend, com reboot limpo (D18), preflight oficial
+  PASS, Resource Saver inativo e o mesmo código (SHA de `host_monitor.py` e
   `baseline.py` registrado e conferido).
 - Seis métricas: média da CPU total, desvio da CPU total, média da CPU lógica
   mais ocupada, RAM disponível mínima, swap-in total, swap-out total. Limite
@@ -63,7 +67,7 @@ desvio declarado, sem apagar o texto anterior. A operação está em
   oficial bloqueado depois do baseline de sessão de 60 s e antes de criar
   containers.
 
-## 3. Decisões aprovadas (D1–D16)
+## 3. Decisões aprovadas
 
 D1 gate = sanidade operacional; margens mantidas; justificativa
 retrospectiva. D2 aprovar só com 0 reprovações no LOO. D3 aprovação explícita
@@ -80,30 +84,60 @@ oficial. D13 `sinal_recebido` + teste de Ctrl+C real nos dois backends. D14 A
 = L-DVMM, B = L-QEMU, semente mestra única. D15 `--backend` obrigatório
 (aborta se o backend detectado divergir). D16 preparar só o backend que abre;
 o outro é preparado entre sessões, antes da sua 1ª sessão oficial.
+D17 `--repeticoes` = número de blocos; sessão = 15 blocos (seção 1). D18
+reboot limpo antes de cada sessão oficial e de cada K=8 (seção 4). D19 S =
+20261206 (seção 1). D20 plano de análise aprovado e congelado (seção 6). D21
+reserva e substituições (seção 5). D22 frequência e temperatura não amostradas
+(seção 7). D23 parada com um único sinal (seção 4).
 
-## 4. Ambiente durante as medições
+## 4. Ambiente e operação durante as medições
 
-Boot limpo. Só um terminal aberto (sem navegador, VS Code, agentes, Discord,
-Claude Desktop). Nenhuma VM de outro hipervisor; módulo do VirtualBox
-descarregado (`systemctl stop vboxdrv.service`, reversível). Carregador
-ligado. Perfil de energia igual na calibração e nas sessões (`balanced`, turbo
-permitido). Sem suspensão: o launcher usa `systemd-inhibit`, a tampa fica
-aberta e a suspensão automática na tomada fica desligada. Resource Saver
-inativo, com print antes de cada sessão. Notebook quieto: no máximo
-`tail -n 5` do log a cada 15–20 min. Nunca `swapoff`.
-**[PROPOSTA — aguarda ok da Sarah]** Reboot limpo antes de cada sessão (no
-mínimo a cada troca de backend), com a troca de backend feita antes do reboot.
+- **D18:** reboot limpo antes de cada sessão oficial (inclusive continuação e
+  blocos extras) e antes de cada K=8, seguido de checklist e preflight
+  oficial. A troca de backend é feita no Docker Desktop antes do reboot.
+- Só um terminal aberto (sem navegador, VS Code, agentes, Discord, Claude
+  Desktop). Claude Desktop desinstalado (o Cowork dele usa VM QEMU/KVM).
+  Nenhuma VM de outro hipervisor: em L-DVMM nenhum processo QEMU; em L-QEMU
+  só o QEMU do Docker Desktop. Módulo do VirtualBox descarregado
+  (`systemctl stop vboxdrv.service`, reversível). Carregador ligado. Perfil
+  de energia igual na calibração e nas sessões (`balanced`, turbo permitido).
+- Sem suspensão: o launcher usa `systemd-inhibit`, a tampa fica aberta e a
+  suspensão automática na tomada fica desligada. Resource Saver inativo, com
+  print antes de cada sessão. Notebook quieto: no máximo `tail -n 5` do log a
+  cada 15–20 min. Nunca `swapoff`.
+- **D23:** parar sempre com **um único** Ctrl+C (primeiro plano) ou **um
+  único** `kill -INT -- -<PID>` (launcher; o PID impresso é o do
+  `systemd-inhibit`, que ignora SIGINT) e esperar a limpeza. Nunca mandar um
+  segundo sinal: o handler continua ativo durante a limpeza e a
+  interromperia. Corrigir o handler fica para a Fase 5 (pós-campanha).
 
-## 5. Falhas e substituições
+## 5. Falhas, reserva e substituições (D21)
 
 Categorias: `falha_workload`, `falha_instrumentacao`, `falha_infraestrutura`.
-Uma rodada só é inválida por critério técnico pré-declarado (janela 11–70
-incompleta, worker falhou, Docker não responsivo, verificador independente
-falhou), nunca pelo valor medido. A 1ª falha de saúde do Docker encerra a
-sessão; a reposição é uma "sessão de continuação" declarada. Todas as
-tentativas são relatadas.
 
-## 6. Plano de análise **[PROPOSTA — aguarda ok da Sarah]**
+- **(a)** Só critério técnico pré-declarado invalida uma rodada, nunca o
+  valor medido. Válida = `valida: true` no orquestrador (janela 11–70
+  completa em todos os workers, nenhuma categoria de falha, limpeza
+  confirmada, coletor com código 0) **e** verificador independente OK.
+- **(b) Sessão interrompida** (saúde do Docker, falha de infraestrutura,
+  interrupção): a 1ª falha de saúde do Docker encerra a sessão. A
+  "sessão de continuação" é feita no mesmo backend, logo depois, com reboot +
+  checklist + preflight, executando só os blocos restantes, com semente
+  S+10+k (k = 1, 2, … na ordem em que as continuações ocorrerem). Blocos
+  restantes = 15 − blocos concluídos; o último bloco iniciado só conta como
+  concluído se as suas 3 rodadas forem válidas.
+- **(c) Blocos extras:** se, ao fim das sessões de um backend, alguma
+  condição (backend × N) tiver menos de 30 rodadas válidas, executam-se
+  blocos completos extras (N=1,2,4) nesse backend, até o máximo de 3 blocos
+  (10%), com semente S+20+k.
+- **(d)** Todas as rodadas válidas entram na análise, inclusive as que
+  passarem de 30. Nenhuma é descartada para "acertar" 30.
+- **(e)** Inválidas acima de 10% em qualquer condição: parar, investigar e
+  relatar como desvio de protocolo.
+- **(f)** Todas as tentativas (válidas, inválidas e interrompidas) são
+  reportadas.
+
+## 6. Plano de análise (D20, aprovado e congelado)
 
 - **Métrica primária:** EPS agregado da rodada (média dos 60 agregados de 11 a
   70). Secundária: EPS por worker (agregado/N).
@@ -117,7 +151,9 @@ tentativas são relatadas.
   registrada), diferença de médias com IC e diferença relativa em %. Testes
   (Welch; Mann-Whitney como sensibilidade) são secundários.
 - **Sessão como bloco:** médias por sessão e checagem do efeito de
-  sessão/ordem (sessões 1 e 4 vs 2 e 3). Modelo misto só exploratório.
+  sessão/ordem (sessões 1 e 4 vs 2 e 3). Continuações e blocos extras são
+  identificados pelo `sessao_id` e analisados junto com a sessão/backend a que
+  pertencem. Modelo misto só exploratório.
 - Dados da campanha = pastas `dados/oficial/`. O campo `uso` de
   `configuracao_usada.json` traz o texto legado
   `APENAS_TESTE_FUNCIONAL_NAO_PUBLICAR_COMO_RESULTADO` também no modo oficial;
@@ -126,14 +162,16 @@ tentativas são relatadas.
 ## 7. Limitações e hipóteses abertas
 
 - Um único notebook; 2 sessões por backend (sessão e backend parcialmente
-  confundidos); frequência e temperatura não amostradas (amostrador térmico
-  P1-3 não feito); janela do host não alinhada ao segundo; `systemd-inhibit`
-  não protege contra firmware ou bateria crítica; Resource Saver declarado pela
+  confundidos); janela do host não alinhada ao segundo; `systemd-inhibit` não
+  protege contra firmware ou bateria crítica; Resource Saver declarado pela
   operadora, não verificado pelo programa; a aprovação da calibração é
   rastreabilidade, não autenticação; a identificação do backend usa processos
   e descritores KVM (consistência, não identificação oficial).
-- Queda de EPS em ~s51–61 no piloto L-QEMU N=1: o host estava plano no
-  coletor; a hipótese térmica/de potência continua aberta.
+- **D22:** frequência e temperatura da CPU não são amostradas (não existe
+  amostrador térmico e ele não será criado nesta campanha). A hipótese
+  térmica/de potência para a queda de EPS em ~s51–61 no piloto L-QEMU N=1
+  (com o host plano no coletor) continua aberta e só pode ser discutida
+  qualitativamente.
 - Incidente Docker de 04/12 ("kvm fail entry", com o VirtualBox usando
   `/dev/kvm`): causa relatada pela operadora, consistente com os logs; piloto
   contaminado; não afeta dados oficiais.
