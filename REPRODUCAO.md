@@ -6,9 +6,10 @@ experimental.
 
 ## Escopo e ambiente
 
-- **[NÃO VERIFICADO como decisão do professor]** O escopo proposto para reprodução
-  por terceiros é um host Ubuntu x86-64 com Docker Desktop for Linux e backend
-  Linux/KVM. Outras distribuições não estão cobertas por este roteiro.
+- **[RELATADO]** O escopo da campanha é Linux: L-DVMM e L-QEMU, aprovado pelo
+  professor em 03/12/2026; o trabalho em Windows está congelado e preservado.
+  O ambiente de reprodução é um host Ubuntu x86-64 com Docker Desktop for Linux
+  e backend Linux/KVM. Outras distribuições não estão cobertas por este roteiro.
 - **[VERIFICADO no código]** O orquestrador exige Linux, contexto Docker
   `desktop-linux`, Docker Desktop e uma VM Linux com 4 vCPUs. Para L-QEMU, a
   detecção também exige QEMU usando KVM, `-smp 4` e `-m 4084` MiB.
@@ -78,8 +79,11 @@ experimental.
 
 Use um commit ou uma tag aprovados para a coleta. O repositório configurado como
 `origin` é `https://github.com/sarahvx/docker-vmm.git`; esse clone remoto não foi
-testado nesta auditoria. O Git local indica a branch `v0.6-baseline` 20 commits
-à frente de `origin/v0.6-baseline`, sem tags locais. **[PENDENTE]** Não foi
+testado nesta auditoria. Em 06/12/2026 a branch local `v0.6-baseline` estava
+10 commits à frente da referência local `origin/v0.6-baseline`, com as tags
+locais `pre-k8-codigo-congelado` (8abca5e), `pre-k8-codigo-congelado-2`
+(4f91374) e `protocolo-sysbench-congelado` (commit do protocolo congelado),
+sem push. **[PENDENTE]** Não foi
 verificado se o commit atual está disponível remotamente; sem publicação
 autorizada, uma pessoa de fora pode não conseguir obter o código exato.
 
@@ -107,6 +111,10 @@ git -C /tmp/clone_teste_reproducao switch v0.6-baseline
   `test_ctrl_c_no_pid_impresso_encaminha_sinal_ao_processo`, que esperava o
   arquivo de confirmação de SIGINT. Executado isoladamente, esse teste passou.
   A causa da intermitência não foi determinada.
+- **[VERIFICADO em 06/12/2026]** Na worktree local, a suíte completa passou com
+  186 testes. O teste do launcher foi reescrito para simular o
+  `systemd-inhibit` real e enviar o sinal ao grupo de processos
+  (`test_sigint_no_grupo_do_pid_impresso_chega_ao_processo`).
 - **[VERIFICADO]** Os testes foram executados com chamadas a `docker` e `sudo`
   bloqueadas por executáveis temporários. Nenhuma chamada chegou a esses
   comandos reais.
@@ -227,14 +235,19 @@ aprovação nem o gate oficial.
 
 - **[VERIFICADO no código]** `scripts/sortear_sessoes.py` aceita uma semente
   fornecida e escolhe entre `ABBA` e `BAAB`, gravando o JSON e seu SHA-256.
-  **[VERIFICADO na inspeção]** Não foi localizado resultado de sorteio,
-  arquivo de sequência, semente de campanha ou horário associado. A relação
-  de A/B com os ambientes também não está definida no código. Portanto, não
-  reproduza nem invente uma ordem: aguarde a decisão da equipe e registre uma
-  única semente e o mapeamento A/B. O registro pendente e o comando ficam em
-  [protocolo/planejamento_sorteio.md](./protocolo/planejamento_sorteio.md).
-- O roteiro operacional com alternância manual de backend está em
-  [protocolo/roteiro_operacional_pre_k8.md](./protocolo/roteiro_operacional_pre_k8.md).
+  O mapeamento A = L-DVMM, B = L-QEMU (D14) e a semente mestra S = 20261206
+  (D19) estão no [protocolo congelado](./protocolo/PROTOCOLO_SYSBENCH.md). O
+  resultado do sorteio fica em `protocolo/sorteio_sessoes.json`, comitado com
+  o sidecar `.sha256`; não sorteie de novo.
+- **[VERIFICADO no código]** `--repeticoes` é o número de blocos; cada bloco
+  roda os níveis de `--niveis` em ordem aleatorizada pela semente. Sessão
+  oficial: `--niveis 1 2 4 --repeticoes 15` (45 rodadas, D17).
+- **[VERIFICADO em teste de 06/12/2026]** O PID impresso pelo launcher é o do
+  `systemd-inhibit`, que ignora SIGINT. Pare uma sessão com um único
+  `kill -INT -- -<PID>` (grupo de processos) e espere a limpeza.
+- O roteiro de operação da campanha está em
+  [protocolo/roteiro_manual_campanha.md](./protocolo/roteiro_manual_campanha.md);
+  o [roteiro pré-K8](./protocolo/roteiro_operacional_pre_k8.md) é histórico.
 - **[VERIFICADO]** O `--help` do sorteador foi executado sem realizar sorteio:
 
   ```text
