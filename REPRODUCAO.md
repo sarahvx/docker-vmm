@@ -231,7 +231,10 @@ aprovação nem o gate oficial.
   arquivo de sequência, semente de campanha ou horário associado. A relação
   de A/B com os ambientes também não está definida no código. Portanto, não
   reproduza nem invente uma ordem: aguarde a decisão da equipe e registre uma
-  única semente e o mapeamento A/B.
+  única semente e o mapeamento A/B. O registro pendente e o comando ficam em
+  [protocolo/planejamento_sorteio.md](./protocolo/planejamento_sorteio.md).
+- O roteiro operacional com alternância manual de backend está em
+  [protocolo/roteiro_operacional_pre_k8.md](./protocolo/roteiro_operacional_pre_k8.md).
 - **[VERIFICADO]** O `--help` do sorteador foi executado sem realizar sorteio:
 
   ```text

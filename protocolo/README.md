@@ -1,8 +1,9 @@
 # Protocolo experimental
 
 O protocolo congelado será mantido nesta pasta em arquivos rastreados pelo Git.
-O revisor independente ainda preparará o documento do protocolo; este README
-não define métricas, critérios, cargas, duração ou quantidade de repetições.
+O protocolo científico congelado ainda precisa ser registrado. Os documentos
+de planejamento do sorteio e de operação são auxiliares; não definem métricas,
+critérios, cargas, duração ou quantidade de repetições.
 
 Use o protocolo aprovado junto com o commit/tag de código correspondente.
 Registre alterações posteriores sem substituir silenciosamente a versão
