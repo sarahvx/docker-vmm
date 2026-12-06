@@ -16,6 +16,8 @@ pasta.mkdir(parents=True)
 (pasta / "configuracao_sessao.json").write_text(json.dumps({
     "backend_declarado": opt("--backend"), "sessao": {"sessao_id": opt("--sessao-id")}}))
 limite_invalido = int(os.environ.get("FAKE_N_INVALIDO", "999"))
+kib_por_par = int(os.environ.get("FAKE_KIB_POR_PAR", "40000"))
+freio = int(os.environ.get("FAKE_FREIO_N", "999"))
 validas = tentadas = 0
 for b in range(1, reps + 1):
     for p, n in enumerate(niveis, 1):
@@ -24,12 +26,13 @@ for b in range(1, reps + 1):
         validas += valida; tentadas += 1
         (r / "resultado_rodada.json").write_text(json.dumps({
             "n": n, "valida": valida, "duracao_rodada_s": 135 + 5 * n,
-            "memoria_vm_pos_preparo": {"memtotal_kib": 4000000, "memavailable_kib": 4000000 - 40000 * n},
+            "memoria_vm_pos_preparo": {"memtotal_kib": 4000000, "memavailable_kib": 4000000 - kib_por_par * n},
             "janela_vm": {"dispersao_inicio_ms": n, "dispersao_fim_ms": 1},
             **({"metricas": {"throughput": {"get_s_redis_agregado": 1000.0 * n}}} if valida else
                {"erro_validacao": "ValueError: Janelas de medição insuficientemente alinhadas"})}))
 (pasta / "resultado_sessao.json").write_text(json.dumps({
-    "status": "concluida" if validas == tentadas else "concluida_com_invalidas",
+    "status": ("freio_memoria" if max(niveis) >= freio else
+               "concluida" if validas == tentadas else "concluida_com_invalidas"),
     "rodadas_validas": validas, "rodadas_tentadas": tentadas, "etapa": None}))
 subprocess.run(["sh", "-c", "sha256sum $(find . -type f ! -name SHA256SUMS | sort) > SHA256SUMS"], cwd=pasta, check=True)
 log = Path.cwd() / f"lancamento_redis_{uuid.uuid4().hex[:6]}.log"

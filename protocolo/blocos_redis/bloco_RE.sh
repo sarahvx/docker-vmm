@@ -395,6 +395,9 @@ principal() {
 
   case "${status%% *}" in
     concluida|concluida_com_invalidas) ;;
+    freio_memoria)
+      pare "o FREIO DE MEMÓRIA encerrou a sessão (memória do host ou da VM abaixo do limite); não continue sem o revisor"
+      return 1 ;;
     *)
       concluido "sessão incompleta (${status%% *}). Mande este resumo ao revisor; com o ok: reboot no mesmo backend e bash ~/campanha_blocos_redis/bloco_RD.sh $K continuacao"
       return 0

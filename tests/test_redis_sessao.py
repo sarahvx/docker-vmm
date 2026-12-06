@@ -24,9 +24,11 @@ REFERENCIAS = {prototipo.IMAGEM_REDIS: IDS["redis"], prototipo.IMAGEM_CLIENTE: I
 class DockerSessao(DockerSimulado):
     """Acrescenta o que a sessão usa: image inspect, meminfo e .hgrm coerente."""
 
-    def __init__(self, problema=None, ao_esperar=None, ao_parar=None, escala_hgrm=1):
+    def __init__(self, problema=None, ao_esperar=None, ao_parar=None, escala_hgrm=1,
+                 meminfo_vm=None):
         super().__init__(problema)
         self.escala_hgrm = escala_hgrm
+        self.meminfo_vm = meminfo_vm or (lambda: MEMINFO)
         self.ao_esperar = ao_esperar
         self.ao_parar = ao_parar
 
@@ -36,7 +38,7 @@ class DockerSessao(DockerSimulado):
             return subprocess.CompletedProcess(args, 0, REFERENCIAS[args[-1]] + "\n", "")
         if args[:2] == ("container", "exec") and "/proc/meminfo" in args:
             self.chamadas.append(args)
-            return subprocess.CompletedProcess(args, 0, MEMINFO, "")
+            return subprocess.CompletedProcess(args, 0, self.meminfo_vm(), "")
         if args[:2] == ("container", "wait") and self.ao_esperar:
             acao, self.ao_esperar = self.ao_esperar, None
             acao()
@@ -62,7 +64,8 @@ def resumo_host(*_args):
 
 
 class TestSessaoRedis(unittest.TestCase):
-    def executar(self, argumentos, fake=None, gate="nao_calibrado", saude=None, manifesto=None):
+    def executar(self, argumentos, fake=None, gate="nao_calibrado", saude=None, manifesto=None,
+                 meminfo_host=MEMINFO):
         fake = fake or DockerSessao()
         identidade = {"commit": "abc", "worktree_limpo": True, "worktree_status_porcelain": [],
                       "arquivos_sha256": {}}
@@ -80,6 +83,10 @@ class TestSessaoRedis(unittest.TestCase):
                 (raiz / "manifesto.json.sha256").write_text(
                     f"{redis_imagens.sha256_arquivo(caminho)}  manifesto.json\n")
                 extra = ["--manifesto-imagens", str(caminho)]
+            (raiz / "meminfo_host").write_text(meminfo_host)
+            memoria_host = patch.object(sessao, "MEMINFO_HOST", raiz / "meminfo_host")
+            memoria_host.start()
+            self.addCleanup(memoria_host.stop)
             with patch.object(sessao, "RAIZ", raiz), patch.object(sessao, "REPO_RAIZ", raiz), \
                     patch.object(prototipo, "RAIZ", raiz), patch.object(prototipo, "docker", fake), \
                     patch.object(prototipo, "ColetorHost") as coletor_rodada, \
@@ -195,6 +202,42 @@ class TestSessaoRedis(unittest.TestCase):
         rodada = next(v for k, v in dados.items() if k.endswith("resultado_rodada.json"))
         self.assertTrue(rodada["valida"])
         self.assertIn("diverge", rodada["metricas"]["latencia"]["erros"][0])
+
+    def test_freio_de_memoria_da_vm_durante_a_criacao_encerra_a_sessao(self):
+        # A VM "enche" depois do 8º servidor: o freio para antes da carga.
+        leituras = []
+
+        def meminfo_vm():
+            leituras.append(1)
+            livre = 3000000 if len(leituras) < 2 else 400000
+            return f"MemTotal: 4058000 kB\nMemAvailable: {livre} kB\n"
+
+        fake = DockerSessao(meminfo_vm=meminfo_vm)
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "16", "4", "--repeticoes", "1", "--semente", "1", "--ordem-fixa"],
+                fake=fake)
+        self.assertEqual(codigo, 1)
+        resultado = dados["resultado_sessao.json"]
+        self.assertEqual(resultado["status"], "freio_memoria")
+        self.assertEqual(len(linhas), 1)                     # o N=4 não roda
+        self.assertIn("freio_memoria", linhas[0]["categorias_falha"])
+        self.assertIn("16 servidores iniciados", linhas[0]["motivo"])
+        rodada = next(v for k, v in dados.items() if k.endswith("resultado_rodada.json"))
+        self.assertEqual([l["servidores_iniciados"] for l in rodada["memoria_vm_durante_criacao"]],
+                         [8, 16])
+        self.assertNotIn("janela_carga_inicio", dados["_eventos"])
+        self.assertFalse(any(fake.recursos.values()))      # limpeza feita
+
+    def test_freio_de_memoria_do_host_antes_de_criar_containers(self):
+        pouca = "MemTotal: 16000000 kB\nMemAvailable: 1000000 kB\n"
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"], meminfo_host=pouca)
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
+        self.assertIn("host com 976 MiB", linhas[0]["motivo"])
+        self.assertFalse([c for c in fake.chamadas if c[:2] == ("container", "create")])
 
     def test_oficial_exige_manifesto_antes_de_criar_pasta(self):
         with patch("sys.stdout"):

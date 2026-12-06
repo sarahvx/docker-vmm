@@ -211,6 +211,8 @@ class RodadaRedis:
         )
         self.interrompida = False
         self.interrupcao_recuperacao = None
+        # Opcional: chamado depois de iniciar cada servidor (freio de memória da sessão).
+        self.ao_iniciar_servidor = None
         self.carga_iniciada = False
         self.falhas_instrumentacao = []
         self.referencias = {"redis": imagem_redis, "memtier": imagem_cliente}
@@ -343,6 +345,8 @@ class RodadaRedis:
             ).stdout.strip()
             self.salvar_configuracao()
             docker("container", "start", par.servidor)
+            if self.ao_iniciar_servidor:
+                self.ao_iniciar_servidor(par)
         comandos = carga_inicial()
         for par in self.pares:
             self.preparar_servidor(par, comandos)

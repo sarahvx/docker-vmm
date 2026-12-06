@@ -261,6 +261,7 @@ sem_recursos_redis() {
 NIVEIS_PILOTO=(1 2 4 8 16 32 64)
 RODADAS_POR_NIVEL=2
 VM_LIVRE_MIN_PCT=20   # [PROPOSTA] MemAvailable da VM depois de criar os 2N containers
+VM_LIVRE_PROJETADA_MIN_PCT=25   # [PROPOSTA] freio: projeção da VM livre no próximo N
 
 ler_backend() {
   case "${1:-}" in
@@ -272,10 +273,24 @@ ler_backend() {
 
 avaliar_nivel() {
   # Lê o resultado da sessão do nível $1 e imprime uma linha; retorna 0 só se aprovado.
-  python3 -B - "$PASTA_NIVEL" "$1" "$RODADAS_POR_NIVEL" "$VM_LIVRE_MIN_PCT" <<'PY'
+  # Códigos: 0 aprovado; 1 reprovado (ou freio de memória do driver); 3 sessão anormal;
+  # 4 aprovado, mas o freio por projeção impede o próximo N.
+  python3 -B - "$PASTA_NIVEL" "$1" "$RODADAS_POR_NIVEL" "$VM_LIVRE_MIN_PCT" \
+    "${PASTA_ANTERIOR:-}" "${2:-0}" "$VM_LIVRE_PROJETADA_MIN_PCT" <<'PY'
 import json, sys
 from pathlib import Path
 pasta, n, esperadas, livre_min = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+anterior, proximo, projetada_min = sys.argv[5], int(sys.argv[6]), float(sys.argv[7])
+
+def livre_minima(pasta_sessao):
+    valores = []
+    for arquivo in sorted(Path(pasta_sessao).glob("rodada_*/resultado_rodada.json")):
+        m = json.loads(arquivo.read_text(encoding="utf-8")).get("memoria_vm_pos_preparo") or {}
+        if m.get("memtotal_kib") and m.get("memavailable_kib") is not None:
+            valores.append((100 * m["memavailable_kib"] / m["memtotal_kib"],
+                            json.loads(arquivo.read_text(encoding="utf-8"))["n"]))
+    return min(valores) if valores else None
+
 resultado = json.loads((pasta / "resultado_sessao.json").read_text(encoding="utf-8"))
 rodadas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(pasta.glob("rodada_*/resultado_rodada.json"))]
 validas = sum(bool(r.get("valida")) for r in rodadas)
@@ -290,10 +305,26 @@ print(f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)
       f"VM livre mín={min(livres):.0f}% " if livres else f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)} VM livre mín=? ",
       end="")
 print(f"duração média={sum(duracoes) / max(len(duracoes), 1):.0f} s" + (f" motivos: {'; '.join(motivos)}" if motivos else ""))
+if resultado.get("status") == "freio_memoria":
+    print(f"N={n}: FREIO DE MEMÓRIA do driver ({resultado.get('etapa')}): a escalada para aqui")
+    sys.exit(1)
 if resultado.get("status") not in ("concluida", "concluida_com_invalidas"):
     sys.exit(3)
 ok = validas == len(rodadas) == esperadas and livres and min(livres) >= livre_min
-sys.exit(0 if ok else 1)
+if not ok:
+    sys.exit(1)
+# Freio por projeção [PROPOSTA]: consumo por par entre o nível anterior e este,
+# extrapolado em linha reta até o próximo N.
+atual = livre_minima(pasta)
+antes = livre_minima(anterior) if anterior else None
+if proximo and atual and antes and atual[1] > antes[1]:
+    por_par = (antes[0] - atual[0]) / (atual[1] - antes[1])
+    projetada = atual[0] - por_par * (proximo - atual[1])
+    print(f"N={n}: VM livre projetada para N={proximo}: {projetada:.0f}% "
+          f"({por_par:.2f} p.p. por par; freio abaixo de {projetada_min:.0f}%)")
+    if projetada < projetada_min:
+        sys.exit(4)
+sys.exit(0)
 PY
 }
 
@@ -321,8 +352,11 @@ principal() {
   espera_assentamento || return 1
   preflight || return 1
 
-  local n codigo limite pastas=() aprovado_max=0
-  for n in "${NIVEIS_PILOTO[@]}"; do
+  local n codigo limite pastas=() aprovado_max=0 indice proximo
+  PASTA_ANTERIOR=""
+  for indice in "${!NIVEIS_PILOTO[@]}"; do
+    n="${NIVEIS_PILOTO[$indice]}"
+    proximo="${NIVEIS_PILOTO[$((indice + 1))]:-0}"
     etapa "Piloto N=$n ($((2 * n)) containers), $RODADAS_POR_NIVEL rodadas. Não toque no notebook."
     sem_recursos_redis || return 1
     if ! worktree_limpa; then pare "worktree suja antes do N=$n"; return 1; fi
@@ -343,18 +377,23 @@ principal() {
     pastas+=("$PASTA_NIVEL")
     printf '%s\n' "$PASTA_NIVEL" >>"$LOGS/piloto_redis_${BACKEND}_pastas.txt"
     sem_recursos_redis || return 1
-    avaliar_nivel "$n"
+    avaliar_nivel "$n" "$proximo"
     codigo=$?
     if ((codigo == 3)); then
       pare "a sessão do N=$n não terminou normalmente (Docker sem resposta, limpeza ou interrupção); veja $PASTA_NIVEL"
       return 1
     fi
-    if ((codigo != 0)); then
+    if ((codigo != 0 && codigo != 4)); then
       nota "N=$n reprovado no piloto: capacidade atingida (detalhes acima)"
       break
     fi
     aprovado_max="$n"
+    if ((codigo == 4)); then
+      nota "N=$n aprovado, mas o FREIO DE MEMÓRIA (projeção) impede o N=$proximo: a escalada para aqui"
+      break
+    fi
     nota "N=$n aprovado ($RODADAS_POR_NIVEL/$RODADAS_POR_NIVEL válidas, VM com folga)"
+    PASTA_ANTERIOR="$PASTA_NIVEL"
   done
 
   etapa "Resumo do piloto de capacidade"

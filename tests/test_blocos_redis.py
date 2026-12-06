@@ -95,7 +95,8 @@ class TestBlocosRedis(unittest.TestCase):
             (binarios / nome).write_text(conteudo)
         for arquivo in binarios.iterdir():
             arquivo.chmod(0o755)
-        ambiente = {k: v for k, v in os.environ.items() if k not in ("QEMU", "FAKE_N_INVALIDO")}
+        ambiente = {k: v for k, v in os.environ.items()
+                    if k not in ("QEMU", "FAKE_N_INVALIDO", "FAKE_KIB_POR_PAR", "FAKE_FREIO_N")}
         ambiente.update(HOME=str(home), PATH=f"{binarios}:{os.environ['PATH']}",
                         REPO_FAKE=str(repo), DVMM_STUB_ESTADO=str(raiz / "docker_estado.json"),
                         FAKE_DURA="0")
@@ -150,6 +151,25 @@ class TestBlocosRedis(unittest.TestCase):
             sessao = next((repo / "dados" / "oficial" / "redis").iterdir())
             self.assertEqual(json.loads((sessao / "configuracao_sessao.json").read_text())
                              ["sessao"]["sessao_id"], "redis-sessao-1")
+
+    def test_freio_de_memoria_para_a_escalada_do_piloto(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            home, _, ambiente = self.preparar(Path(temporario))
+            # 2,5 p.p. por par: N=16 deixa 60 % livre; N=32 ficaria em 20 % (< 25 %).
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_KIB_POR_PAR="100000")
+            self.assertIn("VM livre projetada para N=32: 20%", saida, saida[-2000:])
+            self.assertIn("FREIO DE MEMÓRIA (projeção) impede o N=32", saida)
+            self.assertIn("N máximo aprovado em todos os backends: 16", saida)
+            self.assertNotIn("Piloto N=32", saida)
+            self.assertIn("BLOCO RP CONCLUÍDO", saida)
+
+        with tempfile.TemporaryDirectory() as temporario:
+            home, _, ambiente = self.preparar(Path(temporario))
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_FREIO_N="8")
+            self.assertIn("N=8: FREIO DE MEMÓRIA do driver", saida, saida[-2000:])
+            self.assertIn("N=8 reprovado no piloto", saida)
+            self.assertNotIn("Piloto N=16", saida)
+            self.assertIn("BLOCO RP CONCLUÍDO", saida)
 
 
 if __name__ == "__main__":

@@ -71,6 +71,17 @@ COLUNAS = (
 )
 
 
+# [PROPOSTA] freio de memória: aborta a rodada ANTES da carga e encerra a sessão.
+FREIO_HOST_DISPONIVEL_MIN_KIB = 2 * 1024 * 1024   # MemAvailable do host antes da rodada
+FREIO_VM_LIVRE_MIN = 0.15                          # MemAvailable/MemTotal da VM
+FREIO_CADA_PARES = 8                               # leitura da VM durante a criação
+MEMINFO_HOST = Path("/proc/meminfo")
+
+
+class FreioMemoria(RuntimeError):
+    """Memória abaixo do limite: a rodada para antes da carga e a sessão é encerrada."""
+
+
 def salvar_json(caminho, dados):
     prototipo.salvar_json(Path(caminho), dados)
 
@@ -149,6 +160,23 @@ def memoria_vm(rodada):
         return {"erro": f"{type(erro).__name__}: {erro}"}
 
 
+def conferir_memoria_host(caminho=None):
+    memoria = ler_meminfo((caminho or MEMINFO_HOST).read_text(encoding="utf-8"))
+    livre = memoria["memavailable_kib"]
+    if livre is not None and livre < FREIO_HOST_DISPONIVEL_MIN_KIB:
+        raise FreioMemoria(f"freio de memória: host com {livre // 1024} MiB disponíveis "
+                           f"(< {FREIO_HOST_DISPONIVEL_MIN_KIB // 1024} MiB) antes da rodada")
+    return memoria
+
+
+def conferir_memoria_vm(memoria, momento):
+    """Só freia com leitura válida; leitura que falhou fica registrada, sem freio."""
+    total, livre = memoria.get("memtotal_kib"), memoria.get("memavailable_kib")
+    if total and livre is not None and livre / total < FREIO_VM_LIVRE_MIN:
+        raise FreioMemoria(f"freio de memória: VM com {100 * livre / total:.0f}% livre "
+                           f"(< {100 * FREIO_VM_LIVRE_MIN:.0f}%) {momento}")
+
+
 def diagnostico_janela(pasta, n):
     """Alinhamento das medições mesmo quando a auditoria falhou (para o piloto)."""
     inicios, fins, erros = [], [], []
@@ -203,6 +231,8 @@ def categorias_da_rodada(resumo):
         categorias.append("falha_instrumentacao")
     if resumo.get("erro_execucao") or resumo.get("erro_validacao"):
         categorias.append("falha_workload")
+    if resumo.get("freio_memoria"):
+        categorias.append("freio_memoria")
     if resumo.get("interrupcao") and "falha_instrumentacao" not in categorias:
         categorias.append("falha_instrumentacao")
     return categorias
@@ -247,8 +277,19 @@ class Sessao:
             rodada.iniciou_coletor = True
             rodada.coletor.iniciar()
             rodada.pre_voo()
+            resumo["memoria_host_pre_rodada"] = conferir_memoria_host()
+            leituras = resumo["memoria_vm_durante_criacao"] = []
+
+            def frear(par):
+                if par.numero % FREIO_CADA_PARES == 0 or par.numero == n:
+                    leitura = {"servidores_iniciados": par.numero, **memoria_vm(rodada)}
+                    leituras.append(leitura)
+                    conferir_memoria_vm(leitura, f"com {par.numero} servidores iniciados")
+
+            rodada.ao_iniciar_servidor = frear
             rodada.preparar()
             resumo["memoria_vm_pos_preparo"] = memoria_vm(rodada)
+            conferir_memoria_vm(resumo["memoria_vm_pos_preparo"], "depois de criar os 2N containers")
             rodada.executar_fases()
         except KeyboardInterrupt as erro:
             rodada.interrompida = True
@@ -257,6 +298,7 @@ class Sessao:
             codigo = 128 + numero
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as erro:
             resumo["erro_execucao"] = f"{type(erro).__name__}: {erro}"
+            resumo["freio_memoria"] = isinstance(erro, FreioMemoria)
             codigo = 1
         finally:
             # Limpeza com sinais bloqueados; um sinal pendente só é tratado depois.
@@ -522,6 +564,11 @@ def executar_sessao(args, estado_sinal):
                         # Recursos podem ter sobrado: as rodadas seguintes seriam contaminadas.
                         status_final, etapa_final = "limpeza_nao_confirmada", resumo["rodada"]
                         categorias_sessao.append("falha_infraestrutura")
+                        raise EncerrarSessao
+                    if resumo.get("freio_memoria"):
+                        # Parar antes de derrubar o Docker: nenhuma rodada a mais nesta sessão.
+                        status_final, etapa_final = "freio_memoria", resumo["rodada"]
+                        print("ERRO: freio de memória acionado; sessão encerrada.", flush=True)
                         raise EncerrarSessao
         except EncerrarSessao:
             codigo_final = 1
