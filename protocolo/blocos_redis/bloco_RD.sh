@@ -443,7 +443,7 @@ principal() {
   etapa "Conferências antes de começar"
   preparar_modo "${2:-sessao}" "${3:-}" || return 1
   if [[ ! -f "$REPO/config/limiares_${BACKEND}.json" ]]; then
-    pare "$BACKEND não tem calibração aprovada (a do Sysbench é reaproveitada; ela não está em config/)"
+    pare "$BACKEND sem calibração aprovada: config/limiares_${BACKEND}.json ausente (ver DR6 no protocolo)"
     return 1
   fi
   if [[ ! -f "$MANIFESTO" ]]; then
