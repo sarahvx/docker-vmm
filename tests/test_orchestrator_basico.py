@@ -18,6 +18,19 @@ from scripts.host_monitor import CAMPOS_EVENTO, registrar_evento
 
 
 BACKEND_TESTE = "L-QEMU"
+RAIZ_REPO = Path(__file__).resolve().parent.parent
+
+
+def calibracao_ausente(backend, caminho=None):
+    """Carregador real lendo um diretório vazio: o teste não depende do config/ do repositório.
+
+    O campo "arquivo" continua sendo o caminho que o código pediu, relativo à raiz."""
+    pedido = (Path(caminho) if caminho is not None
+              else baseline.caminho_calibracao_baseline(backend))
+    with tempfile.TemporaryDirectory() as vazio:
+        resultado = baseline.carregar_calibracao_baseline(backend, Path(vazio) / pedido.name)
+    resultado["arquivo"] = pedido.resolve().relative_to(RAIZ_REPO).as_posix()
+    return resultado
 
 
 def principal_com_backend(argumentos=()):
@@ -610,6 +623,9 @@ class TesteSessao(unittest.TestCase):
             return_value={"estado": "nao_calibrado", "motivos": ["limiares não calibrados"]},
         ))
         self.enterContext(patch.object(o, "capturar_processos", return_value={}))
+        self.enterContext(patch.object(
+            o, "carregar_calibracao_baseline", side_effect=calibracao_ausente,
+        ))
         self.enterContext(patch.object(
             o, "identidade_calibracao", return_value=self.identidade,
         ))

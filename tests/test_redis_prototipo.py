@@ -6,7 +6,21 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import redis_prototipo as redis
+from scripts import baseline, redis_prototipo as redis
+
+RAIZ_REPO = Path(__file__).resolve().parent.parent
+
+
+def calibracao_ausente(backend, caminho=None):
+    """Carregador real lendo um diretório vazio: o teste não depende do config/ do repositório.
+
+    O campo "arquivo" continua sendo o caminho que o código pediu, relativo à raiz."""
+    pedido = (Path(caminho) if caminho is not None
+              else baseline.caminho_calibracao_baseline(backend))
+    with tempfile.TemporaryDirectory() as vazio:
+        resultado = baseline.carregar_calibracao_baseline(backend, Path(vazio) / pedido.name)
+    resultado["arquivo"] = pedido.resolve().relative_to(RAIZ_REPO).as_posix()
+    return resultado
 
 
 def info_redis(hits, misses=0, erros=0):
@@ -219,6 +233,8 @@ class TestRedisPrototipo(unittest.TestCase):
         ), patch.object(
             redis, "identidade_codigo",
             return_value=identidade,
+        ), patch.object(
+            redis, "carregar_calibracao_baseline", side_effect=calibracao_ausente,
         ), patch.object(redis.time, "sleep"):
             coletor.return_value.parar.return_value = 0
             with patch.object(
