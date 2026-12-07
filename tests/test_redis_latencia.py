@@ -81,6 +81,41 @@ class TestLatencia(unittest.TestCase):
         self.assertFalse(lat.conferir_par(histograma, 0.1, 0.402)["p99"]["ok"])
         self.assertFalse(lat.conferir_par(histograma, 0.1, 0.098)["p99"]["ok"])
 
+    def test_posicoes_em_aritmetica_inteira(self):
+        # Em float, 0.07 * 100 = 7.000000000000001 e ceil daria 8.
+        self.assertEqual(lat.posicao_teto(0.07, 100), 7)
+        self.assertEqual(lat.posicao_teto(0.99, 1001), 991)      # 990,99 -> 991
+        self.assertEqual(lat.posicao_arredondada(0.99, 1001), 991)
+        self.assertEqual(lat.posicao_arredondada(0.5, 3), 2)      # 1,5 -> 2 (meio para cima)
+        self.assertEqual(lat.percentil([(v, 1) for v in range(1, 101)], 0.07), 7)
+
+    def test_p50_p99_ausentes_ou_nan_nao_levantam_excecao(self):
+        histograma = [(0.1, 500), (0.4, 490), (0.5, 10)]
+        for p50, p99 in ((None, 0.4), (0.1, float("nan")), ("0.1", 0.4)):
+            with self.subTest(p50=p50, p99=p99):
+                conferencia = lat.conferir_par(histograma, p50, p99)
+                self.assertFalse(conferencia["p50"]["ok"] and conferencia["p99"]["ok"])
+        with tempfile.TemporaryDirectory() as raiz:
+            pasta = Path(raiz) / "par-1"
+            pasta.mkdir()
+            (pasta / "medicao-latencia_GET_command_run_1.hgrm").write_text(hgrm([
+                (0.05, 0.0, 1), (0.1, 0.5, 500), (0.4, 0.99, 990), (0.5, 1.0, 1000)]))
+            resultado = lat.latencia_rodada([{"par": 1, "pasta": pasta, "p50_ms": 0.1,
+                                              "p99_ms": None, "ops_get": 1000}])
+            self.assertFalse(resultado["confiavel"])
+
+    def test_operacoes_do_hgrm_diferentes_do_memtier_tornam_latencia_nao_confiavel(self):
+        with tempfile.TemporaryDirectory() as raiz:
+            pasta = Path(raiz) / "par-1"
+            pasta.mkdir()
+            (pasta / "medicao-latencia_GET_command_run_1.hgrm").write_text(hgrm([
+                (0.05, 0.0, 1), (0.1, 0.5, 500), (0.4, 0.99, 990), (0.5, 1.0, 1000)]))
+            par = {"par": 1, "pasta": pasta, "p50_ms": 0.1, "p99_ms": 0.4, "ops_get": 1000}
+            self.assertTrue(lat.latencia_rodada([par])["confiavel"])
+            resultado = lat.latencia_rodada([dict(par, ops_get=1016)])
+            self.assertFalse(resultado["confiavel"])
+            self.assertIn("1000 operações, memtier com 1016", resultado["erros"][0])
+
     def test_latencia_rodada_com_arquivos_e_sem_arquivo(self):
         with tempfile.TemporaryDirectory() as raiz:
             pares = []

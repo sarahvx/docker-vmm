@@ -11,9 +11,15 @@ Percentile, TotalCount). A contagem de cada linha é atribuída ao valor da
 linha, que é o limite superior do intervalo: o resultado é conservador (nunca
 menor que o percentil exato da grade impressa). Para saber se a unidade e a
 resolução estão certas, cada par é conferido contra os p50/p99 do JSON do
-memtier (`conferir_par`). Se a conferência falhar, só a LATÊNCIA da rodada
-fica inválida (confiavel = False, colunas de latência vazias no CSV); a rodada
-e o throughput continuam válidos.
+memtier (`conferir_par`) e o total de operações do .hgrm é conferido contra o
+ops_get do mesmo par. Se alguma conferência falhar (ou faltar p50/p99), só a
+LATÊNCIA da rodada fica inválida (confiavel = False, colunas de latência vazias
+no CSV); a rodada e o throughput continuam válidos. Nenhuma exceção sai daqui.
+
+Latência de LOOP FECHADO: cada conexão só manda o próximo GET depois da
+resposta (pipeline 1). Não há correção de omissão coordenada: quando o serviço
+atrasa, as requisições que "deveriam" ter saído não são medidas, então a cauda
+(p99) tende a ser subestimada em relação a uma carga de taxa fixa.
 
 Conferência "dentro da resolução" [VERIFICADO no código do memtier 2.5.1]:
 o JSON traz hdr_value_at_percentile(q)/1000 com 3 casas (run_stats.cpp:1301-1309)
@@ -22,10 +28,12 @@ escala 1000 (run_stats.cpp:775-779; run_stats_types.h:22-29). O valor exato do
 percentil fica entre o valor da última linha da grade com acumulada abaixo da
 posição pedida e o valor da primeira linha que a alcança. A posição usada pelo
 HDR é round(q·total) e a usada aqui é ceil(q·total): as duas entram na faixa.
+As posições são calculadas com Fraction (aritmética exata, sem float).
 """
 
 import math
 import re
+from fractions import Fraction
 from pathlib import Path
 
 # Arredondamento de 3 casas (ms) do JSON e do .hgrm.
@@ -74,14 +82,33 @@ def somar(histogramas):
     return sorted(total.items())
 
 
+def _q(q):
+    """q como fração exata: 0.99 vira 99/100 (pela representação decimal)."""
+    fracao = Fraction(str(q)) if isinstance(q, float) else Fraction(q)
+    if not 0 < fracao <= 1:
+        raise ValueError("q deve estar em (0, 1]")
+    return fracao
+
+
+def posicao_teto(q, total):
+    """ceil(q·total) em aritmética inteira."""
+    fracao = _q(q)
+    return -((-fracao.numerator * total) // fracao.denominator)
+
+
+def posicao_arredondada(q, total):
+    """round-half-up(q·total), como o HDR (int(q·total + 0,5)), em aritmética inteira."""
+    fracao = _q(q)
+    return (2 * fracao.numerator * total + fracao.denominator) // (2 * fracao.denominator)
+
+
 def percentil(histograma, q):
     """Menor valor cuja contagem acumulada alcança ceil(q * total)."""
-    if not 0 < q <= 1:
-        raise ValueError("q deve estar em (0, 1]")
+    _q(q)
     total = sum(contagem for _, contagem in histograma)
     if total <= 0:
         raise ValueError("histograma vazio")
-    alvo = math.ceil(q * total)
+    alvo = posicao_teto(q, total)
     acumulada = 0
     for valor, contagem in histograma:
         acumulada += contagem
@@ -105,7 +132,7 @@ def escolher_arquivo(pasta_par, fase="medicao"):
 def faixa_resolucao(histograma, q):
     """(mínimo, máximo) possíveis para o percentil exato, dada a grade impressa."""
     total = sum(contagem for _, contagem in histograma)
-    posicoes = (max(1, int(q * total + 0.5)), max(1, math.ceil(q * total)))
+    posicoes = (max(1, posicao_arredondada(q, total)), max(1, posicao_teto(q, total)))
     menor_posicao, maior_posicao = min(posicoes), max(posicoes)
     minimo, acumulada = 0.0, 0
     for valor, contagem in histograma:
@@ -123,10 +150,18 @@ def faixa_resolucao(histograma, q):
 
 
 def conferir_par(histograma, p50_json, p99_json):
-    """O p50/p99 do JSON do memtier precisa cair dentro da resolução do .hgrm."""
+    """O p50/p99 do JSON do memtier precisa cair dentro da resolução do .hgrm.
+
+    p50/p99 ausente (None) ou não finito (NaN) dá ok = False, sem exceção.
+    """
     conferencia = {}
     for nome, q, referencia in (("p50", 0.50, p50_json), ("p99", 0.99, p99_json)):
         minimo, maximo = faixa_resolucao(histograma, q)
+        if (isinstance(referencia, bool) or not isinstance(referencia, (int, float))
+                or not math.isfinite(referencia)):
+            conferencia[nome] = {"hgrm_ms": percentil(histograma, q), "json_ms": None,
+                                 "faixa_hgrm_ms": [minimo, maximo], "ok": False}
+            continue
         conferencia[nome] = {
             "hgrm_ms": percentil(histograma, q), "json_ms": referencia,
             "faixa_hgrm_ms": [minimo, maximo],
@@ -163,15 +198,20 @@ def latencia_rodada(pares):
         try:
             arquivo = escolher_arquivo(par["pasta"])
             histograma = contagens(ler_hgrm(arquivo.read_text(encoding="utf-8")))
-        except (OSError, ValueError) as erro:
+            conferencia = conferir_par(histograma, par.get("p50_ms"), par.get("p99_ms"))
+        except (OSError, ValueError, TypeError, ArithmeticError) as erro:
             resultado["erros"].append(f"par {par['par']}: {erro}")
             continue
-        conferencia = conferir_par(histograma, par["p50_ms"], par["p99_ms"])
         conferencia["arquivo"] = arquivo.name
         conferencia["operacoes_hgrm"] = sum(c for _, c in histograma)
+        conferencia["ops_get"] = par.get("ops_get")
         resultado["conferencia_por_par"][str(par["par"])] = conferencia
         if not (conferencia["p50"]["ok"] and conferencia["p99"]["ok"]):
             resultado["erros"].append(f"par {par['par']}: .hgrm diverge do JSON do memtier")
+        if conferencia["operacoes_hgrm"] != par.get("ops_get"):
+            resultado["erros"].append(
+                f"par {par['par']}: .hgrm com {conferencia['operacoes_hgrm']} operações, "
+                f"memtier com {par.get('ops_get')}")
         histogramas.append(histograma)
     if histogramas and len(histogramas) == len(pares):
         soma = somar(histogramas)
