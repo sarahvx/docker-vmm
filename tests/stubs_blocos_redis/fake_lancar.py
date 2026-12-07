@@ -20,10 +20,25 @@ limite_invalido = int(os.environ.get("FAKE_N_INVALIDO", "999"))
 kib_por_par = int(os.environ.get("FAKE_KIB_POR_PAR", "40000"))
 freio = int(os.environ.get("FAKE_FREIO_N", "999"))
 sem_pico = int(os.environ.get("FAKE_SEM_PICO_N", "999"))
+# FAKE_INFRA_N: a 1ª rodada do 1º lançamento com esse N falha por TimeoutExpired do
+# docker exec (falha de infraestrutura), como no L-QEMU N=4 de 07/12; só uma vez.
+infra_n = int(os.environ.get("FAKE_INFRA_N", "0"))
+marca_infra = repo.parent / "fake_infra_usada"
 validas = tentadas = 0
 for b in range(1, reps + 1):
     for p, n in enumerate(niveis, 1):
         r = pasta / f"rodada_b{b:02d}_p{p:02d}_N{n}"; r.mkdir()
+        if n == infra_n and not marca_infra.exists():
+            marca_infra.write_text("1")
+            tentadas += 1
+            (r / "resultado_rodada.json").write_text(json.dumps({
+                "n": n, "valida": False, "duracao_rodada_s": 43, "recuperacao_s": recuperacao,
+                "categorias_falha": ["falha_infraestrutura"], "falha_docker": True,
+                "erro_execucao": "TimeoutExpired: Command '['docker', '--context', 'desktop-linux', "
+                                 "'container', 'exec', ...]' timed out after 5 seconds",
+                "memoria_vm_pos_preparo": {"memtotal_kib": 4000000,
+                                           "memavailable_kib": 4000000 - kib_por_par * n}}))
+            continue
         valida = n < limite_invalido
         validas += valida; tentadas += 1
         (r / "resultado_rodada.json").write_text(json.dumps({
@@ -37,7 +52,8 @@ for b in range(1, reps + 1):
                                    "livre_min_pct_carga": 100 * (4000000 - kib_por_par * n) / 4000000},
             "janela_vm": {"dispersao_inicio_ms": n, "dispersao_fim_ms": 1},
             **({"metricas": {"throughput": {"get_s_redis_agregado": 1000.0 * n}}} if valida else
-               {"erro_validacao": "ValueError: Janelas de medição insuficientemente alinhadas"})}))
+               {"erro_validacao": "ValueError: Janelas de medição insuficientemente alinhadas",
+                "categorias_falha": ["falha_workload"]})}))
 if os.environ.get("FAKE_GATE"):
     # Sessão oficial bloqueada pelo gate do baseline de sessão: nenhuma rodada.
     for r in pasta.glob("rodada_*"):

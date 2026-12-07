@@ -35,7 +35,7 @@ git merge-base --is-ancestor calibracoes-aprovadas HEAD && echo ANCESTRAL
 python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
 ```
 
-OK se aparecer: `ANCESTRAL` e, no fim da suíte, `OK` (273 testes em
+OK se aparecer: `ANCESTRAL` e, no fim da suíte, `OK` (279 testes em
 07/12/2026). **Qualquer falha: PARE.** **[VERIFICADO]** O `redis` já contém o
 `main` (`0f2f815`, merge `57edd55`); as antigas "3 falhas conhecidas" foram
 resolvidas no `main` (`f9252f8`). A suíte precisa de `numpy`, `scipy` e
@@ -136,8 +136,21 @@ O sorteio é feito **uma vez**. Não sorteie de novo.
   rodada, só exploratória) até o primeiro N reprovado ou até o **freio
   de memória** (VM livre no pico — leitura no meio do aquecimento — projetada
   para o próximo N < 25 %, ou freio do driver). Imprime a tabela e as estimativas de duração. Recusa repetir o
-  piloto do mesmo backend.
+  piloto do mesmo backend. Se um N parar por **falha de infraestrutura**
+  (prazo de um comando docker esgotado ou erro do Docker), a mensagem diz
+  "NÃO avaliado: FALHA DE INFRAESTRUTURA" (não "capacidade atingida") e o fim
+  do bloco mostra o comando da continuação.
   OK se aparecer: `BLOCO RP CONCLUÍDO` e `N máximo aprovado em todos os backends: …`.
+- **BLOCO RP, continuação** — `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU continuacao 4`
+  (o N em que o piloto parou): só depois do ok do revisor e de um **reboot**.
+  Exige que o piloto anterior tenha lançado esse N e parado nele, e só pode ser
+  usada uma vez por backend. Refaz checklist, captura, 300 s e preflight; roda
+  a partir de N0 com as mesmas regras (2 rodadas por N; +3 nos 2 maiores
+  aprovados, sem repetir as extras já feitas; 64 pares exploratório se 32 passar).
+  O piloto anterior fica intacto: a rodada com falha continua como tentativa, e
+  a continuação grava em arquivos próprios (`piloto_redis_<backend>_continuacao_*`).
+  A tabela final junta os níveis antigos e os novos dos dois backends.
+  OK se aparecer: `BLOCO RP CONCLUÍDO` e a linha do N0 com `(1 infra)` e `SIM`.
 - **BLOCO RD** — `bash ~/campanha_blocos_redis/bloco_RD.sh K` (ou `K continuacao`,
   ou `K extra X`): confere branch, sorteio e níveis, calibração do backend
   (a do Sysbench), manifesto das imagens; checklist, captura, 300 s, preflight;

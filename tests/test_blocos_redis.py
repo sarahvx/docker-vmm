@@ -103,7 +103,7 @@ class TestBlocosRedis(unittest.TestCase):
             arquivo.chmod(0o755)
         ambiente = {k: v for k, v in os.environ.items()
                     if k not in ("QEMU", "FAKE_N_INVALIDO", "FAKE_KIB_POR_PAR", "FAKE_FREIO_N",
-                                 "FAKE_SEM_PICO_N", "FAKE_BOOT_ANTIGO")}
+                                 "FAKE_SEM_PICO_N", "FAKE_BOOT_ANTIGO", "FAKE_INFRA_N")}
         ambiente.update(HOME=str(home), PATH=f"{binarios}:{os.environ['PATH']}",
                         REPO_FAKE=str(repo), DVMM_STUB_ESTADO=str(raiz / "docker_estado.json"),
                         FAKE_DURA="0")
@@ -239,6 +239,52 @@ class TestBlocosRedis(unittest.TestCase):
                     self.assertIn("codigo=1", processo.stdout)
                     self.assertNotIn("syntax error", processo.stderr)
                     self.assertNotIn("unbound variable", processo.stderr)
+
+    def test_falha_de_infraestrutura_e_continuacao_do_piloto(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            home, repo, ambiente = self.preparar(Path(temporario))
+            logs = home / "campanha_logs"
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", QEMU="1", FAKE_INFRA_N="4")
+            self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
+            self.assertIn("N=4: 1 rodada(s) com FALHA DE INFRAESTRUTURA", saida)
+            self.assertIn("N=4 NÃO avaliado: FALHA DE INFRAESTRUTURA", saida)
+            self.assertIn("[falha de infraestrutura] TimeoutExpired", saida)
+            self.assertNotIn("capacidade atingida", saida)
+            self.assertIn("bloco_RP.sh L-QEMU continuacao 4", saida)
+            self.assertIn("[piloto_redis_L-QEMU_N2_extras]", saida)
+            anteriores = {p: p.read_bytes() for p in logs.iterdir() if p.is_file()}
+
+            # Continuação recusada fora do N em que o piloto parou.
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "8", QEMU="1")
+            self.assertIn("não lançou N=8", saida, saida[-2000:])
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "3", QEMU="1")
+            self.assertIn("informe o N em que o piloto parou", saida, saida[-2000:])
+
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "4", QEMU="1")
+            self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
+            self.assertIn("CONTINUAÇÃO do piloto de L-QEMU a partir de N=4", saida)
+            # Checklist, 300 s e preflight também na continuação.
+            self.assertIn("checklist OK", saida)
+            self.assertIn("Espera de assentamento de 300 s", saida)
+            self.assertIn("Resultado: PASS", saida)
+            self.assertIn("rodadas extras já feitas em 1 2", saida)
+            self.assertNotIn("Piloto N=1 ", saida)
+            self.assertNotIn("Piloto N=2 ", saida)
+            self.assertIn("[piloto_redis_L-QEMU_continuacao_N4]", saida)
+            self.assertIn("[piloto_redis_L-QEMU_continuacao_N32_extras]", saida)
+            self.assertIn("[piloto_redis_L-QEMU_continuacao_N64_exploratorio]", saida)
+            # A tabela junta o piloto anterior e a continuação; a rodada com falha de
+            # infraestrutura fica como tentativa, fora da aprovação e da duração.
+            self.assertRegex(saida, r"L-QEMU \| 4 \| 8 \| 3/4 \(1 infra\) \| 155 \|.*\| SIM \|")
+            self.assertIn("L-QEMU | 1 | 2 | 5/5", saida)
+            # O piloto anterior fica intacto.
+            for caminho, conteudo in anteriores.items():
+                self.assertEqual(caminho.read_bytes(), conteudo, caminho.name)
+            self.assertTrue((logs / "piloto_redis_L-QEMU_continuacao_pastas.txt").exists())
+            self.assertTrue((logs / "piloto_redis_resumo_L-QEMU_continuacao.txt").exists())
+
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "4", QEMU="1")
+            self.assertIn("continuação do piloto de L-QEMU já foi lançada antes", saida)
 
     def test_piloto_exige_mitigacao_de_tela(self):
         with tempfile.TemporaryDirectory() as temporario:
