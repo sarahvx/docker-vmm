@@ -1,0 +1,89 @@
+metrica,descricao,unidade,backend,N,n,media,dp,mediana,ic_inf,ic_sup
+eps_agregado,EPS agregado (primária),eventos/s,L-DVMM,1,30,3251.016783,5.585449,3251.951167,3248.744887,3252.413930
+eps_agregado,EPS agregado (primária),eventos/s,L-DVMM,4,30,11708.032350,114.289840,11700.198500,11668.602333,11748.735682
+eps_agregado,EPS agregado (primária),eventos/s,L-DVMM,16,30,11456.470200,144.406418,11437.601000,11405.810485,11507.440844
+eps_agregado,EPS agregado (primária),eventos/s,L-DVMM,64,30,11030.555733,136.648859,11108.899083,10981.533647,11078.325470
+eps_agregado,EPS agregado (primária),eventos/s,L-QEMU,1,30,3249.434317,8.778627,3251.298667,3245.963728,3251.578335
+eps_agregado,EPS agregado (primária),eventos/s,L-QEMU,4,30,11631.523094,153.950408,11602.353333,11577.620016,11685.373539
+eps_agregado,EPS agregado (primária),eventos/s,L-QEMU,16,30,11361.193389,152.014919,11358.861333,11308.114254,11415.303326
+eps_agregado,EPS agregado (primária),eventos/s,L-QEMU,64,30,10945.340206,154.982614,11001.270167,10891.874205,10999.776790
+eps_por_worker,EPS por worker (secundária),eventos/s,L-DVMM,1,30,3251.016783,5.585449,3251.951167,3248.765622,3252.409203
+eps_por_worker,EPS por worker (secundária),eventos/s,L-DVMM,4,30,2927.008087,28.572460,2925.049625,2917.076975,2937.269826
+eps_por_worker,EPS por worker (secundária),eventos/s,L-DVMM,16,30,716.029387,9.025401,714.850062,712.884458,719.131983
+eps_por_worker,EPS por worker (secundária),eventos/s,L-DVMM,64,30,172.352433,2.135138,173.576548,171.587120,173.074119
+eps_por_worker,EPS por worker (secundária),eventos/s,L-QEMU,1,30,3249.434317,8.778627,3251.298667,3245.904750,3251.540069
+eps_por_worker,EPS por worker (secundária),eventos/s,L-QEMU,4,30,2907.880774,38.487602,2900.588333,2894.543210,2921.329803
+eps_por_worker,EPS por worker (secundária),eventos/s,L-QEMU,16,30,710.074587,9.500932,709.928833,706.757682,713.411510
+eps_por_worker,EPS por worker (secundária),eventos/s,L-QEMU,64,30,171.020941,2.421603,171.894846,170.181717,171.866597
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-DVMM,1,30,8.649372,0.074027,8.656162,8.624398,8.676575
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-DVMM,4,30,33.587933,0.125804,33.593127,33.550742,33.637850
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-DVMM,16,30,33.584877,0.076147,33.602799,33.559685,33.613220
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-DVMM,64,30,33.613698,0.085759,33.626649,33.584927,33.644781
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-QEMU,1,30,8.657025,0.094734,8.654937,8.626880,8.692878
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-QEMU,4,30,33.646370,0.110192,33.651840,33.612934,33.691098
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-QEMU,16,30,33.630404,0.065326,33.598892,33.608401,33.654716
+cpu_total_media_pct,"CPU total do host, média na janela de carga",%,L-QEMU,64,30,33.665355,0.098933,33.612893,33.632599,33.701601
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-DVMM,1,30,7.850977,0.154483,7.825983,7.795961,7.905388
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-DVMM,4,30,32.846290,0.169475,32.839279,32.785365,32.905167
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-DVMM,16,30,32.757946,0.287055,32.800684,32.643571,32.842542
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-DVMM,64,30,32.801345,0.302978,32.820559,32.680314,32.889502
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-QEMU,1,30,8.135489,0.309645,8.182339,8.009858,8.227134
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-QEMU,4,30,33.084236,0.287505,33.116088,32.965194,33.167582
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-QEMU,16,30,33.154914,0.104127,33.179224,33.117453,33.190003
+cpu_total_delta_pp,CPU total: janela de carga − baseline da rodada,p.p.,L-QEMU,64,30,33.146341,0.161278,33.192867,33.087614,33.201503
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-DVMM,1,30,66.664903,21.144027,64.445874,59.350607,74.123635
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-DVMM,4,30,96.012858,8.102804,100.000000,92.948710,98.576902
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-DVMM,16,30,97.975112,7.156838,100.000000,94.990662,99.777222
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-DVMM,64,30,99.928872,0.380157,100.000000,99.788300,100.000000
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-QEMU,1,30,64.946711,17.708311,62.853535,58.838222,71.332668
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-QEMU,4,30,99.294186,2.928950,100.000000,98.087233,100.000000
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-QEMU,16,30,96.263023,7.866330,100.000000,93.260842,98.747530
+cpu_logica_max_media_pct,"CPU lógica mais ocupada, média na janela",%,L-QEMU,64,30,97.396039,6.534499,100.000000,94.811272,99.358333
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-DVMM,1,30,7053.008444,217.455512,7043.561296,6977.737478,7131.521924
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-DVMM,4,30,7041.460091,202.373140,7083.575163,6970.610242,7113.379515
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-DVMM,16,30,6912.979794,175.470342,6912.111914,6851.418820,6974.260387
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-DVMM,64,30,6432.205404,216.024082,6443.651725,6358.315908,6512.323498
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-QEMU,1,30,6886.253437,204.477675,6827.459635,6830.787424,6969.980144
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-QEMU,4,30,6881.988689,192.880234,6832.229102,6828.607071,6960.794276
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-QEMU,16,30,6849.188114,82.894253,6817.400033,6820.944032,6878.621499
+ram_disp_media_mib,"RAM disponível, média na janela",MiB,L-QEMU,64,30,6838.801382,82.968339,6809.497005,6810.689247,6868.710838
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-DVMM,1,30,7037.228125,218.971224,7031.013672,6960.846937,7116.609362
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-DVMM,4,30,7030.209245,206.525822,7075.789062,6957.990768,7101.300824
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-DVMM,16,30,6899.164583,173.491515,6898.361328,6838.452028,6959.774219
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-DVMM,64,30,6407.909766,225.450324,6426.150391,6330.417663,6487.761973
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-QEMU,1,30,6877.240234,205.224732,6817.748047,6821.046807,6961.988877
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-QEMU,4,30,6874.688021,193.724864,6826.990234,6821.354626,6953.348177
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-QEMU,16,30,6842.074349,79.519252,6810.837891,6814.795023,6870.560687
+ram_disp_min_mib,"RAM disponível, mínima na janela",MiB,L-QEMU,64,30,6825.056771,86.308648,6801.384766,6796.237083,6857.100146
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-DVMM,1,30,18.098891,35.430305,23.857633,5.688320,30.537146
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-DVMM,4,30,-19.360838,28.769883,-14.993531,-29.858117,-9.365733
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-DVMM,16,30,-131.027586,54.333946,-138.247063,-149.782209,-112.055342
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-DVMM,64,30,-719.421153,80.705227,-702.002166,-749.067039,-692.604851
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-QEMU,1,30,-6.865731,9.243563,-7.001527,-10.106388,-3.633537
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-QEMU,4,30,-9.515254,15.828080,-8.867412,-15.578100,-4.156318
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-QEMU,16,30,-14.982548,10.570443,-15.236220,-18.491583,-10.973504
+ram_disp_media_delta_mib,RAM disponível média: janela − baseline da rodada,MiB,L-QEMU,64,30,-94.758772,199.788283,-43.122800,-174.297707,-39.971628
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-DVMM,1,30,10.642448,40.864950,10.638672,-4.063216,25.278926
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-DVMM,4,30,-25.610547,31.892037,-21.890625,-37.188939,-14.432064
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-DVMM,16,30,-139.522526,51.215072,-144.363281,-157.632240,-121.018076
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-DVMM,64,30,-739.131510,85.641245,-723.832031,-770.915941,-710.330173
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-QEMU,1,30,-12.566797,13.471119,-10.873047,-17.627249,-8.242702
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-QEMU,4,30,-11.981380,19.077495,-11.292969,-18.747565,-5.217171
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-QEMU,16,30,-18.105469,14.643308,-19.070312,-23.472419,-13.161104
+ram_disp_min_delta_mib,RAM disponível mínima: janela − baseline da rodada,MiB,L-QEMU,64,30,-101.992969,196.705202,-45.400391,-181.003158,-46.608932
+swapin_paginas,Swap-in na janela de carga,páginas,L-DVMM,1,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapin_paginas,Swap-in na janela de carga,páginas,L-DVMM,4,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapin_paginas,Swap-in na janela de carga,páginas,L-DVMM,16,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapin_paginas,Swap-in na janela de carga,páginas,L-DVMM,64,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapin_paginas,Swap-in na janela de carga,páginas,L-QEMU,1,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapin_paginas,Swap-in na janela de carga,páginas,L-QEMU,4,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapin_paginas,Swap-in na janela de carga,páginas,L-QEMU,16,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapin_paginas,Swap-in na janela de carga,páginas,L-QEMU,64,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-DVMM,1,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-DVMM,4,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-DVMM,16,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-DVMM,64,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-QEMU,1,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-QEMU,4,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-QEMU,16,30,0.000000,0.000000,0.000000,0.000000,0.000000
+swapout_paginas,Swap-out na janela de carga,páginas,L-QEMU,64,30,0.000000,0.000000,0.000000,0.000000,0.000000
