@@ -1,7 +1,7 @@
 # Contexto do projeto para a sessão de desenvolvimento remota (branch `redis`)
 
 Resumo das regras locais do projeto, que não são versionadas, para quem
-desenvolve fora do notebook de medição. Estado em 06/12/2026. Detalhes do
+desenvolve fora do notebook de medição. Atualizado em 07/12/2026. Detalhes do
 Redis: `protocolo/redis_contexto.md`. Protocolo do Sysbench:
 `protocolo/PROTOCOLO_SYSBENCH.md`.
 
@@ -26,9 +26,24 @@ Redis: `protocolo/redis_contexto.md`. Protocolo do Sysbench:
   Se for inevitável mudar o orchestrator, a mudança deve ser pequena, isolada,
   testada e justificada no commit.
 - O merge do `redis` só acontece **depois do fim da campanha Sysbench**, com
-  a aprovação da operadora e do revisor.
-- `dados/`, `config/propostas/`, `config/limiares_*.json` e
-  `config/historico/` nunca vão para o Git.
+  a aprovação da operadora e do revisor. A campanha terminou em 07/12/2026
+  (tag `campanha-sysbench-concluida`); o merge continua dependendo dessa
+  aprovação.
+- **Calibrações no Git:** as calibrações aprovadas estão versionadas desde o
+  commit `1935767` (tag `calibracoes-aprovadas`):
+  `config/limiares_L-DVMM.json`, `config/limiares_L-QEMU.json` e as 2
+  propostas aprovadas em `config/propostas/` (com `.sha256`). Elas entraram
+  com `git add -f` (o `.gitignore` continua listando esses caminhos). Nunca
+  alterar, mover ou apagar esses arquivos.
+- `dados/` e `config/historico/` nunca vão para o Git. A proposta reprovada
+  da tentativa 1 do L-DVMM também ficou fora (está no pacote de arquivo).
+- **Testes que esperam `nao_calibrado`:** como os `config/limiares_*.json`
+  agora existem no repositório, os testes que leem o `config/` real passam a
+  ver `calibrado`. No branch do Sysbench isso foi corrigido só nos testes
+  (commit `f9252f8`): o carregador real lê um diretório temporário vazio
+  (`calibracao_ausente` em `tests/test_orchestrator_basico.py` e
+  `tests/test_redis_prototipo.py`). Testes novos no `redis` devem seguir o
+  mesmo padrão e não depender do `config/` real.
 
 ## 3. Regras invioláveis (adaptadas)
 
@@ -138,6 +153,11 @@ Redis: `protocolo/redis_contexto.md`. Protocolo do Sysbench:
   - a tentativa reprovada é preservada e reportada;
   - mitigação de tela (sem escurecer nem bloquear), exigida pelo checklist a
     partir de quando a operadora a aplicar.
+- **Emenda 3** (antes de qualquer dado oficial; tag
+  `protocolo-sysbench-emenda-3`):
+  - N = 1, 4, 16, 64; 15 blocos de 4 rodadas por sessão; 240 rodadas
+    válidas no total; Holm com k = 4;
+  - recuperação de 30 s mantida; N = 128 só exploratório.
 
 ## 8. Ambiente durante as medições
 
@@ -147,13 +167,26 @@ Redis: `protocolo/redis_contexto.md`. Protocolo do Sysbench:
 - Resource Saver inativo.
 - Notebook quieto durante a coleta.
 
-## 9. Estado em 06/12/2026
+## 9. Estado em 07/12/2026
 
 - Protocolo Sysbench congelado (tag `protocolo-sysbench-congelado`), com as
-  emendas 1 e 2 (tags próprias).
-- Sorteio feito: ABBA.
-- K=8 do L-DVMM, tentativa 1: **calibração reprovada** (LOO 1/8), causa
-  provável o bloqueio de tela. A tentativa 2 está pendente.
-- Ainda não houve sessão oficial.
+  emendas 1, 2 e 3 (tags próprias).
+- Sorteio feito: ABBA (sessões 1 e 4 = L-DVMM; 2 e 3 = L-QEMU).
+- **Calibrações aprovadas** e versionadas (tag `calibracoes-aprovadas`,
+  `1935767`):
+  - L-QEMU aprovado na 1ª tentativa;
+  - L-DVMM: tentativa 1 reprovada (LOO 1/8, causa provável o bloqueio de
+    tela), tentativa 2 aprovada (LOO 0/8).
+- **Campanha Sysbench concluída** (tag `campanha-sysbench-concluida`,
+  código de coleta em `1935767`):
+  - 4 sessões oficiais em 06–07/12, 240/240 rodadas válidas (30 por
+    backend × N); nenhuma continuação nem bloco extra;
+  - os dados brutos ficam fora do Git, num pacote de arquivo com
+    `SHA256SUMS`.
+- Análise primária em `scripts/analise_sysbench.py` e
+  `resultados/sysbench/`; análises exploratórias (não pré-registradas) em
+  `scripts/analise_sysbench_exploratoria.py` e
+  `resultados/sysbench/exploratoria/`; relatório preliminar em
+  `resultados/sysbench/RELATORIO_PRELIMINAR.md`, em revisão.
 - Redis: protótipo funcional (seção 6 de `redis_contexto.md`); desenho
   científico pendente.
