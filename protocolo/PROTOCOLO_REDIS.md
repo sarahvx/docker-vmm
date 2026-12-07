@@ -255,6 +255,21 @@ os 2N containers. **[HIPÓTESE]** esse `/proc/meminfo` é o da VM. Essas leitura
 não pegam o pico; o pico é o mínimo do `MemAvailable` do host na carga (seção
 6.2).
 
+RAM disponível do host por rodada (`ram_host` no `resultado_rodada.json` e
+colunas do CSV), só descritiva:
+- `ram_disponivel_media_kib_baseline`: média no baseline de 20 s da rodada;
+- `queda_ram_kib_carga`: essa média menos o mínimo na janela de carga
+  (positiva = o host perdeu RAM disponível);
+- mínimo por fase, entre eventos do `eventos_host.csv`: criação
+  (`inicio_criacao_recursos` → `clientes_prontos`), aquecimento
+  (`fim_comando_liberar_aquecimento` → `fim_aquecimento_observado`), carga
+  (`janela_carga_inicio` → `janela_carga_fim`) e recuperação
+  (`recuperacao_inicio` → `recuperacao_fim`). A limpeza, entre o fim da carga e
+  o início da recuperação, não entra;
+- `ram_disponivel_fim_recuperacao_kib`: última amostra da recuperação;
+- `n_anterior`: N da rodada anterior na mesma sessão (vazio na primeira), para
+  examinar o efeito de carryover.
+
 ## 5. Rodada inválida — só critérios técnicos
 
 Uma rodada é **válida** só se todas as condições abaixo forem verdadeiras.

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import orchestrator, redis_imagens
+from scripts.baseline import COLUNAS_AMOSTRA
 from scripts import redis_prototipo as prototipo
 from scripts import redis_sessao as sessao
 from test_redis_latencia import hgrm
@@ -178,19 +179,23 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertEqual(dados, {})            # recusado antes de criar a pasta da sessão
         self.assertFalse(fake.chamadas)
 
-    def test_piloto_com_recuperacao_longa(self):
+    def test_piloto_com_recuperacao_longa_e_n_anterior(self):
         with patch("sys.stdout"):
             codigo, dados, linhas, _ = self.executar(
                 ["--niveis", "4", "1", "--repeticoes", "1", "--semente", "1", "--ordem-fixa",
                  "--recuperacao-s", "120"])
         self.assertEqual(codigo, 0)
         self.assertEqual(dados["configuracao_sessao.json"]["recuperacao_s"], 120)
-        self.assertEqual([(l["n"], l["recuperacao_s"]) for l in linhas], [("4", "120"), ("1", "120")])
+        self.assertEqual([(l["n"], l["n_anterior"], l["recuperacao_s"]) for l in linhas],
+                         [("4", "", "120"), ("1", "4", "120")])
         for chave, valor in dados.items():
             if chave.endswith("configuracao_usada.json"):
                 self.assertEqual(valor["recuperacao_s"], 120)
             if chave.endswith("baseline_host.json"):
                 self.assertEqual(valor["recuperacao"]["duracao_nominal_s"], 120)
+        rodadas = [v for k, v in dados.items() if k.endswith("resultado_rodada.json")]
+        self.assertEqual(sorted((r["n"], r["ram_host"]["n_anterior"]) for r in rodadas),
+                         [(1, 4), (4, None)])
 
     def test_piloto_padrao_usa_30_s(self):
         with patch("sys.stdout"):
@@ -199,6 +204,69 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertEqual(codigo, 0)
         self.assertEqual(dados["configuracao_sessao.json"]["recuperacao_s"], 30)
         self.assertEqual(linhas[0]["recuperacao_s"], "30")
+
+    def test_ram_do_host_por_fase_sem_a_limpeza(self):
+        # Uma amostra por segundo; a limpeza (t = 15 s) tem o menor valor e não entra.
+        ram = {1: 9000, 2: 8900, 3: 8700, 4: 8800, 5: 8850, 6: 8600, 7: 8400, 8: 8500,
+               9: 8550, 10: 8300, 11: 8000, 12: 8100, 13: 8200, 14: 8250, 15: 5000,
+               16: 8400, 17: 8600, 18: 8800, 19: 8900, 20: 9000}
+        eventos = {"inicio_criacao_recursos": 2, "clientes_prontos": 5,
+                   "fim_comando_liberar_aquecimento": 6, "fim_aquecimento_observado": 9,
+                   "janela_carga_inicio": 10, "janela_carga_fim": 14,
+                   "recuperacao_inicio": 16, "recuperacao_fim": 19}
+        campos = sorted(COLUNAS_AMOSTRA)
+        with tempfile.TemporaryDirectory() as raiz:
+            pasta = Path(raiz)
+            with (pasta / "eventos_host.csv").open("w", newline="") as f:
+                escritor = csv.DictWriter(f, fieldnames=["evento", "monotonic_ns"])
+                escritor.writeheader()
+                for nome, s in eventos.items():
+                    escritor.writerow({"evento": nome, "monotonic_ns": s * 10**9 - 1})
+            with (pasta / "host.csv").open("w", newline="") as f:
+                escritor = csv.DictWriter(f, fieldnames=campos)
+                escritor.writeheader()
+                for s, valor in ram.items():
+                    linha = {c: "0" for c in campos}
+                    linha.update(tipo_amostra="periodica", monotonic_ns=str(s * 10**9),
+                                 ram_disponivel_kib=str(valor), amostra_com_valores_invalidos="False",
+                                 deltas_invalidos="")
+                    escritor.writerow(linha)
+            host = {"baseline_rodada": {"ram_disponivel_kib": {"media": 9000.0}}}
+            resultado = sessao.ram_host_rodada(pasta, host, 16)
+        self.assertEqual(resultado["n_anterior"], 16)
+        self.assertEqual(resultado["ram_disponivel_media_kib_baseline"], 9000.0)
+        # Fases: criação [2, 4], aquecimento [6, 8], carga [10, 13], recuperação [16, 18].
+        self.assertEqual(resultado["ram_disponivel_min_kib_por_fase"],
+                         {"criacao": 8700, "aquecimento": 8400, "carga": 8000, "recuperacao": 8400})
+        self.assertEqual(resultado["queda_ram_kib_carga"], 1000.0)
+        self.assertEqual(resultado["ram_disponivel_fim_recuperacao_kib"], 8800)
+        self.assertEqual(resultado["amostras_por_fase"],
+                         {"criacao": 3, "aquecimento": 3, "carga": 4, "recuperacao": 3})
+
+    def test_ram_do_host_com_amostra_ilegivel_fica_vazia(self):
+        campos = sorted(COLUNAS_AMOSTRA)
+        with tempfile.TemporaryDirectory() as raiz:
+            pasta = Path(raiz)
+            (pasta / "eventos_host.csv").write_text(
+                "evento,monotonic_ns\njanela_carga_inicio,0\njanela_carga_fim,5000000000\n")
+            with (pasta / "host.csv").open("w", newline="") as f:
+                escritor = csv.DictWriter(f, fieldnames=campos)
+                escritor.writeheader()
+                for s, valor in ((1, "8000"), (2, "ilegível"), (3, "8100")):
+                    linha = {c: "0" for c in campos}
+                    linha.update(tipo_amostra="periodica", monotonic_ns=str(s * 10**9),
+                                 ram_disponivel_kib=valor)
+                    escritor.writerow(linha)
+            resultado = sessao.ram_host_rodada(pasta, {}, 4)
+        self.assertIsNone(resultado["ram_disponivel_min_kib_por_fase"]["carga"])
+        self.assertIsNone(resultado["queda_ram_kib_carga"])
+
+    def test_ram_do_host_sem_coletor_fica_vazia(self):
+        with tempfile.TemporaryDirectory() as raiz:
+            resultado = sessao.ram_host_rodada(Path(raiz), {}, None)
+        self.assertIsNone(resultado["queda_ram_kib_carga"])
+        self.assertIsNone(resultado["ram_disponivel_fim_recuperacao_kib"])
+        self.assertEqual(set(resultado["ram_disponivel_min_kib_por_fase"].values()), {None})
 
     def test_meminfo(self):
         self.assertEqual(sessao.ler_meminfo(MEMINFO),

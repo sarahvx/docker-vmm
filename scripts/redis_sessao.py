@@ -30,6 +30,7 @@ from . import redis_prototipo as prototipo
 from .baseline import (
     DURACAO_BASELINE_SESSAO_S,
     DURACAO_RECUPERACAO_S,
+    _amostras_janela,
     avaliar_gate_sessao,
     capturar_janela,
     capturar_processos,
@@ -73,7 +74,10 @@ COLUNAS = (
     "alerta_skew_inicio", "get_em_voo_max", "get_em_voo_por_par",
     "cpu_total_media_pct_carga", "cpu_total_media_pct_baseline",
     "ram_disponivel_min_kib_carga", "host_memtotal_kib", "host_livre_min_pct_carga",
-    "pswpin_delta_carga", "pswpout_delta_carga", "recuperacao_s",
+    "pswpin_delta_carga", "pswpout_delta_carga",
+    "n_anterior", "recuperacao_s", "ram_disponivel_media_kib_baseline", "queda_ram_kib_carga",
+    "ram_disponivel_min_kib_criacao", "ram_disponivel_min_kib_aquecimento",
+    "ram_disponivel_min_kib_recuperacao", "ram_disponivel_fim_recuperacao_kib",
     "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_aquecimento",
     "vm_memavailable_kib_entre_fases", "aquecimento_consulta_clientes_s",
     "aquecimento_leitura_vm_s", "aquecimento_margem_s",
@@ -155,6 +159,16 @@ def validar_parametros(niveis, repeticoes, semente, categoria, ordem_fixa=False)
 # Piloto: recuperação de até 5 min para medir a curva de retorno da RAM do host.
 RECUPERACAO_PILOTO_MAX_S = 300
 
+# RQ3, RAM do host por fase da rodada: (evento de início, evento de fim) no
+# eventos_host.csv. A limpeza fica de fora: entre "janela_carga_fim" e
+# "recuperacao_inicio" não há fase medida.
+FASES_RAM_HOST = {
+    "criacao": ("inicio_criacao_recursos", "clientes_prontos"),
+    "aquecimento": ("fim_comando_liberar_aquecimento", "fim_aquecimento_observado"),
+    "carga": ("janela_carga_inicio", "janela_carga_fim"),
+    "recuperacao": ("recuperacao_inicio", "recuperacao_fim"),
+}
+
 
 def validar_recuperacao(recuperacao_s, categoria):
     if isinstance(recuperacao_s, bool) or not isinstance(recuperacao_s, int):
@@ -165,6 +179,43 @@ def validar_recuperacao(recuperacao_s, categoria):
     if not DURACAO_RECUPERACAO_S <= recuperacao_s <= RECUPERACAO_PILOTO_MAX_S:
         raise ValueError(f"--recuperacao-s deve estar entre {DURACAO_RECUPERACAO_S} e "
                          f"{RECUPERACAO_PILOTO_MAX_S}.")
+
+
+def ram_fase_host(pasta, evento_inicio, evento_fim):
+    """Mínimo e última amostra periódica de RAM disponível do host.csv entre dois eventos."""
+    # Falha de leitura deixa a fase vazia: o resultado da rodada é gravado mesmo assim.
+    try:
+        limites, amostras = _amostras_janela(pasta, evento_inicio, evento_fim)
+        if limites is None or not amostras:
+            return None
+        ram = [int(a["ram_disponivel_kib"]) for a in amostras]
+    except (OSError, ValueError, TypeError, KeyError, csv.Error):
+        return None
+    return {"minimo_kib": min(ram), "fim_kib": ram[-1], "amostras": len(ram)}
+
+
+def ram_host_rodada(pasta, host, n_anterior):
+    """RQ3: RAM disponível do host na rodada (só registro; não invalida rodada).
+
+    queda_ram_kib_carga = média do baseline de 20 s da rodada − mínimo na carga
+    (positiva = o host perdeu RAM disponível durante a carga).
+    """
+    fases = {nome: ram_fase_host(pasta, *eventos) for nome, eventos in FASES_RAM_HOST.items()}
+    media_baseline = _valor(host or {}, "baseline_rodada", "ram_disponivel_kib", "media")
+    minimo_carga = _valor(fases, "carga", "minimo_kib")
+    return {
+        "n_anterior": n_anterior,
+        "ram_disponivel_media_kib_baseline": media_baseline,
+        "queda_ram_kib_carga": (round(media_baseline - minimo_carga, 1)
+                                if media_baseline is not None and minimo_carga is not None
+                                else None),
+        "ram_disponivel_min_kib_por_fase": {
+            nome: (fase or {}).get("minimo_kib") for nome, fase in fases.items()},
+        "ram_disponivel_fim_recuperacao_kib": _valor(fases, "recuperacao", "fim_kib"),
+        "amostras_por_fase": {nome: (fase or {}).get("amostras", 0)
+                              for nome, fase in fases.items()},
+        "eventos_por_fase": {nome: list(eventos) for nome, eventos in FASES_RAM_HOST.items()},
+    }
 
 
 def montar_cronograma(niveis, repeticoes, semente, ordem_fixa=False):
@@ -342,6 +393,7 @@ class Sessao:
                  referencias, duracao_recuperacao_s=DURACAO_RECUPERACAO_S):
         self.pasta = pasta
         self.duracao_recuperacao_s = duracao_recuperacao_s
+        self.n_anterior = None              # N da rodada anterior nesta sessão
         self.backend = backend
         self.categoria = categoria
         self.resource_saver = resource_saver
@@ -362,8 +414,10 @@ class Sessao:
         )
         resumo = {"rodada": id_rodada, "bloco": bloco, "posicao": posicao, "n": n,
                   "containers": 2 * n, "tentativa": rodada.tentativa,
+                  "n_anterior": self.n_anterior,
                   "recuperacao_s": self.duracao_recuperacao_s,
                   "janela_validada_funcionalmente": False}
+        self.n_anterior = n
         codigo = 0
         sinais = (signal.SIGINT, signal.SIGTERM)
         try:
@@ -453,6 +507,7 @@ class Sessao:
                     resumo["diagnostico_janela"] = diagnostico_janela(pasta, n)
                 resumo["host"] = self.resumo_host(rodada)
                 resumo["memoria_host_carga"] = pico_memoria_host(resumo)
+                resumo["ram_host"] = ram_host_rodada(pasta, resumo["host"], resumo["n_anterior"])
                 codigo = codigo or int(bool(resumo["erros_limpeza"] or rodada.falhas_instrumentacao))
                 resumo["codigo"] = codigo
                 resumo["valida"] = codigo == 0 and resumo["janela_validada_funcionalmente"] is True
@@ -490,6 +545,8 @@ def linha_csv(resumo):
               or ("falha de instrumentação" if resumo.get("falhas_instrumentacao") else ""))
     confiavel = _valor(metricas, "latencia", "confiavel") is True
     em_voo = _valor(metricas, "throughput", "get_em_voo_por_par") or {}
+    ram = resumo.get("ram_host") or {}
+    ram_fases = ram.get("ram_disponivel_min_kib_por_fase") or {}
     return {
         "rodada": resumo["rodada"], "bloco": resumo["bloco"], "posicao": resumo["posicao"],
         "n": resumo["n"], "containers": resumo["containers"], "valida": resumo["valida"],
@@ -517,7 +574,13 @@ def linha_csv(resumo):
             "livre_min_pct_carga"),
         "pswpin_delta_carga": _valor(host, "carga", "pswpin_delta_paginas"),
         "pswpout_delta_carga": _valor(host, "carga", "pswpout_delta_paginas"),
+        "n_anterior": resumo.get("n_anterior"),
         "recuperacao_s": resumo.get("recuperacao_s"),
+        "ram_disponivel_media_kib_baseline": ram.get("ram_disponivel_media_kib_baseline"),
+        "queda_ram_kib_carga": ram.get("queda_ram_kib_carga"),
+        **{f"ram_disponivel_min_kib_{fase}": ram_fases.get(fase)
+           for fase in ("criacao", "aquecimento", "recuperacao")},
+        "ram_disponivel_fim_recuperacao_kib": ram.get("ram_disponivel_fim_recuperacao_kib"),
         "vm_memtotal_kib": memoria.get("memtotal_kib"),
         "vm_memavailable_kib_pos_preparo": memoria.get("memavailable_kib"),
         "vm_memavailable_kib_aquecimento": (resumo.get("memoria_vm_aquecimento") or {}).get(
