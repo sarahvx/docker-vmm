@@ -85,7 +85,7 @@ imagens faltarem, o bloco confere o SHA-256 do tar e faz o `docker load`.
 | Fim do Sysbench | Seção 0 e 1; trocar para **Docker VMM**; fechar tudo; reboot | 15 min |
 | Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` → mandar a tabela | ~70 min |
 | Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU` → mandar a tabela (agora com os dois backends) | ~70 min |
-| Com o revisor | Seção 4: níveis, semente R e sorteio; commit | 15 min |
+| Com o revisor | Seção 4: níveis (DR2) e sorteio com R = 20270101; commit | 15 min |
 | Trocar para o backend da sessão 1; reboot | `bloco_RD.sh 1`; no fim `bloco_RE.sh 1` | 2,5–3,2 h |
 | Reboot (trocar se o RE mandar) | `bloco_RD.sh 2` … `bloco_RE.sh 2` | 2,5–3,2 h |
 | Reboot | `bloco_RD.sh 3` … `bloco_RE.sh 3` | 2,5–3,2 h |
@@ -104,8 +104,8 @@ cd ~/docker-vmm
 # Níveis escolhidos pela Sarah (exemplo; use os da decisão DR2):
 python3 -B -m scripts.redis_registrar_niveis --niveis 1 4 16 32 \
   --origem "piloto de capacidade de DD/MM; resumo ~/campanha_logs/piloto_redis_resumo_L-QEMU.txt"
-# Semente mestra Redis R escolhida pela Sarah (diferente de 20261206):
-python3 -B scripts/sortear_sessoes.py --semente R --saida protocolo/sorteio_sessoes_redis.json
+# Semente mestra Redis R = 20270101 (DR4, decidida em 06/12/2026 22h34 -03:00):
+python3 -B scripts/sortear_sessoes.py --semente 20270101 --saida protocolo/sorteio_sessoes_redis.json
 python3 --version > protocolo/sorteio_sessoes_redis.python.txt
 git add protocolo/niveis_redis.json protocolo/niveis_redis.json.sha256 \
   protocolo/sorteio_sessoes_redis.json protocolo/sorteio_sessoes_redis.json.sha256 \
@@ -123,8 +123,8 @@ O sorteio é feito **uma vez**. Não sorteie de novo.
   faltar), captura só de leitura, 300 s, preflight oficial e piloto N = 1, 2, 4,
   8, 16, 32 (2 rodadas cada; +3 nos 2 maiores aprovados; depois 64 pares com 1
   rodada, só exploratória) até o primeiro N reprovado ou até o **freio
-  de memória** (VM livre projetada para o próximo N < 25 %, ou freio do
-  driver). Imprime a tabela e as estimativas de duração. Recusa repetir o
+  de memória** (pico projetado para o próximo N < 25 % livre — o pico é o
+  mínimo do `MemAvailable` do host durante a carga —, ou freio do driver). Imprime a tabela e as estimativas de duração. Recusa repetir o
   piloto do mesmo backend.
   OK se aparecer: `BLOCO RP CONCLUÍDO` e `N máximo aprovado em todos os backends: …`.
 - **BLOCO RD** — `bash ~/campanha_blocos_redis/bloco_RD.sh K` (ou `K continuacao`,
@@ -143,7 +143,10 @@ cópia em `~/campanha_blocos_redis/` é idêntica à do branch.
 
 ## 6. O que fazer se falhar
 
-Siga o `PARE`. Não apague pastas, não remova containers à mão, não mande um
+Siga o `PARE`. **Gate do baseline de sessão reprovado** (DR6): na 1ª vez, depois
+do ok do revisor, reboot, checklist e `bloco_RD.sh K` de novo (uma única nova
+tentativa); na 2ª vez seguida, PARE: nova decisão com emenda, sem recalibrar.
+Não apague pastas, não remova containers à mão, não mande um
 segundo sinal. Mande ao revisor a saída desde a etapa indicada e o arquivo
 `PARE_…txt`.
 

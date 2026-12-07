@@ -2,7 +2,9 @@
 
 **Estado:** RASCUNHO de 06/12/2026, preparado no branch `redis`, a partir de
 `v0.6-baseline` (commit `1bdb21c`; merge de `1935767` em 06/12). Decisões da
-Sarah de 07/12 registradas na seção 10 (DR1, DR3, DR5, DR8, DR9, DR10). O
+Sarah registradas na seção 10: DR1, DR3, DR5, DR8, DR9, DR10 (06/12/2026, noite,
+-03:00) e DR4, DR6, DR7 (06/12/2026 22h34 -03:00). Pendente: DR2. Datas e
+horas sempre em America/Sao_Paulo, com o fuso explícito. O
 resto é **[PROPOSTA]**, salvo quando outro rótulo aparece. As decisões são da Sarah
 (operadora e responsável) e do revisor. Este arquivo não muda o
 [PROTOCOLO_SYSBENCH.md](PROTOCOLO_SYSBENCH.md), que continua congelado. A
@@ -24,8 +26,9 @@ previsto, não medido.
 - **Unidade experimental:** a rodada. 30 rodadas válidas por condição
   (backend × N). Pares, conexões e segundos não são repetições.
 - **Sessões:** 4, em ABBA ou BAAB (A = L-DVMM, B = L-QEMU, como a D14), sorteio
-  com `scripts/sortear_sessoes.py` e uma **semente mestra Redis R própria**,
-  escolhida pela Sarah (diferente de 20261206). Cada sessão tem 15 blocos; cada
+  com `scripts/sortear_sessoes.py` e uma **semente mestra Redis R própria**:
+  **R = 20270101** (DR4, decidida em 06/12/2026 22h34 -03:00, antes do piloto e
+  sem ver resultado; diferente de 20261206). Sementes derivadas na seção 8. Cada sessão tem 15 blocos; cada
   bloco roda uma vez cada N, em ordem aleatorizada pela semente da sessão
   (R+K). 2 sessões × 15 blocos = 30 rodadas por condição.
 - **Sorteio dos blocos:** o mesmo algoritmo do Sysbench
@@ -60,8 +63,8 @@ previsto, não medido.
 
 ## 3. Calibração, gate e preflight
 
-- A calibração da campanha Redis é a decisão **DR6** (seção 3.2, opções R e
-  N; **PENDENTE**). O driver Redis recusa o modo oficial se os SHA-256 de
+- Calibração: **DR6 = reaproveitar** as calibrações aprovadas do Sysbench
+  (tag `calibracoes-aprovadas`; seção 3.2). O driver Redis recusa o modo oficial se os SHA-256 de
   `host_monitor.py` e `baseline.py` divergirem da identidade de coleta da
   calibração (mesma função do Sysbench). **[VERIFICADO no código]**
 - Além disso, em **toda** sessão (piloto ou oficial) o driver compara o
@@ -93,7 +96,7 @@ previsto, não medido.
 mais**. Regras para a campanha Redis:
 
 - **(a) O Redis nunca escreve em `config/`.** Os scripts Redis só **leem**
-  `config/limiares_<backend>.json` (`scripts/redis_sessao.py:501-502`;
+  `config/limiares_<backend>.json` (`scripts/redis_sessao.py:517-518`;
   `scripts/redis_prototipo.py` pelo `carregar_calibracao_baseline`). Nenhum
   script nem bloco Redis cria, move ou altera arquivo em `config/`.
   **[VERIFICADO no código]**
@@ -106,54 +109,44 @@ mais**. Regras para a campanha Redis:
 - **(c) A tag `calibracoes-aprovadas` tem que ser ancestral do HEAD do
   `redis`.** Conferência: `git fetch origin --tags` e depois
   `git merge-base --is-ancestor calibracoes-aprovadas HEAD && echo ANCESTRAL`.
-  **[VERIFICADO em 07/12/2026]**: `ANCESTRAL` (o `redis` contém `1935767` pelo
+  **[VERIFICADO em 06/12/2026]**: `ANCESTRAL` (o `redis` contém `1935767` pelo
   merge `1326a70`).
 
-### 3.2 DR6 — calibração do gate na campanha Redis (opções; não decidido)
+### 3.2 DR6 — calibração do gate: REAPROVEITAR (decidido, 06/12/2026 22h34 -03:00)
 
-**Como o gate carrega os limiares** (só leitura de `scripts/baseline.py`, sem
-alterá-lo) **[VERIFICADO no código]**:
+**Decisão da Sarah (06/12/2026 22h34 -03:00):** a campanha Redis usa as calibrações aprovadas do
+Sysbench, `config/limiares_L-DVMM.json` e `config/limiares_L-QEMU.json`
+(tag `calibracoes-aprovadas` → `1935767`; coleta no commit `6ef3ffd`).
 
-- `carregar_calibracao_baseline(backend, caminho=None)` (`baseline.py:453`)
-  aceita **o caminho como parâmetro**. Sem caminho, usa o caminho fixo
-  `config/limiares_<backend>.json` (`caminho_calibracao_baseline`,
-  `baseline.py:443-450`, que só aceita `L-DVMM` ou `L-QEMU`).
-- O arquivo só vale como `calibrado` se tiver: aprovação explícita
-  (`status` = `aprovada`, `k` = 8, `loo_reprovacoes` = 0, `worktree_limpa`),
-  proposta original com SHA-256 que confere, `tipo` = `proposta_nao_oficial`,
-  `backend` igual ao pedido, regra v1, 8 resultados leave-one-out sem
-  reprovação e identidade de código válida (`baseline.py:489-604`). O nome do
-  arquivo **não** é conferido.
-- `avaliar_gate_sessao` recebe a calibração já carregada (`baseline.py:606`);
-  não lê arquivo.
-- O driver Redis passa o caminho explicitamente:
-  `caminho_calibracao = Path("config") / f"limiares_{args.backend}.json"`
-  (`redis_sessao.py:501`). O mesmo caminho entra na identidade de código da
-  sessão (`redis_sessao.py:503`).
+**Como o gate carrega os limiares** [VERIFICADO no código, sem alterar
+`baseline.py`]:
+1. `carregar_calibracao_baseline(backend, caminho=None)` (`baseline.py:453`) lê o caminho recebido ou, sem ele, o fixo `config/limiares_<backend>.json`; o driver Redis passa esse mesmo caminho (`redis_sessao.py:517-518`).
+2. O arquivo só vale como `calibrado` com aprovação explícita (K=8, 0 reprovações no leave-one-out, worktree limpa), SHA-256 da proposta conferido e `backend` igual ao pedido (`baseline.py:489-604`).
+3. `avaliar_gate_sessao` (`baseline.py:606`) compara o baseline de sessão de 60 s com esses limiares; no modo oficial, reprovado = sessão bloqueada antes da 1ª rodada (`bloqueado_por_gate_baseline`).
 
-**Arquivo próprio do Redis** (`config/limiares_redis_<backend>.json`):
+**Opção descartada: K=8 novo (limiares só do Redis).** Motivo: custaria 8
+baselines por backend e um passo de aprovação que hoje só existe com
+`--substituir` (proibido, seção 3.1 b);
+o gate mede o host **antes** de qualquer carga, com `host_monitor.py` e
+`baseline.py` idênticos aos da calibração (SHA-256 conferido), então a carga
+Redis não muda o que o gate mede.
 
-- **Ler** é possível sem tocar em arquivo congelado: bastaria trocar a linha
-  `redis_sessao.py:501` (arquivo do Redis, não congelado), e o
-  `redis_prototipo.py` passaria o mesmo caminho. **[VERIFICADO no código]**
-- **Criar** esse arquivo com as ferramentas atuais não dá direto:
-  `aprovar_calibracao.py` grava sempre em `config/limiares_<backend>.json`
-  (nome fixo, `aprovar_calibracao.py:183`), e com o arquivo do Sysbench já
-  lá ele exige `--substituir`, proibido pela regra (b). O
-  `calibrar_baseline.py` grava a proposta em `config/propostas/` (fixo). Para
-  ter o arquivo próprio seria preciso um passo novo (por exemplo, aprovar
-  numa cópia separada do repositório e comitar o arquivo com o novo nome) ou
-  uma mudança em `aprovar_calibracao.py` (não está na lista de congelados,
-  mas é ferramenta do Sysbench). **[HIPÓTESE]** sobre o melhor caminho; nada
-  disso foi feito.
-
-| Opção | O que é | Prós | Contras |
-|---|---|---|---|
-| **(R)** Reaproveitar | Usar `config/limiares_<backend>.json` do Sysbench (aprovados em 06/12, coleta no commit `6ef3ffd`) | Já aprovados e comitados (tag); nenhum arquivo novo em `config/`; o gate mede o host **antes** da carga, com `host_monitor.py` e `baseline.py` idênticos (SHA-256 conferido); economiza 8 baselines por backend; o código Redis atual já faz isso | A calibração foi feita semanas antes (estado do notebook, Docker Desktop e Windows podem ter mudado); a identidade de coleta lista `orchestrator.py` e `calibrar_baseline.py` do Sysbench, não o código Redis (o gate só confere `host_monitor.py` e `baseline.py`); se o ambiente mudou, mais sessões podem ser bloqueadas pelo gate |
-| **(N)** Novo K=8 | Coletar 8 baselines novos por backend e aprovar limiares só do Redis | Limiares do estado atual do notebook; independência entre campanhas (um problema na calibração de uma não contamina a outra) | Custo de tempo: 8 baselines por backend [ESTIMATIVA: mesma duração da calibração do Sysbench]; precisa de arquivo próprio (`limiares_redis_<backend>.json`) e de um passo de aprovação que hoje não existe sem violar a regra (b); mais um arquivo rastreado em `config/` (escrito pela ferramenta de calibração, não pelo Redis); mais mudanças antes da sessão 1 |
-
-Decisão da Sarah. O código Redis atual segue a opção (R) só porque é o que
-existe; a opção (N) exigiria as mudanças descritas acima.
+**Regras:**
+- O Redis só **lê** `config/`; nunca escreve (seção 3.1 a).
+- Nunca usar `aprovar_calibracao.py --substituir` com arquivo rastreado (3.1 b).
+- **Gate reprovado 2 vezes seguidas = PARE.** Se o baseline de sessão de 60 s
+  reprovar, o BLOCO RD dá PARE e permite **uma** nova tentativa da mesma sessão
+  (depois do ok do revisor, reboot e checklist; mesma semente, nenhuma rodada
+  tinha rodado). Se reprovar de novo, o BLOCO RD dá PARE e recusa novas
+  tentativas: nova decisão da Sarah, **com emenda**; **sem recalibração
+  silenciosa**. A tentativa bloqueada fica na pasta de dados e é relatada.
+  **[VERIFICADO em teste com stubs]**
+- **Desvio declarado (limitação):** os limiares foram calibrados para a
+  campanha Sysbench, antes da campanha Redis; o estado do notebook (Docker
+  Desktop, sistema, processos de fundo) pode ter mudado desde a coleta. A
+  identidade de coleta lista `orchestrator.py` e `calibrar_baseline.py` do
+  Sysbench, não o código Redis; o gate só confere `host_monitor.py` e
+  `baseline.py`. Entra na seção 11.
 
 ## 4. Métricas (pré-definidas)
 
@@ -165,7 +158,7 @@ existe; a opção (N) exigiria as mudanças descritas acima.
 | M2 | Soma do `Ops/sec` do JSON do memtier | Direto do cliente | Taxa arredondada pelo memtier; é o que M1 confere |
 | M3 | p99 agregado (seção 4.2) | Mostra a degradação que o throughput esconde em N alto | Mais variável; depende de histogramas corretos |
 
-**Decisão da Sarah (07/12/2026): M1** como primária; M2 só como conferência;
+**Decisão da Sarah (06/12/2026): M1** como primária; M2 só como conferência;
 latência (M3) como secundária principal. Secundária adicional: GET/s por par
 (M1 ÷ N), análogo ao "EPS por worker".
 
@@ -246,7 +239,9 @@ do host (média), CPU por CPU lógica, RAM disponível (mínima e média), delta
 de swap-in/swap-out e a diferença em relação ao baseline. Mesmo coletor e
 mesmas funções do Sysbench. Extra Redis, só descritivo: memória livre da VM
 (`MemAvailable` lido de `/proc/meminfo` dentro de um servidor) depois de criar
-os 2N containers. **[HIPÓTESE]** esse `/proc/meminfo` é o da VM.
+os 2N containers. **[HIPÓTESE]** esse `/proc/meminfo` é o da VM. Essas leituras
+não pegam o pico; o pico é o mínimo do `MemAvailable` do host na carga (seção
+6.2).
 
 ## 5. Rodada inválida — só critérios técnicos
 
@@ -261,11 +256,12 @@ Nunca se invalida pelo valor medido.
    **0 ≤ calls − ops_get ≤ 16** em cada par (requisições em voo no fim: 16
    conexões com pipeline 1). **[HIPÓTESE; o piloto confirma]** O valor de
    `calls − ops_get` de cada par vai para o CSV (`get_em_voo_por_par`,
-   `get_em_voo_max`). (Antes de 07/12: igualdade exata.)
+   `get_em_voo_max`). (Antes de 06/12: igualdade exata.)
 5. Alinhamento: **sobreposição ≥ 59 s** e oscilação do offset do relógio da VM
    ≤ 50 ms. **O skew de início > 250 ms não invalida**: vira ALERTA registrado
-   (`alerta_skew_inicio` no CSV), relatado por N, como no Sysbench. (Rodada
-   4, 07/12, antes de qualquer sessão oficial Redis; ver seção 5.1.)
+   (`alerta_skew_inicio` no CSV), relatado por N como limitação, como no
+   Sysbench. **DR7 decidida (06/12/2026 22h34 -03:00)**, antes de qualquer sessão oficial Redis;
+   ver seção 5.1.
 6. Coletor do host: amostragem suficiente no baseline da rodada, na carga e na
    recuperação; coletor encerrado com código 0.
 7. Limpeza confirmada (nenhum container, volume ou rede da rodada sobrando).
@@ -280,20 +276,22 @@ Nunca se invalida pelo valor medido.
   qual sessão), como as emendas do Sysbench. Nenhuma mudança depois de uma
   sessão oficial ter começado, salvo como emenda declarada e relatada.
 - **Emendas já registradas (antes de qualquer dado Redis):**
-  - 07/12 (rodada 4): critério 5 só por sobreposição; skew vira alerta.
+  - 06/12 (rodada 4): critério 5 só por sobreposição; skew vira alerta.
     Motivo [RELATADO pelo chat do Sysbench]: na sessão 1 do Sysbench (L-DVMM,
     60/60 válidas) o skew com 64 containers teve mínimo 129, mediana 210 e
     máximo 452 ms (16 containers: mediana 17,8, máximo 29; 4: 1,7 e 5,7); o
     piloto de 1 rodada tinha dado 121 ms e subestimou a variação. Com 250 ms,
     32 pares (64 containers) teria muitas rodadas inválidas e a regra dos 10 %
     pararia a campanha.
-  - 07/12 (rodada 5): critério 4 com 0–16 GETs em voo.
-- **Opções que foram consideradas para o skew** (DR7):
+  - 06/12 (rodada 5): critério 4 com 0–16 GETs em voo.
+- **DR7 decidida (06/12/2026 22h34 -03:00): opção (b).** Invalidar só por sobreposição < 59 s
+  ou oscilação do relógio da VM > 50 ms; skew de início > 250 ms é alerta
+  registrado e relatado por N como limitação. Opções consideradas:
 
 | Opção | Prós | Contras |
 |---|---|---|
 | (a) N mais baixo (parar onde o skew fica < 250 ms, ~8–16 pares) | Mantém o limite antigo; janelas bem alinhadas | Não chega a N alto (64 containers), que o professor pediu; perde a comparação com o Sysbench no mesmo número de containers |
-| (b) **Só sobreposição ≥ 59 s** (skew vira alerta) — **adotada na rodada 4** | Mesmo tratamento do Sysbench (skew só registrado); garante ≥ 59 s de carga simultânea em todos os pares; invalida só o que é desalinhado de verdade (≥ ~1 s) | O agregado soma taxas de janelas deslocadas em até S (seção 4.1.1); precisa declarar o skew por N como limitação |
+| (b) **Só sobreposição ≥ 59 s** (skew vira alerta) — **decidida (DR7, 06/12/2026 22h34 -03:00)** | Mesmo tratamento do Sysbench (skew só registrado); garante ≥ 59 s de carga simultânea em todos os pares; invalida só o que é desalinhado de verdade (≥ ~1 s) | O agregado soma taxas de janelas deslocadas em até S (seção 4.1.1); precisa declarar o skew por N como limitação |
 | (c) Limite tirado do piloto (ex.: máximo do piloto + margem) | Limite ajustado ao ambiente real | 5 rodadas por N ainda subestimam a cauda (o Sysbench mostrou 121 → 452 ms); limite escolhido depois de olhar dados, risco de parecer ajuste conveniente |
 
 - **Limitação a declarar:** o skew de início cresce com N (no Sysbench, de
@@ -322,11 +320,11 @@ cada medição vem do relógio da VM (`duracao_real_ms`).
 | Opção | Pares (containers) | Prós | Contras | Campanha [ESTIMATIVA, seção 6.3] |
 |---|---|---|---|---|
 | N-A | 1, 2, 4, 8 (2–16) | Mais curta; contínua com o protótipo; pouco risco de saturar a VM | Não chega a N alto, que o professor pediu | 9,8–10,1 h |
-| N-B (**fora do teto desde 07/12**) | 1, 4, 16, 64 (2–128) | Cobre de 2 a 128 containers (o teto do Sysbench) com 4 níveis; razão 4 | Pode passar da capacidade; níveis espaçados; 64 pares = o N que falhou no Sysbench L-DVMM | 10,7–12,4 h |
+| N-B (**fora do teto desde 06/12**) | 1, 4, 16, 64 (2–128) | Cobre de 2 a 128 containers (o teto do Sysbench) com 4 níveis; razão 4 | Pode passar da capacidade; níveis espaçados; 64 pares = o N que falhou no Sysbench L-DVMM | 10,7–12,4 h |
 | N-C | 1, 2, 4, 8, 16 (2–32) | Dobra a cada nível, como o Sysbench | 5 níveis = sessões mais longas; não chega ao teto | 12,2–12,8 h |
 | N-D | potências de 2 até o N máximo do piloto | Usa toda a capacidade medida | Duração só se sabe depois do piloto | 9,8–20,2 h |
 
-**Teto (rodada 4, 07/12):** 32 pares (64 containers), o mesmo teto do
+**Teto (rodada 4, 06/12):** 32 pares (64 containers), o mesmo teto do
 Sysbench oficial; 64 pares só como exploratório. As opções com 64 pares
 (N-B, N-D até 64) ficam fora do desenho oficial.
 
@@ -392,7 +390,7 @@ aquele N deixa de ser aprovado (o N máximo baixa) e o bloco segue.
 | Driver, **entre as fases** (clientes ativos, antes de liberar a medição) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada |
 | Driver, depois da medição | idem | — | **só registro** |
 | Driver, na 1ª leitura de cada rodada | `MemTotal` do container × `MemTotal` do `docker info` | diferença ≤ 1 % | acima: **freio cego** (`freio_cego`): o RP e o RE dão **PARE** |
-| Bloco RP, entre níveis | VM livre projetada para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado |
+| Bloco RP, entre níveis | **Pico**: `MemAvailable` mínimo do `host.csv` na janela de carga, em % do `MemTotal` do host, projetado para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado. Sem o pico em alguma rodada do nível: também não sobe |
 | Bloco RP, por nível | VM livre mínima depois de criar os 2N | ≥ 20 % | nível reprovado (critério já existente) |
 
 Ordem dentro da preparação [VERIFICADO no código]: os N servidores são
@@ -401,6 +399,31 @@ par, a pré-carga (10 000 chaves de 256 B) e a criação do cliente; depois o
 início dos clientes; e só então a leitura "depois de criar os 2N". Então as
 leituras durante a criação não incluem a pré-carga (~2,5 MB de valores por
 servidor), mas a leitura "depois de criar" e a "entre as fases" incluem.
+
+**O que está vivo em cada leitura da VM** [VERIFICADO no código:
+`redis_prototipo.py` `preparar`/`executar_fases`, `redis_cliente.py`
+`executar_cliente`/`executar_fase`]:
+
+| Leitura | Servidores Redis | Clientes do aquecimento (memtier) | Clientes da medição (memtier) |
+|---|---|---|---|
+| Durante a criação (a cada 8 e no último) | os já iniciados, **sem dados** | containers dos clientes ainda não criados | não |
+| Pós-preparo ("depois de criar os 2N") | N, com a pré-carga | containers iniciados, só o `redis_cliente.py` esperando a liberação; **memtier não iniciado** | não |
+| Entre-fases | N, com a pré-carga | **memtier já encerrou** (o estado da fase só é publicado depois de o processo sair) | não iniciado (o cliente espera a liberação) |
+| Depois-medição | N, com a pré-carga | — | **já encerrados** (o driver espera `docker container wait` de todos) |
+
+**O memtier da medição não está ativo em nenhuma leitura da VM.** Por isso as
+leituras da VM **não medem o pico**. O pico é o **mínimo do `MemAvailable` do
+`host.csv` durante a carga** (janela `janela_carga_inicio` .. `janela_carga_fim`,
+do comando de liberar a medição até o fim observado dos clientes), lido pelo
+coletor do host, **sem nenhum `docker exec` dentro da janela de medição** (dentro
+dela o driver só chama `docker container wait`). Esse mínimo vai para o
+`resultado_rodada.json` (`memoria_host_carga`) e para o CSV da rodada
+(`ram_disponivel_min_kib_carga`, `host_memtotal_kib`, `host_livre_min_pct_carga`),
+e é ele que entra na projeção de 25 % do BLOCO RP. **[VERIFICADO em teste]**
+**[HIPÓTESE]** a memória que a VM usa aparece no `MemAvailable` do host (a VM
+é um processo do host); a memória que a VM libera pode não voltar ao host na
+hora, então o pico do host tende a ser conservador. Os freios da VM (15 %, 20 %)
+continuam valendo como estão.
 
 **Leitura que falha também aciona o freio** (host sem `MemAvailable`, ou
 `docker exec … cat /proc/meminfo` com erro ou sem os campos): nunca segue sem
@@ -488,6 +511,12 @@ casos).
   todas as suas rodadas forem válidas); até 3 blocos extras por backend com
   semente R+20+k; todas as válidas entram; todas as tentativas são relatadas;
   mais de 10 % de inválidas numa condição = parar e investigar.
+- **Sementes com R = 20270101 (DR4)** [VERIFICADO no `bloco_RD.sh` e por
+  conta]: sessões R+K (K = 1..4) = 20270102–20270105; continuações R+10+k
+  (no máximo 4) = 20270111–20270114; extras R+20+k (no máximo 3 por backend,
+  6 no total) = 20270121–20270126. Nenhuma colide com as do Sysbench
+  (20261207–20261230). O
+  BLOCO RD recusa só R = 20261206; 20270101 é aceito.
 
 ## 9. Plano de análise
 
@@ -498,22 +527,31 @@ para o número de níveis). Efeito de N dentro de cada backend. Sessão como
 bloco (sessões 1 e 4 × 2 e 3). Latência: mesmas estatísticas sobre o p99
 agregado das rodadas com `latencia_confiavel`.
 
-## 10. Decisões (registro de 07/12/2026) e pendências
+**[PROPOSTA] Sensibilidade do agregado (não implementada):** recalcular o GET/s
+agregado só na **janela comum** a todos os pares (do maior início ao menor fim),
+somando, par a par, a série por segundo (`Time-Serie`) do JSON do memtier
+nesse intervalo, e comparar com M1 por N. Serve para medir o efeito do skew
+(seção 4.1.1); não muda a métrica primária. Os dados para isso já são
+guardados: o JSON do memtier de cada par e fase (`par-<i>/aquecimento.json` e
+`par-<i>/medicao.json`, com a série por segundo) fica na pasta da rodada e entra
+no `SHA256SUMS` da sessão. **[VERIFICADO em teste]**
+
+## 10. Decisões (registro de 06/12/2026, noite, -03:00) e pendências
 
 | # | Decisão | Opções | Situação |
 |---|---|---|---|
-| DR1 | Métrica primária | M1, M2, M3 (seção 4.1) | **Decidido (Sarah, 07/12/2026): M1** |
+| DR1 | Métrica primária | M1, M2, M3 (seção 4.1) | **Decidido (Sarah, 06/12/2026): M1** |
 | DR2 | Níveis de N | seção 6.1, com teto de 32 pares | **PENDENTE** (depois do piloto) |
-| DR3 | Critérios do piloto | 2 rodadas por N (5 nos 2 maiores aprovados); VM ≥ 20 % | **Decidido (07/12/2026): como está** |
-| DR4 | Semente mestra Redis R | qualquer inteiro ≠ 20261206, registrado antes do sorteio | **PENDENTE** |
-| DR5 | Imagens | I1 a I4 (seção 7) | **Decidido (07/12/2026): I1** |
-| DR6 | Calibração do gate | (R) reaproveitar a do Sysbench / (N) novo K=8 (seção 3.2) | **PENDENTE** |
-| DR7 | Skew de início em N alto | (a), (b), (c) da seção 5.1 | **PENDENTE** (o código já segue (b), pedido da rodada 4) |
-| DR8 | Latência não confiável | só a latência fica fora / invalida a rodada | **Decidido (07/12/2026): só a latência fica fora** |
-| DR9 | Modelo de carga | P1, P2, P3 (seção 10.1) | **Decidido (07/12/2026): P1.** P2 só exploratório, depois do oficial, se sobrar tempo |
-| DR10 | Limites do freio de memória | host ≥ 2 GiB; VM ≥ 15 % (driver); projeção ≥ 25 % (RP) | **Decidido (07/12/2026): 2 GiB / 15 % / 25 %** |
+| DR3 | Critérios do piloto | 2 rodadas por N (5 nos 2 maiores aprovados); VM ≥ 20 % | **Decidido (06/12/2026): como está** |
+| DR4 | Semente mestra Redis R | qualquer inteiro ≠ 20261206, registrado antes do sorteio | **Decidido (Sarah, 06/12/2026 22h34 -03:00): R = 20270101**, antes do piloto, sem ver resultado (seção 8) |
+| DR5 | Imagens | I1 a I4 (seção 7) | **Decidido (06/12/2026): I1** |
+| DR6 | Calibração do gate | reaproveitar a do Sysbench / novo K=8 (seção 3.2) | **Decidido (Sarah, 06/12/2026 22h34 -03:00): reaproveitar** (tag `calibracoes-aprovadas`); K=8 novo **descartado**; gate reprovado 2 vezes seguidas = PARE com emenda |
+| DR7 | Skew de início em N alto | (a), (b), (c) da seção 5.1 | **Decidido (Sarah, 06/12/2026 22h34 -03:00): (b)** — inválida só com sobreposição < 59 s ou oscilação do relógio da VM > 50 ms; skew > 250 ms = alerta, relatado por N |
+| DR8 | Latência não confiável | só a latência fica fora / invalida a rodada | **Decidido (06/12/2026): só a latência fica fora** |
+| DR9 | Modelo de carga | P1, P2, P3 (seção 10.1) | **Decidido (06/12/2026): P1.** P2 só exploratório, depois do oficial, se sobrar tempo |
+| DR10 | Limites do freio de memória | host ≥ 2 GiB; VM ≥ 15 % (driver); projeção ≥ 25 % (RP) | **Decidido (06/12/2026): 2 GiB / 15 % / 25 %.** Rodada 7 (06/12/2026, -03:00): a projeção de 25 % usa o pico (mínimo do `MemAvailable` do host na carga), seção 6.2 |
 
-### 10.1 DR9 — modelo de carga (opções; decidido P1 em 07/12/2026)
+### 10.1 DR9 — modelo de carga (opções; decidido P1 em 06/12/2026)
 
 **[VERIFICADO no código-fonte do memtier 2.5.1]** `--rate-limiting=NUMBER` é
 "The max number of requests to make per second from an individual connection"
@@ -550,6 +588,10 @@ pontos (criação, depois de criar, entre as fases, depois da medição), não
 continuamente. **Skew de início por N** (seção 5.1): cresce com N e é só
 alerta; o agregado soma taxas de janelas deslocadas (cota na seção 4.1.1).
 **Latência de loop fechado** sem correção de omissão coordenada (seção 4.2).
+**Calibração reaproveitada do Sysbench** (DR6, seção 3.2): desvio declarado; os
+limiares não foram coletados para a campanha Redis. **Memória:** as leituras
+da VM não pegam o pico (o memtier da medição não está vivo em nenhuma); o pico
+vem do `MemAvailable` do host na carga (seção 6.2).
 
 ### 11.1 Falhas herdadas da suíte de testes
 

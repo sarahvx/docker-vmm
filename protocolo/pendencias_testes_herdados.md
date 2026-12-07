@@ -1,6 +1,6 @@
 # Pendências: testes herdados que leem o `config/` real
 
-Versão de 07/12/2026, branch `redis`. Registro para a correção **hermética**
+Versão de 06/12/2026 (noite, -03:00), branch `redis`. Registro para a correção **hermética**
 posterior no `v0.6-baseline` (depois da campanha Sysbench). Nenhum teste do
 Sysbench é alterado no `redis`.
 
