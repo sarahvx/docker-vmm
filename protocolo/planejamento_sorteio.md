@@ -1,73 +1,52 @@
-# Planejamento do sorteio das sessões
+# Sorteio da ordem das sessões
 
-## Situação
+## Resultado
 
-**Ainda não sorteado.** Não há sequência, semente confirmada ou registro de
-sorteio. Nenhum sorteio foi executado nesta revisão. A semente `20261206` foi
-proposta, mas aguarda a confirmação final da Sarah.
-
-## Mapeamento A/B aprovado
-
-Conforme a decisão D14:
-
-- A = L-DVMM
-- B = L-QEMU
-
-O resultado será `ABBA` ou `BAAB`. As quatro sementes das sessões oficiais
-serão, respectivamente, `S+1`, `S+2`, `S+3` e `S+4`, em que `S` é a semente
-mestra confirmada e registrada pela Sarah. A proposta atual para `S` é
-`20261206`; não a use até a confirmação final. Não preencher os campos de
-sequência ou SHA por estimativa:
+O sorteio foi feito uma única vez, antes de qualquer dado oficial, e
+registrado no commit `1595086` (06/12/2026).
 
 | Campo | Registro |
 |---|---|
-| Mapeamento A/B confirmado | Sim — D14 |
-| Semente mestra S | Proposta `20261206`; confirmação pendente |
-| Sequência sorteada | Pendente |
-| SHA-256 do JSON | Pendente |
-| Data/hora local do sorteio | Pendente |
-| Sementes das sessões 1–4 | S+1, S+2, S+3, S+4 |
+| Mapeamento A/B (D14) | A = L-DVMM; B = L-QEMU |
+| Semente mestra S (D19) | `20261206` |
+| Sequência sorteada | **ABBA** |
+| Registro | `protocolo/sorteio_sessoes.json` |
+| SHA-256 do registro | `ca6e47359f84f269b27699c52fad4c32e2f6e12e4ead7b5d6a1a425c3fdca125` (sidecar `sorteio_sessoes.json.sha256`) |
+| Versão do Python | `protocolo/sorteio_sessoes.python.txt` (3.14.4) |
 
-O script grava a semente e a sequência A/B, mas não grava o significado de A/B
-nem as quatro sementes das sessões. Este arquivo é o registro complementar
-para esses campos.
+| Sessão | Backend | Semente |
+|---|---|---|
+| 1 | L-DVMM | S+1 = 20261207 |
+| 2 | L-QEMU | S+2 = 20261208 |
+| 3 | L-QEMU | S+3 = 20261209 |
+| 4 | L-DVMM | S+4 = 20261210 |
 
-## Comando a executar uma única vez, após a confirmação
+O script grava a semente e a sequência A/B. O significado de A/B e as
+sementes das sessões são definidos pelo protocolo (D14, D19) e repetidos
+aqui.
 
-Primeiro confirme que `protocolo/sorteio_sessoes.json` ainda não existe.
-Depois que a Sarah confirmar ou substituir a proposta `S=20261206`, use o
-prompt para registrar o valor confirmado:
+## Método
+
+O algoritmo é `random.Random(S).choice(("ABBA", "BAAB"))`, em
+`scripts/sortear_sessoes.py`. A mesma semente na mesma versão do Python
+reproduz a sequência. O script não fixa a versão do Python, e a operação
+`choice` não tem compatibilidade declarada entre versões. Por isso a versão
+usada foi registrada junto com o resultado.
+
+Comando de sorteio (executado uma única vez, com o destino ainda inexistente; a semente foi informada pela opção `--semente`):
 
 ```bash
-test ! -e protocolo/sorteio_sessoes.json || {
-  printf 'ERRO: o registro de sorteio já existe; não sobrescrever.\n' >&2
-  exit 1
-}
-read -r -p "Semente mestra S escolhida pela Sarah: " S
-python3 scripts/sortear_sessoes.py \
-  --semente "$S" \
-  --saida protocolo/sorteio_sessoes.json
+python3 scripts/sortear_sessoes.py --semente 20261206 --saida protocolo/sorteio_sessoes.json
 ```
 
-O comando não foi executado. **Saída esperada, ainda não verificada:** o
-programa imprime o JSON com `versao`, `semente`, `opcoes` e `sequencia`, além
-do caminho salvo e do SHA-256; cria também
-`protocolo/sorteio_sessoes.json.sha256`.
+`--saida` recebe o caminho de um **arquivo**. O script usa
+`Path.write_text` e não protege contra sobrescrita. Por isso o registro
+existente nunca deve ser usado como destino.
 
-`--saida` recebe o caminho de um **arquivo**, não de uma pasta. Sem essa opção,
-o script usa `sequencia_sessoes_<S>.json` no diretório de trabalho atual. O
-código usa `Path.write_text`, portanto sobrescreve um destino existente; não
-há proteção contra sobrescrita. Não execute se o caminho já existir.
-
-O algoritmo é `random.Random(S).choice(("ABBA", "BAAB"))`. A mesma semente e
-versão de Python reproduzem a sequência no ambiente usado, mas o script não
-fixa a versão do Python e não declara compatibilidade da operação `choice`
-entre versões. Registre a versão junto ao resultado.
-
-Depois do sorteio, verifique o sidecar a partir da pasta `protocolo/`:
+## Conferência
 
 ```bash
 (cd protocolo && sha256sum -c sorteio_sessoes.json.sha256)
 ```
 
-**Saída esperada, não verificada:** `sorteio_sessoes.json: OK`.
+Saída esperada: `sorteio_sessoes.json: OK`.

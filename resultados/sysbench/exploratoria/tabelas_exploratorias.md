@@ -1,6 +1,6 @@
 # Tabelas exploratórias da campanha Sysbench — Exploratória (não pré-registrada)
 
-Geradas por `scripts/analise_sysbench_exploratoria.py` no commit `87e1eee` (worktree limpa: True) em 2026-12-07T11:38:41+00:00. Nada aqui substitui a análise primária (`tabelas.md`). Bootstrap percentil, 10000 reamostragens, semente 20261206.
+Geradas por `scripts/analise_sysbench_exploratoria.py` no commit `e3c6cd5` (worktree limpa: True) em 2026-12-07T16:52:08+00:00. Nada aqui substitui a análise primária (`tabelas.md`). Bootstrap percentil, 10000 reamostragens, semente 20261206.
 
 ## E1. EPS agregado: diferença relativa com IC de Bonferroni — Exploratória (não pré-registrada)
 
@@ -175,6 +175,101 @@ Final = média dos últimos 5 s da recuperação de 30 s. Última coluna: baseli
 | S4 | L-DVMM | 4 | 15 | -8,7 | 52,8 | 62,0 [21,8; 131,4] | 77,5 |
 | S4 | L-DVMM | 16 | 15 | -148,2 | -21,9 | -4,1 [-85,7; 108,6] | 13,9 |
 | S4 | L-DVMM | 64 | 15 | -719,2 | -280,4 | -241,2 [-546,2; -121,1] | -216,2 |
+
+## E4b. Degrau entre as metades da campanha: média(S3, S4) − média(S1, S2) — Exploratória (não pré-registrada)
+
+Cada backend tem uma sessão em cada metade (ABBA), então o degrau não entra na diferença entre backends. IC 95% bootstrap reamostrando dentro de cada sessão.
+
+| Métrica | N | Degrau [IC] | Degrau % [IC] |
+|---|---|---|---|
+| eps_agregado | 1 | -1,00 [-4,92; 2,29] | -0,03 [-0,15; 0,07] |
+| eps_agregado | 4 | 247,25 [224,18; 271,51] | 2,14 [1,94; 2,35] |
+| eps_agregado | 16 | 281,75 [263,10; 300,75] | 2,50 [2,33; 2,67] |
+| eps_agregado | 64 | 247,81 [209,23; 280,79] | 2,28 [1,92; 2,59] |
+| cpu_total_media_pct | 1 | 0,06 [0,02; 0,10] | 0,70 [0,26; 1,18] |
+| cpu_total_media_pct | 4 | 0,11 [0,06; 0,16] | 0,31 [0,18; 0,48] |
+| cpu_total_media_pct | 16 | 0,04 [0,01; 0,07] | 0,13 [0,02; 0,22] |
+| cpu_total_media_pct | 64 | 0,07 [0,03; 0,11] | 0,20 [0,08; 0,33] |
+
+## E6b. Carryover: delta de RAM (vs. baseline da rodada) pelo N da rodada anterior — Exploratória (não pré-registrada)
+
+A 1ª rodada de cada sessão não tem anterior.
+
+| Backend | N | N anterior | n | Delta da média (MiB) | Baseline da rodada (MiB) |
+|---|---|---|---|---|---|
+| L-DVMM | 1 | 4 | 10 | -11,5 | 7.052,1 |
+| L-DVMM | 1 | 16 | 7 | 17,6 | 7.160,3 |
+| L-DVMM | 1 | 64 | 12 | 49,1 | 6.891,8 |
+| L-DVMM | 4 | 1 | 10 | -45,8 | 7.154,7 |
+| L-DVMM | 4 | 4 | 1 | -49,9 | 7.299,5 |
+| L-DVMM | 4 | 16 | 13 | -5,8 | 7.074,5 |
+| L-DVMM | 4 | 64 | 6 | 0,5 | 6.835,1 |
+| L-DVMM | 16 | 1 | 10 | -170,7 | 7.039,0 |
+| L-DVMM | 16 | 4 | 7 | -160,4 | 7.073,6 |
+| L-DVMM | 16 | 16 | 2 | -158,6 | 7.095,6 |
+| L-DVMM | 16 | 64 | 11 | -71,2 | 7.020,4 |
+| L-DVMM | 64 | 1 | 9 | -722,2 | 7.147,7 |
+| L-DVMM | 64 | 4 | 12 | -720,4 | 7.177,0 |
+| L-DVMM | 64 | 16 | 7 | -693,9 | 6.994,1 |
+| L-DVMM | 64 | 64 | 1 | -599,2 | 7.119,6 |
+| L-QEMU | 1 | 4 | 5 | -10,9 | 6.884,1 |
+| L-QEMU | 1 | 16 | 12 | -7,7 | 6.849,5 |
+| L-QEMU | 1 | 64 | 12 | -2,5 | 6.855,4 |
+| L-QEMU | 4 | 1 | 12 | -18,9 | 6.956,8 |
+| L-QEMU | 4 | 4 | 3 | -12,4 | 6.835,3 |
+| L-QEMU | 4 | 16 | 7 | -3,2 | 6.865,2 |
+| L-QEMU | 4 | 64 | 8 | 0,1 | 6.837,6 |
+| L-QEMU | 16 | 1 | 11 | -17,7 | 6.848,9 |
+| L-QEMU | 16 | 4 | 7 | -20,2 | 6.908,4 |
+| L-QEMU | 16 | 16 | 4 | -16,2 | 6.876,5 |
+| L-QEMU | 16 | 64 | 8 | -6,0 | 6.840,4 |
+| L-QEMU | 64 | 1 | 7 | -47,8 | 6.885,2 |
+| L-QEMU | 64 | 4 | 14 | -94,1 | 6.919,3 |
+| L-QEMU | 64 | 16 | 7 | -42,3 | 6.892,1 |
+| L-QEMU | 64 | 64 | 1 | -16,3 | 6.798,5 |
+
+## E6c. RAM com o baseline de SESSÃO (60 s) — L-DVMM − L-QEMU — Exploratória (não pré-registrada)
+
+Holm sobre os 4 N de cada métrica. Sem diferença relativa (referência perto de zero).
+
+| Métrica | N | L-DVMM | L-QEMU | Diferença [IC 95%] | Welch p (Holm) |
+|---|---|---|---|---|---|
+| ram_disp_media_delta_sessao_mib | 1 | -827,2 | -1.046,8 | 219,6 [118,5; 310,5] | <0,001 |
+| ram_disp_media_delta_sessao_mib | 4 | -838,8 | -1.051,1 | 212,3 [125,6; 283,1] | <0,001 |
+| ram_disp_media_delta_sessao_mib | 16 | -967,2 | -1.083,9 | 116,6 [69,4; 164,4] | <0,001 |
+| ram_disp_media_delta_sessao_mib | 64 | -1.448,0 | -1.094,3 | -353,7 [-414,1; -285,9] | <0,001 |
+| ram_disp_min_delta_sessao_mib | 1 | -816,7 | -1.032,4 | 215,7 [114,3; 309,7] | <0,001 |
+| ram_disp_min_delta_sessao_mib | 4 | -823,8 | -1.035,0 | 211,2 [120,4; 282,0] | <0,001 |
+| ram_disp_min_delta_sessao_mib | 16 | -954,8 | -1.067,6 | 112,8 [66,3; 159,9] | <0,001 |
+| ram_disp_min_delta_sessao_mib | 64 | -1.446,1 | -1.084,6 | -361,4 [-426,1; -292,9] | <0,001 |
+
+## E6d. RAM: mudança de N = 1 para N = 64 dentro de cada backend (MiB) — Exploratória (não pré-registrada)
+
+IC 95% bootstrap (reamostra rodadas em cada N).
+
+| Medida | Backend | N = 1 | N = 64 | Mudança [IC 95%] |
+|---|---|---|---|---|
+| RAM disponível mínima absoluta (primária) | L-DVMM | 7.037,2 | 6.407,9 | -629,3 [-741,3; -516,7] |
+| RAM disponível mínima absoluta (primária) | L-QEMU | 6.877,2 | 6.825,1 | -52,2 [-142,7; 14,9] |
+| Delta da média vs. baseline da rodada (primária) | L-DVMM | 18,1 | -719,4 | -737,5 [-769,7; -708,0] |
+| Delta da média vs. baseline da rodada (primária) | L-QEMU | -6,9 | -94,8 | -87,9 [-167,6; -32,9] |
+| Delta da média vs. baseline de sessão | L-DVMM | -827,2 | -1.448,0 | -620,8 [-709,4; -537,4] |
+| Delta da média vs. baseline de sessão | L-QEMU | -1.046,8 | -1.094,3 | -47,5 [-134,2; 17,5] |
+| Delta da mínima vs. mínima do baseline de sessão | L-DVMM | -816,7 | -1.446,1 | -629,3 [-723,3; -542,8] |
+| Delta da mínima vs. mínima do baseline de sessão | L-QEMU | -1.032,4 | -1.084,6 | -52,2 [-136,4; 13,9] |
+
+## E8. RQ4: variação do EPS agregado a partir de N = 4 — Exploratória (não pré-registrada)
+
+Razão de médias com IC 95% bootstrap (reamostra rodadas em cada N). A razão e a eficiência em relação ao N = 1 são primárias (`rq4_tendencia_N.csv`).
+
+| Backend | De N | Para N | Razão [IC] | Variação % [IC] |
+|---|---|---|---|---|
+| L-DVMM | 4 | 16 | 0,9785 [0,9731; 0,9841] | -2,15 [-2,69; -1,59] |
+| L-QEMU | 4 | 16 | 0,9768 [0,9704; 0,9833] | -2,32 [-2,96; -1,67] |
+| L-DVMM − L-QEMU (p.p.) | 4 | 16 | — | 0,18 [-0,67; 1,01] |
+| L-DVMM | 4 | 64 | 0,9421 [0,9369; 0,9474] | -5,79 [-6,31; -5,26] |
+| L-QEMU | 4 | 64 | 0,9410 [0,9345; 0,9473] | -5,90 [-6,55; -5,27] |
+| L-DVMM − L-QEMU (p.p.) | 4 | 64 | — | 0,11 [-0,69; 0,94] |
 
 ## E7. Modelo misto — Exploratória (não pré-registrada)
 

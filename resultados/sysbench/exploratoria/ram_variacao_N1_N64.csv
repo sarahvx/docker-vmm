@@ -1,0 +1,9 @@
+metrica,descricao,backend,de_N,para_N,media_de,media_para,mudanca_mib,ic_inf,ic_sup
+ram_disp_min_mib,RAM disponível mínima absoluta (primária),L-DVMM,1,64,7037.228125,6407.909766,-629.318359,-741.328177,-516.662334
+ram_disp_min_mib,RAM disponível mínima absoluta (primária),L-QEMU,1,64,6877.240234,6825.056771,-52.183464,-142.693805,14.910710
+ram_disp_media_delta_mib,Delta da média vs. baseline da rodada (primária),L-DVMM,1,64,18.098891,-719.421153,-737.520044,-769.724623,-707.977313
+ram_disp_media_delta_mib,Delta da média vs. baseline da rodada (primária),L-QEMU,1,64,-6.865731,-94.758772,-87.893042,-167.603337,-32.944871
+ram_disp_media_delta_sessao_mib,Delta da média vs. baseline de sessão,L-DVMM,1,64,-827.218249,-1448.021289,-620.803040,-709.369880,-537.419796
+ram_disp_media_delta_sessao_mib,Delta da média vs. baseline de sessão,L-QEMU,1,64,-1046.831523,-1094.283579,-47.452055,-134.153947,17.512163
+ram_disp_min_delta_sessao_mib,Delta da mínima vs. mínima do baseline de sessão,L-DVMM,1,64,-816.738672,-1446.057031,-629.318359,-723.329473,-542.836133
+ram_disp_min_delta_sessao_mib,Delta da mínima vs. mínima do baseline de sessão,L-QEMU,1,64,-1032.423828,-1084.607292,-52.183464,-136.353698,13.896540
