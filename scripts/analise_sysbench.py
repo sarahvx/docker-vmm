@@ -532,20 +532,27 @@ CORES = {"L-DVMM": "#257de0", "L-QEMU": "#f47230"}   # paleta validada (2 cores)
 MARCADORES = {"L-DVMM": "o", "L-QEMU": "s"}
 
 
-def figuras(saida, resumo_, rq4):
+def figuras(saida, resumo_, rq4, comp):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     matplotlib.rcParams["svg.hashsalt"] = "analise_sysbench"   # SVG reprodutível
 
-    def grafico(nome, titulo, rotulo_y, series):
+    def grafico(nome, titulo, rotulo_y, series, referencia_zero=False,
+                nota="Barras: IC 95% bootstrap da média (30 rodadas por ponto)"):
         fig, ax = plt.subplots(figsize=(6.4, 4.2), dpi=150)
+        finais = sorted(series, key=lambda s: s[2][-1])
         for backend, xs, ys, infs, sups in series:
             erro = [[y - i for y, i in zip(ys, infs)], [s - y for y, s in zip(ys, sups)]]
             ax.errorbar(xs, ys, yerr=erro, color=CORES[backend], marker=MARCADORES[backend],
                         markersize=6, linewidth=2, capsize=4, label=backend)
-            ax.annotate(backend, (xs[-1], ys[-1]), xytext=(8, 0),
+            # rótulo direto no último ponto; o de maior valor sobe, o outro desce
+            desvio = 0 if len(series) == 1 else (8 if finais[-1][0] == backend else -8)
+            ax.annotate(backend, (xs[-1], ys[-1]), xytext=(10, desvio),
                         textcoords="offset points", va="center", fontsize=9, color="#333333")
+        ax.margins(y=0.12)                                 # folga para os rótulos
+        if referencia_zero:
+            ax.axhline(0, color="#888888", linewidth=1)
         ax.set_xscale("log", base=2)
         ax.set_xticks(xs)
         ax.set_xticklabels([str(x) for x in xs])
@@ -557,9 +564,9 @@ def figuras(saida, resumo_, rq4):
         ax.set_axisbelow(True)
         for lado in ("top", "right"):
             ax.spines[lado].set_visible(False)
-        ax.legend(frameon=False, fontsize=9)
-        fig.text(0.01, 0.01, "Barras: IC 95% bootstrap da média (30 rodadas por ponto)",
-                 fontsize=7, color="#555555")
+        if len(series) > 1:
+            ax.legend(frameon=False, fontsize=9)
+        fig.text(0.01, 0.01, nota, fontsize=7, color="#555555")
         fig.tight_layout(rect=(0, 0.03, 1, 1))
         for ext in ("png", "svg"):
             fig.savefig(Path(saida) / f"{nome}.{ext}", metadata=None if ext == "png" else
@@ -592,6 +599,16 @@ def figuras(saida, resumo_, rq4):
                                [x["eficiencia_ic_sup"] for x in r]))
     arquivos += grafico("fig_eficiencia_worker", "Eficiência por worker relativa ao N=1",
                         "EPS por worker / EPS agregado em N=1", series_efi)
+    dif = sorted((c for c in comp if c["metrica"] == "eps_agregado"
+                  and c["dif_rel_pct"] is not None), key=lambda c: c["N"])
+    if dif:
+        arquivos += grafico(
+            "fig_diferenca_eps", "EPS agregado: diferença relativa L-DVMM − L-QEMU",
+            "Diferença relativa a L-QEMU (%)",
+            [("L-DVMM", [c["N"] for c in dif], [c["dif_rel_pct"] for c in dif],
+              [c["rel_ic_inf"] for c in dif], [c["rel_ic_sup"] for c in dif])],
+            referencia_zero=True,
+            nota="Barras: IC 95% bootstrap da diferença relativa (30 + 30 rodadas por ponto)")
     arquivos += grafico("fig_cpu_host", "CPU total do host na janela de carga",
                         "CPU total média (%)", series_resumo("cpu_total_media_pct"))
     arquivos += grafico("fig_ram_host", "RAM disponível mínima na janela de carga",
@@ -650,7 +667,7 @@ def analisar(raiz_dados, saida, gerar_figuras=True):
     escrever_csv(saida / "skew.csv", skew)
     escrever_csv(saida / "cpu_logica.csv", tabela_cpu_logica(linhas))
     escrever_markdown(saida / "tabelas.md", meta, cont, resumo_, comp, rq4, sess_dif, skew)
-    meta["figuras"] = figuras(saida, resumo_, rq4) if gerar_figuras else []
+    meta["figuras"] = figuras(saida, resumo_, rq4, comp) if gerar_figuras else []
     meta["rodadas"] = len(linhas)
     meta["rodadas_validas"] = sum(l["valida"] for l in linhas)
     (saida / "metadados.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False)

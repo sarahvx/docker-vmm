@@ -174,7 +174,8 @@ class TesteFimAFim(unittest.TestCase):
             for nome in ("tabelas.md", "metadados.json", "skew.csv", "sessoes.csv",
                          "sessoes_diferencas.csv", "cpu_logica.csv",
                          "fig_eps_agregado.png", "fig_eps_agregado.svg",
-                         "fig_eficiencia_worker.png", "fig_cpu_host.svg", "fig_ram_host.png"):
+                         "fig_eficiencia_worker.png", "fig_cpu_host.svg", "fig_ram_host.png",
+                         "fig_diferenca_eps.png", "fig_diferenca_eps.svg"):
                 self.assertTrue((saida / nome).exists(), nome)
             self.assertEqual(json.loads((saida / "metadados.json").read_text())
                              ["semente_bootstrap"], analise.SEMENTE_BOOTSTRAP)
