@@ -9,7 +9,7 @@ from unittest.mock import patch
 from scripts import redis_capacidade as cap
 
 
-def gravar_sessao(raiz, nome, backend, rodadas):
+def gravar_sessao(raiz, nome, backend, rodadas, aquecimento=True, livre_aquecimento=None):
     pasta = Path(raiz) / nome
     pasta.mkdir()
     (pasta / "configuracao_sessao.json").write_text(json.dumps({"backend_declarado": backend}))
@@ -19,6 +19,11 @@ def gravar_sessao(raiz, nome, backend, rodadas):
         resumo = {"n": n, "valida": valida, "duracao_rodada_s": duracao,
                   "memoria_vm_pos_preparo": {"memtotal_kib": 1000, "memavailable_kib": livre},
                   "janela_vm": {"dispersao_inicio_ms": 10 * n, "dispersao_fim_ms": 5}}
+        if aquecimento:
+            # Leitura no meio do aquecimento (rodada 8); por padrão igual à do pós-preparo.
+            resumo["memoria_vm_aquecimento"] = {
+                "memtotal_kib": 1000,
+                "memavailable_kib": livre if livre_aquecimento is None else livre_aquecimento(n)}
         if valida:
             resumo["metricas"] = {"throughput": {"get_s_redis_agregado": 1000.0 * n}}
         else:
@@ -43,6 +48,19 @@ class TestCapacidade(unittest.TestCase):
             self.assertFalse(por[("L-QEMU", 32)]["aprovado"])   # 1/2 válida
             self.assertIn("alinhadas", por[("L-QEMU", 32)]["motivos"][0])
             self.assertEqual(cap.n_maximo(tabela), 8)
+
+            # Aquecimento mais cheio que o pós-preparo: é ele que reprova (N=8 com 15 %).
+            outra = gravar_sessao(raiz, "c", "L-DVMM", [(8, True, 180, 600), (8, True, 180, 600)],
+                                  livre_aquecimento=lambda n: 150)
+            linha, = cap.resumir(cap.ler_rodadas([outra]))
+            self.assertAlmostEqual(linha["memoria_vm_livre_min"], 0.15)
+            self.assertAlmostEqual(linha["memoria_vm_aquecimento_min"], 0.15)
+            self.assertFalse(linha["aprovado"])
+            # Sem a leitura do aquecimento (fail-closed): não aprovado.
+            sem = gravar_sessao(raiz, "d", "L-DVMM", [(8, True, 180, 600), (8, True, 180, 600)],
+                                aquecimento=False)
+            linha, = cap.resumir(cap.ler_rodadas([sem]))
+            self.assertFalse(linha["aprovado"])
             a, b = cap.ajustar_duracao(tabela)
             self.assertAlmostEqual(a + b * 1, 150, delta=5)
             a, b = cap.ajustar_duracao(tabela, "L-DVMM")

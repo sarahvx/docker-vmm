@@ -371,6 +371,22 @@ print(gate, outras)
 PY
 }
 
+conferir_reboot_depois_da_tentativa_bloqueada() {
+  # D18 na nova tentativa (DR6): o boot atual tem de ser POSTERIOR ao lançamento bloqueado.
+  local boot bloqueada
+  boot="$(date -d "$(uptime -s)" +%s 2>/dev/null)" || boot=""
+  bloqueada="$(stat -c %Y "$1" 2>/dev/null)" || bloqueada=""
+  if [[ ! "$boot" =~ ^[0-9]+$ || ! "$bloqueada" =~ ^[0-9]+$ ]]; then
+    pare "não consegui conferir o reboot depois da tentativa bloqueada (uptime -s / $1)"
+    return 1
+  fi
+  if ((boot <= bloqueada)); then
+    pare "sem reboot depois da tentativa bloqueada pelo gate (boot $(date -d "@$boot" '+%d/%m %H:%M'), tentativa $(date -d "@$bloqueada" '+%d/%m %H:%M')): faça o reboot (D18) e rode de novo"
+    return 1
+  fi
+  nota "reboot conferido depois da tentativa bloqueada (boot $(date -d "@$boot" '+%d/%m/%Y %H:%M %z'))"
+}
+
 ultima_posicao_do_backend() {
   local i ultima=0
   for i in 1 2 3 4; do [[ "$(backend_sessao "$i")" == "$1" ]] && ultima="$i"; done
@@ -422,6 +438,8 @@ preparar_modo() {
           return 1
         fi
         nota "sessão Redis $K: 2ª tentativa depois de 1 reprovação do gate do baseline de sessão (DR6)"
+        RETENTATIVA_GATE=1
+        LANCAMENTO_BLOQUEADO="$(compgen -G "$LOGS/redis-sessao-${K}_*_lancamento.txt" | sort | tail -n 1)"
       fi
       ROTULO="redis-sessao-$K"; SESSAO_ID="redis-sessao-$K"; REPETICOES=15; SEMENTE=$((R + K))
       ORIGEM="protocolo/sorteio_sessoes_redis.json SHA256=$SHA_SORTEIO"
@@ -501,6 +519,16 @@ principal() {
   confirmar "Carregador ligado, tampa ABERTA, Resource Saver INATIVO e print salvo em $LOGS/prints?" \
     || { pare "condições manuais não confirmadas"; return 1; }
   nota "$SESSAO_ID ($ORDEM, posição $K): $BACKEND, níveis ${NIVEIS[*]}, $REPETICOES blocos, semente $SEMENTE"
+  if [[ "${RETENTATIVA_GATE:-0}" == 1 ]]; then
+    # Nova tentativa depois do gate: checklist COMPLETO como numa sessão nova (abaixo:
+    # checklist, imagens, captura, 300 s, preflight), mais reboot conferido e mitigação
+    # de tela obrigatória.
+    conferir_reboot_depois_da_tentativa_bloqueada "$LANCAMENTO_BLOQUEADO" || return 1
+    if [[ ! -f "$LOGS/mitigacao_tela.txt" ]]; then
+      pare "a nova tentativa depois do gate exige a mitigação de tela (crie $LOGS/mitigacao_tela.txt depois de aplicá-la)"
+      return 1
+    fi
+  fi
 
   checklist || return 1
   imagens_redis || return 1

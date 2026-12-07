@@ -89,8 +89,12 @@ class RedisClienteTest(unittest.TestCase):
             self.assertEqual((self.resultados / f"{fase}.log").read_bytes(), b"log bruto\n")
         self.assertEqual(
             {p.name for p in self.sinais.iterdir()},
-            {"pronto.json", "aquecimento-estado.json", "medicao-estado.json"},
+            {"pronto.json", "aquecimento-iniciado.json", "aquecimento-estado.json",
+             "medicao-iniciado.json", "medicao-estado.json"},
         )
+        # O driver lê a VM no meio do aquecimento só depois deste sinal de cada cliente.
+        iniciado = self.ler("aquecimento-iniciado.json", self.sinais)
+        self.assertEqual((iniciado["codigo"], iniciado["alvo_monotonic_ns"]), (0, self.alvo))
 
     def test_sinaliza_ping_sem_pong_mesmo_quando_redis_cli_retorna_zero(self):
         sondagem = subprocess.CompletedProcess(["redis-cli"], 0, "NOAUTH Authentication required.")

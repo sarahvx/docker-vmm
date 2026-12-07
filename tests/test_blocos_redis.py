@@ -28,6 +28,8 @@ SIMPLES = {
     "systemctl": "#!/bin/sh\necho inactive\n",
     "lsmod": "#!/bin/sh\nexit 0\n",
     "sleep": "#!/bin/sh\nexit 0\n",
+    "uptime": ('#!/bin/sh\nif [ -n "$FAKE_BOOT_ANTIGO" ]; then echo "2000-01-01 00:00:00"; '
+               'else date -d "+5 seconds" "+%Y-%m-%d %H:%M:%S"; fi\n'),
     "sudo": "#!/bin/sh\necho 'sudo não deveria ser chamado' >&2\nexit 99\n",
     "cat": '#!/bin/sh\ncase "$*" in *power_supply*) echo 1; exit 0;; esac\nexec /bin/cat "$@"\n',
 }
@@ -101,7 +103,7 @@ class TestBlocosRedis(unittest.TestCase):
             arquivo.chmod(0o755)
         ambiente = {k: v for k, v in os.environ.items()
                     if k not in ("QEMU", "FAKE_N_INVALIDO", "FAKE_KIB_POR_PAR", "FAKE_FREIO_N",
-                                 "FAKE_SEM_PICO_N")}
+                                 "FAKE_SEM_PICO_N", "FAKE_BOOT_ANTIGO")}
         ambiente.update(HOME=str(home), PATH=f"{binarios}:{os.environ['PATH']}",
                         REPO_FAKE=str(repo), DVMM_STUB_ESTADO=str(raiz / "docker_estado.json"),
                         FAKE_DURA="0")
@@ -173,8 +175,17 @@ class TestBlocosRedis(unittest.TestCase):
             self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
             saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_GATE="1")
             self.assertIn("REPROVOU (1ª vez)", saida, saida[-2000:])
+            # Sem reboot depois da tentativa bloqueada: PARE antes de lançar.
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_GATE="1",
+                               FAKE_BOOT_ANTIGO="1")
+            self.assertIn("sem reboot depois da tentativa bloqueada", saida, saida[-2000:])
+            self.assertNotIn("Lançar redis-sessao-1", saida)
             saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_GATE="1")
             self.assertIn("2ª tentativa depois de 1 reprovação do gate", saida, saida[-2000:])
+            # Checklist completo na nova tentativa: reboot conferido, 300 s e preflight.
+            self.assertIn("reboot conferido depois da tentativa bloqueada", saida)
+            self.assertIn("Espera de assentamento de 300 s", saida)
+            self.assertIn("Resultado: PASS", saida)
             self.assertIn("REPROVOU de novo: PARE", saida)
             saida = self.rodar(home, ambiente, "bloco_RD.sh", "1")
             self.assertIn("reprovou 2 vezes seguidas", saida, saida[-2000:])
@@ -206,10 +217,10 @@ class TestBlocosRedis(unittest.TestCase):
     def test_freio_de_memoria_para_a_escalada_do_piloto(self):
         with tempfile.TemporaryDirectory() as temporario:
             home, _, ambiente = self.preparar(Path(temporario))
-            # Pico do host (host.csv na carga), 2,5 p.p. por par: N=16 deixa 60 % livre;
+            # VM no meio do aquecimento, 2,5 p.p. por par: N=16 deixa 60 % livre;
             # N=32 ficaria em 20 % (< 25 %).
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_KIB_POR_PAR="100000")
-            self.assertIn("host livre no pico projetado para N=32: 20%", saida, saida[-2000:])
+            self.assertIn("VM livre no pico (aquecimento) projetada para N=32: 20%", saida, saida[-2000:])
             self.assertIn("FREIO DE MEMÓRIA (projeção) impede o N=32", saida)
             self.assertIn("N máximo aprovado em todos os backends: 16", saida)
             self.assertNotIn("Piloto N=32", saida)
@@ -224,11 +235,14 @@ class TestBlocosRedis(unittest.TestCase):
             self.assertIn("BLOCO RP CONCLUÍDO", saida)
 
         with tempfile.TemporaryDirectory() as temporario:
-            # Sem o pico do host (host.csv na carga) não há projeção: não sobe de nível.
+            # Sem a leitura da VM no meio do aquecimento (fail-closed): N=4 NÃO é aprovado
+            # e a escalada para.
             home, _, ambiente = self.preparar(Path(temporario))
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_SEM_PICO_N="4")
-            self.assertIn("N=4: sem o pico de memória do host", saida, saida[-2000:])
-            self.assertIn("FREIO DE MEMÓRIA (projeção) impede o N=8", saida)
+            self.assertIn("N=4: sem a leitura da VM no meio do aquecimento em alguma rodada: "
+                          "nível NÃO aprovado", saida, saida[-2000:])
+            self.assertIn("N=4 reprovado no piloto", saida)
+            self.assertIn("N máximo aprovado em todos os backends: 2", saida)
             self.assertNotIn("Piloto N=8 ", saida)
             self.assertIn("BLOCO RP CONCLUÍDO", saida)
 

@@ -123,6 +123,12 @@ def executar_fase(servidor, fase, duracao, alvo, sinais, resultados, hdr_suporta
         estado["inicio_monotonic_ns"] = time.monotonic_ns()
         try:
             processo = subprocess.Popen(comando, stdout=log, stderr=subprocess.STDOUT)
+            # Sinal para o driver: o memtier desta fase já está rodando (o driver lê a
+            # memória da VM no meio do aquecimento só depois que todos publicarem).
+            publicar(sinais, resultados, f"{fase}-iniciado.json", {
+                "codigo": 0, "fase": fase, "alvo_monotonic_ns": alvo,
+                "inicio_monotonic_ns": estado["inicio_monotonic_ns"],
+            })
             codigo = processo.wait(timeout=duracao + 30)
             estado["codigo_memtier"] = codigo
             if codigo:

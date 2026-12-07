@@ -28,7 +28,9 @@ for b in range(1, reps + 1):
         (r / "resultado_rodada.json").write_text(json.dumps({
             "n": n, "valida": valida, "duracao_rodada_s": 135 + 5 * n,
             "memoria_vm_pos_preparo": {"memtotal_kib": 4000000, "memavailable_kib": 4000000 - kib_por_par * n},
-            "memoria_host_carga": None if n >= sem_pico else {"memtotal_kib": 4000000,
+            "memoria_vm_aquecimento": None if n >= sem_pico else {
+                "memtotal_kib": 4000000, "memavailable_kib": 4000000 - kib_por_par * n},
+            "memoria_host_carga": {"memtotal_kib": 4000000,
                                    "memavailable_min_kib_carga": 4000000 - kib_por_par * n,
                                    "livre_min_pct_carga": 100 * (4000000 - kib_por_par * n) / 4000000},
             "janela_vm": {"dispersao_inicio_ms": n, "dispersao_fim_ms": 1},

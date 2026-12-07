@@ -71,7 +71,8 @@ COLUNAS = (
     "cpu_total_media_pct_carga", "cpu_total_media_pct_baseline",
     "ram_disponivel_min_kib_carga", "host_memtotal_kib", "host_livre_min_pct_carga",
     "pswpin_delta_carga", "pswpout_delta_carga",
-    "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_entre_fases",
+    "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_aquecimento",
+    "vm_memavailable_kib_entre_fases",
     "vm_memavailable_kib_depois_medicao", "duracao_rodada_s", "interrupcao",
 )
 
@@ -360,6 +361,20 @@ class Sessao:
                         resumo["memtotal_diferenca_docker_info"] = conferir_memtotal_vm(
                             leitura, (rodada.configuracao.get("vm") or {}).get("ram_bytes"))
 
+            def frear_aquecimento(aquecendo, fim_previsto):
+                # Pico: memtier do aquecimento ativos. Fail-closed: sem confirmação de
+                # todos os clientes, ou leitura terminada depois do fim previsto do
+                # aquecimento, a leitura não vale e o freio age.
+                if not aquecendo:
+                    leitura = {"erro": "nem todos os clientes confirmaram o aquecimento a tempo"}
+                else:
+                    leitura = memoria_vm(rodada)
+                    if time.monotonic() > fim_previsto:
+                        leitura["memavailable_kib_atrasada"] = leitura.pop("memavailable_kib", None)
+                        leitura["erro"] = "leitura terminou depois do fim previsto do aquecimento"
+                resumo["memoria_vm_aquecimento"] = leitura
+                conferir_memoria_vm(leitura, "no meio do aquecimento (memtier do aquecimento ativos)")
+
             def frear_entre_fases():
                 resumo["memoria_vm_entre_fases"] = memoria_vm(rodada)
                 conferir_memoria_vm(resumo["memoria_vm_entre_fases"],
@@ -367,6 +382,7 @@ class Sessao:
 
             rodada.ao_iniciar_servidor = frear
             rodada.ao_entre_fases = frear_entre_fases
+            rodada.ao_aquecimento = frear_aquecimento
             rodada.preparar()
             # A pré-carga (10 000 chaves por servidor) já aconteceu aqui.
             resumo["memoria_vm_pos_preparo"] = memoria_vm(rodada)
@@ -474,6 +490,8 @@ def linha_csv(resumo):
         "pswpout_delta_carga": _valor(host, "carga", "pswpout_delta_paginas"),
         "vm_memtotal_kib": memoria.get("memtotal_kib"),
         "vm_memavailable_kib_pos_preparo": memoria.get("memavailable_kib"),
+        "vm_memavailable_kib_aquecimento": (resumo.get("memoria_vm_aquecimento") or {}).get(
+            "memavailable_kib"),
         "vm_memavailable_kib_entre_fases": (resumo.get("memoria_vm_entre_fases") or {}).get(
             "memavailable_kib"),
         "vm_memavailable_kib_depois_medicao": (resumo.get("memoria_vm_depois_medicao") or {}).get(

@@ -93,6 +93,8 @@ class DockerSimulado:
                 stdout = str(self.alvos[parametros[-2]])
             elif redis.CONSULTAR_ESTADOS in parametros:
                 caminhos = parametros[parametros.index(redis.CONSULTAR_ESTADOS) + 1:]
+                if self.problema == "sem_aquecimento" and caminhos[0].endswith("aquecimento-iniciado.json"):
+                    return subprocess.CompletedProcess(args, 0, "", "")
                 estados = [{"codigo": 0} for _ in caminhos]
                 if self.problema == "aquecimento" and caminhos[0].endswith("aquecimento-estado.json"):
                     estados[-1] = {"codigo": 1, "erro": "falha de aquecimento simulada"}

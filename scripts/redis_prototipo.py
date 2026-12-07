@@ -59,6 +59,11 @@ MIN_SOBREPOSICAO_MS = 59_000
 # em voo no fim da medição (o Redis respondeu, o memtier não contou).
 GET_EM_VOO_MAX = 16
 LIMITE_OSCILACAO_RELOGIO_MS = 50
+# Rodada 8: leitura da memória da VM no MEIO do aquecimento (alvo + 5 s), com os N
+# memtier do aquecimento ativos; só vale se todos os clientes publicarem que começaram
+# até alvo + 8 s (o aquecimento acaba em alvo + 10 s). Fora da janela de medição.
+LEITURA_AQUECIMENTO_S = 5
+PRAZO_CONFIRMAR_AQUECIMENTO_S = 8
 # Prazo operacional (não é critério de validade) para os clientes publicarem
 # estados e encerrarem. Cresce com N porque as chamadas Docker são sequenciais.
 PRAZO_CLIENTES_BASE_S = 25
@@ -229,6 +234,7 @@ class RodadaRedis:
         # entre as fases (clientes ativos, antes de liberar a medição).
         self.ao_iniciar_servidor = None
         self.ao_entre_fases = None
+        self.ao_aquecimento = None
         self.carga_iniciada = False
         self.falhas_instrumentacao = []
         self.referencias = {"redis": imagem_redis, "memtier": imagem_cliente}
@@ -436,11 +442,38 @@ class RodadaRedis:
             (self.pasta_par(par) / f"redis-{destino}.txt").write_text(info, encoding="utf-8")
             contadores_redis(info)
 
+    def clientes_aquecendo(self, prazo):
+        """True só se todos os clientes publicaram '<aquecimento>-iniciado.json' até o prazo."""
+        caminhos = [f"/dados/par-{par.numero}/aquecimento-iniciado.json" for par in self.pares]
+        while True:
+            resposta = docker("container", "exec", self.pares[0].cliente, "python3", "-B",
+                              "-c", CONSULTAR_ESTADOS, *caminhos, limite=5, verificar=False)
+            if resposta.returncode == 0 and resposta.stdout.strip():
+                try:
+                    estados = json.loads(resposta.stdout)
+                except ValueError:
+                    return False
+                return all(e.get("codigo") == 0 for e in estados)
+            if time.monotonic() >= prazo:
+                return False
+            time.sleep(0.15)
+
     def executar_fases(self):
         self.registrar_contadores("antes-aquecimento")
         self.liberar("aquecimento")
-        # Nenhum polling Docker durante os 10 s planejados de carga.
-        time.sleep(ANTECEDENCIA_S + FASES["aquecimento"])
+        liberado = time.monotonic()
+        fim_aquecimento = liberado + ANTECEDENCIA_S + FASES["aquecimento"]
+        if self.ao_aquecimento:
+            # Leitura da VM no meio do aquecimento (pico com os memtier ativos). Fora da
+            # janela de medição; durante o aquecimento só há estas consultas.
+            time.sleep(ANTECEDENCIA_S + LEITURA_AQUECIMENTO_S)
+            aquecendo = self.clientes_aquecendo(
+                liberado + ANTECEDENCIA_S + PRAZO_CONFIRMAR_AQUECIMENTO_S)
+            self.evento("aquecimento_confirmado" if aquecendo else "aquecimento_nao_confirmado")
+            self.ao_aquecimento(aquecendo, fim_aquecimento)
+        restante = fim_aquecimento - time.monotonic()
+        if restante > 0:
+            time.sleep(restante)
         self.esperar_arquivos("aquecimento-estado.json")
         self.evento("fim_aquecimento_observado")
         self.registrar_contadores("entre-fases")

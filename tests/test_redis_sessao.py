@@ -293,8 +293,8 @@ class TestSessaoRedis(unittest.TestCase):
 
         def meminfo_vm():
             leituras.append(1)
-            # 1ª: criação; 2ª: depois de criar; 3ª: entre as fases (VM cheia).
-            livre = 400000 if len(leituras) == 3 else 3000000
+            # 1ª: criação; 2ª: depois de criar; 3ª: aquecimento; 4ª: entre as fases (VM cheia).
+            livre = 400000 if len(leituras) == 4 else 3000000
             return f"MemTotal: 4058000 kB\nMemAvailable: {livre} kB\n"
 
         with patch("sys.stdout"):
@@ -304,6 +304,70 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
         self.assertIn("entre as fases", linhas[0]["motivo"])
         self.assertNotIn("janela_carga_inicio", dados["_eventos"])
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_leitura_no_meio_do_aquecimento_freia_e_vai_ao_csv(self):
+        leituras = []
+
+        def meminfo_vm():
+            leituras.append(1)
+            # 3ª leitura: no meio do aquecimento, com os memtier do aquecimento ativos.
+            livre = 2000000 if len(leituras) == 3 else 3000000
+            return f"MemTotal: 4058000 kB\nMemAvailable: {livre} kB\n"
+
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao(meminfo_vm=meminfo_vm))
+        self.assertEqual(codigo, 0)
+        self.assertEqual(int(linhas[0]["vm_memavailable_kib_aquecimento"]), 2000000)
+        self.assertEqual(int(linhas[0]["vm_memavailable_kib_entre_fases"]), 3000000)
+        # Ordem: libera o aquecimento → confirma que todos começaram → lê a VM → libera a medição.
+        chamadas = fake.chamadas
+        liberar = [i for i, c in enumerate(chamadas) if prototipo.PUBLICAR_LIBERACAO in c]
+        confirmar = [i for i, c in enumerate(chamadas) if prototipo.CONSULTAR_ESTADOS in c
+                     and str(c[-1]).endswith("aquecimento-iniciado.json")]
+        meminfo = [i for i, c in enumerate(chamadas) if "/proc/meminfo" in c]
+        self.assertTrue(liberar[0] < confirmar[0] < meminfo[2] < liberar[1])
+        self.assertIn("aquecimento", chamadas[liberar[0]])
+        self.assertIn("medicao", chamadas[liberar[1]])
+
+        leituras.clear()
+
+        def vm_cheia_no_aquecimento():
+            leituras.append(1)
+            livre = 400000 if len(leituras) == 3 else 3000000
+            return f"MemTotal: 4058000 kB\nMemAvailable: {livre} kB\n"
+
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao(meminfo_vm=vm_cheia_no_aquecimento))
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
+        self.assertIn("no meio do aquecimento", linhas[0]["motivo"])
+        self.assertFalse(any("medicao" in c for c in fake.chamadas
+                             if prototipo.PUBLICAR_LIBERACAO in c))   # medição não liberada
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_aquecimento_nao_confirmado_aciona_o_freio(self):
+        with patch("sys.stdout"), patch.object(prototipo, "PRAZO_CONFIRMAR_AQUECIMENTO_S", -3):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao("sem_aquecimento"))
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
+        self.assertIn("nem todos os clientes confirmaram o aquecimento", linhas[0]["motivo"])
+        self.assertEqual(sum("/proc/meminfo" in c for c in fake.chamadas), 2)  # não leu a VM
+        self.assertFalse(any("medicao" in c for c in fake.chamadas
+                             if prototipo.PUBLICAR_LIBERACAO in c))
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_leitura_atrasada_do_aquecimento_nao_vale(self):
+        with patch("sys.stdout"), patch.object(prototipo, "FASES", {**prototipo.FASES,
+                                                                    "aquecimento": -60}):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"])
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
+        self.assertIn("depois do fim previsto do aquecimento", linhas[0]["motivo"])
         self.assertFalse(any(fake.recursos.values()))
 
     def test_memtotal_do_container_diferente_do_docker_info_cega_o_freio(self):

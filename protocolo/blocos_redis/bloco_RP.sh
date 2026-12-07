@@ -283,9 +283,11 @@ NIVEIS_PILOTO=(1 2 4 8 16 32)
 RODADAS_POR_NIVEL=2
 RODADAS_EXTRAS=3      # nos 2 maiores N aprovados: 2 + 3 = 5 rodadas (dispersão do skew)
 N_EXPLORATORIO=64     # 128 containers: 1 rodada, por último, fora do desenho oficial
-VM_LIVRE_MIN_PCT=20   # [PROPOSTA] MemAvailable da VM depois de criar os 2N containers
-# Freio por projeção (DR10, 25 %): usa o PICO, que é o mínimo do MemAvailable do host.csv
-# na janela de carga (as leituras da VM não pegam o memtier da medição vivo).
+# Rodada 8: aprovação e projeção pela memória da VM. A aprovação usa o menor % livre entre
+# pós-preparo, MEIO DO AQUECIMENTO (memtier do aquecimento ativos) e entre-fases; a
+# projeção usa só a leitura do aquecimento (o pico). Sem a leitura do aquecimento em
+# alguma rodada: nível não aprovado e não sobe. O host (host.csv) fica só como registro.
+VM_LIVRE_MIN_PCT=20
 VM_LIVRE_PROJETADA_MIN_PCT=25
 
 rodar_nivel() {
@@ -332,13 +334,27 @@ from pathlib import Path
 pasta, n, esperadas, livre_min = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
 anterior, proximo, projetada_min = sys.argv[5], int(sys.argv[6]), float(sys.argv[7])
 
-def pico_host(pasta_sessao):
-    # Menor "livre_min_pct_carga" (mínimo do MemAvailable do host.csv durante a carga,
-    # em % do MemTotal do host) entre as rodadas do nível; None se faltar em alguma.
+def pct(m):
+    m = m or {}
+    if m.get("memtotal_kib") and m.get("memavailable_kib") is not None:
+        return 100 * m["memavailable_kib"] / m["memtotal_kib"]
+    return None
+
+def livre_rodada(r):
+    # Menor % livre da VM na rodada; None (fail-closed) sem a leitura do aquecimento.
+    aquecimento = pct(r.get("memoria_vm_aquecimento"))
+    if aquecimento is None:
+        return None
+    outras = [pct(r.get(c)) for c in ("memoria_vm_pos_preparo", "memoria_vm_entre_fases")]
+    return min([aquecimento] + [v for v in outras if v is not None])
+
+def pico_vm(pasta_sessao):
+    # Menor % livre da VM no MEIO DO AQUECIMENTO entre as rodadas do nível (o pico);
+    # None se faltar em alguma rodada.
     valores = []
     for arquivo in sorted(Path(pasta_sessao).glob("rodada_*/resultado_rodada.json")):
         r = json.loads(arquivo.read_text(encoding="utf-8"))
-        livre = (r.get("memoria_host_carga") or {}).get("livre_min_pct_carga")
+        livre = pct(r.get("memoria_vm_aquecimento"))
         if livre is None:
             return None
         valores.append((livre, r["n"]))
@@ -347,17 +363,19 @@ def pico_host(pasta_sessao):
 resultado = json.loads((pasta / "resultado_sessao.json").read_text(encoding="utf-8"))
 rodadas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(pasta.glob("rodada_*/resultado_rodada.json"))]
 validas = sum(bool(r.get("valida")) for r in rodadas)
-livres = []
-for r in rodadas:
-    m = r.get("memoria_vm_pos_preparo") or {}
-    if m.get("memtotal_kib") and m.get("memavailable_kib") is not None:
-        livres.append(100 * m["memavailable_kib"] / m["memtotal_kib"])
+livres = [v for v in map(livre_rodada, rodadas) if v is not None]
+host = [(r.get("memoria_host_carga") or {}).get("livre_min_pct_carga") for r in rodadas]
+host = [v for v in host if v is not None]
 duracoes = [r.get("duracao_rodada_s") or 0 for r in rodadas]
 motivos = sorted({(r.get("erro_validacao") or r.get("erro_execucao") or "")[:90] for r in rodadas if not r.get("valida")} - {""})
 print(f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)} "
       f"VM livre mín={min(livres):.0f}% " if livres else f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)} VM livre mín=? ",
       end="")
-print(f"duração média={sum(duracoes) / max(len(duracoes), 1):.0f} s" + (f" motivos: {'; '.join(motivos)}" if motivos else ""))
+print(f"duração média={sum(duracoes) / max(len(duracoes), 1):.0f} s"
+      + (f" host livre mín na carga (registro)={min(host):.0f}%" if host else "")
+      + (f" motivos: {'; '.join(motivos)}" if motivos else ""))
+if len(livres) != len(rodadas):
+    print(f"N={n}: sem a leitura da VM no meio do aquecimento em alguma rodada: nível NÃO aprovado")
 if resultado.get("status") == "freio_cego":
     print(f"N={n}: FREIO CEGO: o /proc/meminfo do container não bate com o docker info")
     sys.exit(3)
@@ -366,20 +384,20 @@ if resultado.get("status") == "freio_memoria":
     sys.exit(1)
 if resultado.get("status") not in ("concluida", "concluida_com_invalidas"):
     sys.exit(3)
-ok = validas == len(rodadas) == esperadas and livres and min(livres) >= livre_min
+ok = validas == len(rodadas) == esperadas == len(livres) and min(livres) >= livre_min
 if not ok:
     sys.exit(1)
-# Freio por projeção: consumo por par no PICO (host.csv durante a carga) entre o nível
+# Freio por projeção: consumo por par da VM no PICO (meio do aquecimento) entre o nível
 # anterior e este, extrapolado em linha reta até o próximo N. Sem o pico, não sobe.
-atual = pico_host(pasta)
+atual = pico_vm(pasta)
 if proximo and atual is None:
-    print(f"N={n}: sem o pico de memória do host (host.csv na carga): FREIO, não sobe para N={proximo}")
+    print(f"N={n}: sem a leitura da VM no meio do aquecimento: FREIO, não sobe para N={proximo}")
     sys.exit(4)
-antes = pico_host(anterior) if anterior else None
+antes = pico_vm(anterior) if anterior else None
 if proximo and atual and antes and atual[1] > antes[1]:
     por_par = (antes[0] - atual[0]) / (atual[1] - antes[1])
     projetada = atual[0] - por_par * (proximo - atual[1])
-    print(f"N={n}: host livre no pico projetado para N={proximo}: {projetada:.0f}% "
+    print(f"N={n}: VM livre no pico (aquecimento) projetada para N={proximo}: {projetada:.0f}% "
           f"({por_par:.2f} p.p. por par; freio abaixo de {projetada_min:.0f}%)")
     if projetada < projetada_min:
         sys.exit(4)

@@ -26,7 +26,9 @@ from pathlib import Path
 RODADAS_POR_NIVEL = 2
 # Rodada 4 (06/12): teto oficial de 32 pares; 64 pares só exploratório.
 TETO_PARES_OFICIAL = 32
-MEMORIA_VM_LIVRE_MIN = 0.20      # MemAvailable/MemTotal depois de criar os 2N containers
+# MemAvailable/MemTotal da VM: menor valor entre pós-preparo, meio do aquecimento e
+# entre-fases (rodada 8); sem a leitura do aquecimento a rodada não conta (fail-closed).
+MEMORIA_VM_LIVRE_MIN = 0.20
 BLOCOS_POR_SESSAO = 15
 SESSOES = 4                      # ABBA: 2 sessões × 15 blocos = 30 por condição
 # [ESTIMATIVA] reboot + checklist + 300 s de assentamento + preflight + conferências.
@@ -64,10 +66,24 @@ def ler_rodadas(pastas):
     return rodadas
 
 
-def _fracao_livre(resumo):
-    memoria = resumo.get("memoria_vm_pos_preparo") or {}
+def _fracao(memoria):
+    memoria = memoria or {}
     total, livre = memoria.get("memtotal_kib"), memoria.get("memavailable_kib")
     return livre / total if total and livre is not None else None
+
+
+def _fracao_aquecimento(resumo):
+    """Fração livre da VM no meio do aquecimento (o pico, com os memtier ativos)."""
+    return _fracao(resumo.get("memoria_vm_aquecimento"))
+
+
+def _fracao_livre(resumo):
+    """Menor fração livre da VM na rodada; None sem a leitura do aquecimento."""
+    aquecimento = _fracao_aquecimento(resumo)
+    if aquecimento is None:
+        return None
+    outras = (_fracao(resumo.get(c)) for c in ("memoria_vm_pos_preparo", "memoria_vm_entre_fases"))
+    return min([aquecimento, *(f for f in outras if f is not None)])
 
 
 def _pico_host(resumo):
@@ -89,6 +105,7 @@ def resumir(rodadas):
     for (backend, n), itens in sorted(celulas.items()):
         livres = [f for f in map(_fracao_livre, itens) if f is not None]
         picos = [f for f in map(_pico_host, itens) if f is not None]
+        aquecimentos = [f for f in map(_fracao_aquecimento, itens) if f is not None]
         dispersoes = [max(_janela(r).get("dispersao_inicio_ms", 0) or 0,
                           _janela(r).get("dispersao_fim_ms", 0) or 0) for r in itens]
         skews = [_janela(r)["dispersao_inicio_ms"] for r in itens
@@ -98,7 +115,7 @@ def resumir(rodadas):
         validas = sum(bool(r.get("valida")) for r in itens)
         motivos = sorted({(r.get("erro_validacao") or r.get("erro_execucao") or "")[:80]
                           for r in itens if not r.get("valida")} - {""})
-        memoria_ok = bool(livres) and min(livres) >= MEMORIA_VM_LIVRE_MIN
+        memoria_ok = len(livres) == len(itens) and min(livres) >= MEMORIA_VM_LIVRE_MIN
         tabela.append({
             "backend": backend, "n": n, "containers": 2 * n, "tentadas": len(itens),
             "validas": validas,
@@ -110,7 +127,8 @@ def resumir(rodadas):
             "sobreposicao_min_ms": min(sobreposicoes) if sobreposicoes else None,
             "exploratorio": n > TETO_PARES_OFICIAL,
             "memoria_vm_livre_min": min(livres) if livres else None,
-            "host_livre_pico_min": min(picos) if picos else None,
+            "memoria_vm_aquecimento_min": min(aquecimentos) if aquecimentos else None,
+            "host_livre_pico_min": min(picos) if picos else None,   # só registro
             "get_s_mediana": statistics.median(
                 [r["metricas"]["throughput"]["get_s_redis_agregado"] for r in itens
                  if r.get("metricas")] or [float("nan")]),
@@ -215,14 +233,17 @@ def principal(argv=None):
     if not tabela:
         parser.error("nenhuma rodada encontrada nas pastas informadas")
     print("backend | N | containers | válidas | duração média (s) | skew início mediana/máx (ms) "
-          "| skew > 250 ms | sobreposição mín (ms) | VM livre mín | host livre no pico | GET/s mediana "
+          "| skew > 250 ms | sobreposição mín (ms) | VM livre mín | VM no aquecimento "
+          "| host livre na carga (registro) | GET/s mediana "
           "| aprovado | motivos")
     for l in tabela:
         livre = "?" if l["memoria_vm_livre_min"] is None else f"{100 * l['memoria_vm_livre_min']:.0f}%"
         pico = "?" if l["host_livre_pico_min"] is None else f"{100 * l['host_livre_pico_min']:.0f}%"
+        aquec = ("?" if l["memoria_vm_aquecimento_min"] is None
+                 else f"{100 * l['memoria_vm_aquecimento_min']:.0f}%")
         print(f"{l['backend']} | {l['n']} | {l['containers']} | {l['validas']}/{l['tentadas']} "
               f"| {l['duracao_media_s']:.0f} | {l['skew_inicio_mediana_ms']}/{l['skew_inicio_max_ms']} "
-              f"| {l['skew_acima_250_ms']} | {l['sobreposicao_min_ms']} | {livre} | {pico} "
+              f"| {l['skew_acima_250_ms']} | {l['sobreposicao_min_ms']} | {livre} | {aquec} | {pico} "
               f"| {'-' if l['get_s_mediana'] != l['get_s_mediana'] else round(l['get_s_mediana'])} "
               f"| {'EXPLORATÓRIO' if l['exploratorio'] else 'SIM' if l['aprovado'] else 'NÃO'} "
               f"| {'; '.join(l['motivos'])}")
