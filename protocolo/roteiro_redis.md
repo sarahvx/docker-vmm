@@ -19,12 +19,17 @@ Como usar (igual aos blocos do Sysbench):
 
 ## 0. Pegar o branch `redis` (sem merge para o `main`)
 
+O `~/docker-vmm` fica no `main`. O Redis roda num worktree separado,
+`~/docker-vmm-redis`, no branch `redis`; os blocos usam esse caminho (ou o da
+variável `REPO_REDIS`, se ela estiver definida).
+
 ```bash
 cd ~/docker-vmm
 git status --short            # tem que estar vazio
 git fetch origin redis
 git fetch origin --tags
-git switch redis              # cria o branch local a partir de origin/redis
+git worktree add ~/docker-vmm-redis redis   # só na primeira vez
+cd ~/docker-vmm-redis
 git log --oneline -1
 git merge-base --is-ancestor calibracoes-aprovadas HEAD && echo ANCESTRAL
 python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
@@ -35,7 +40,7 @@ OK se aparecer: `ANCESTRAL` e, no fim da suíte, `OK` (265 testes em
 `main` (`0f2f815`, merge `57edd55`); as antigas "3 falhas conhecidas" foram
 resolvidas no `main` (`f9252f8`). A suíte precisa de `numpy`, `scipy` e
 `matplotlib` (testes de análise do Sysbench). **Não faça merge** do `redis` para
-o `main` nem para o `v0.6-baseline`. Para voltar à base: `git switch main`.
+o `main` nem para o `v0.6-baseline`. O `~/docker-vmm` continua no `main`.
 `config/` é rastreado: o Redis nunca escreve lá, e **nunca** use
 `aprovar_calibracao.py --substituir` (protocolo, seção 3.1).
 
@@ -46,14 +51,14 @@ Se o `git fetch` não achar o branch (o push não foi feito), use o bundle
 cd ~/docker-vmm
 git bundle verify ~/Downloads/redis.bundle
 git fetch ~/Downloads/redis.bundle redis:redis
-git switch redis
+git worktree add ~/docker-vmm-redis redis
 ```
 
 ## 1. Instalar os blocos
 
 ```bash
 mkdir -p ~/campanha_blocos_redis
-cp ~/docker-vmm/protocolo/blocos_redis/bloco_R?.sh ~/docker-vmm/protocolo/blocos_redis/SHA256SUMS ~/campanha_blocos_redis/
+cp ~/docker-vmm-redis/protocolo/blocos_redis/bloco_R?.sh ~/docker-vmm-redis/protocolo/blocos_redis/SHA256SUMS ~/campanha_blocos_redis/
 (cd ~/campanha_blocos_redis && sha256sum -c SHA256SUMS)
 ```
 
@@ -99,7 +104,7 @@ imprime o próximo passo (sessão seguinte, continuação ou extras).
 Com a tabela dos dois backends e o ok do revisor:
 
 ```bash
-cd ~/docker-vmm
+cd ~/docker-vmm-redis
 # Níveis escolhidos pela Sarah (exemplo; use os da decisão DR2):
 python3 -B -m scripts.redis_registrar_niveis --niveis 1 4 16 32 \
   --origem "piloto de capacidade de DD/MM; resumo ~/campanha_logs/piloto_redis_resumo_L-QEMU.txt"

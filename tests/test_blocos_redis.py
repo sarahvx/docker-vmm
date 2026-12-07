@@ -66,7 +66,7 @@ class TestBlocosRedis(unittest.TestCase):
 
     def preparar(self, raiz):
         home = raiz / "home"
-        repo = home / "docker-vmm"
+        repo = home / "docker-vmm-redis"          # caminho padrão dos blocos (REPO_REDIS)
         arquivos = subprocess.run(["git", "ls-files"], cwd=RAIZ, check=True, capture_output=True,
                                   text=True).stdout.splitlines()
         for arquivo in arquivos:

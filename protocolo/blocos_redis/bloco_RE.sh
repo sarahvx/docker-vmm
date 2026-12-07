@@ -7,7 +7,7 @@
 BLOCO=RE
 set -u
 
-REPO="$HOME/docker-vmm"
+REPO="${REPO_REDIS:-$HOME/docker-vmm-redis}"
 LOGS="$HOME/campanha_logs"
 BLOCOS="$HOME/campanha_blocos_redis"
 IMAGENS="$HOME/campanha_redis_imagens"
