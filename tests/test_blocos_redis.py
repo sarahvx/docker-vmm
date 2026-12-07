@@ -103,7 +103,8 @@ class TestBlocosRedis(unittest.TestCase):
             arquivo.chmod(0o755)
         ambiente = {k: v for k, v in os.environ.items()
                     if k not in ("QEMU", "FAKE_N_INVALIDO", "FAKE_KIB_POR_PAR", "FAKE_FREIO_N",
-                                 "FAKE_SEM_PICO_N", "FAKE_BOOT_ANTIGO", "FAKE_INFRA_N")}
+                                 "FAKE_SEM_PICO_N", "FAKE_BOOT_ANTIGO", "FAKE_INFRA_N",
+                                 "FAKE_INFRA_VEZES")}
         ambiente.update(HOME=str(home), PATH=f"{binarios}:{os.environ['PATH']}",
                         REPO_FAKE=str(repo), DVMM_STUB_ESTADO=str(raiz / "docker_estado.json"),
                         FAKE_DURA="0")
@@ -240,51 +241,77 @@ class TestBlocosRedis(unittest.TestCase):
                     self.assertNotIn("syntax error", processo.stderr)
                     self.assertNotIn("unbound variable", processo.stderr)
 
-    def test_falha_de_infraestrutura_e_continuacao_do_piloto(self):
+    def test_falha_de_infraestrutura_e_reposta_sem_parar_a_escalada(self):
+        with tempfile.TemporaryDirectory() as temporario:
+            home, _, ambiente = self.preparar(Path(temporario))
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", QEMU="1", FAKE_INFRA_N="4")
+            self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
+            self.assertIn("1 FALHA(S) DE INFRAESTRUTURA (Docker), não capacidade: excluída(s)", saida)
+            self.assertIn("[piloto_redis_L-QEMU_N4_reposicao]", saida)
+            self.assertIn("Piloto N=4 (8 containers), 1 rodada(s)", saida)
+            self.assertIn("N=4 aprovado (2 válidas; 1 falha(s) de infraestrutura excluída(s)", saida)
+            self.assertNotIn("capacidade atingida", saida)
+            self.assertNotIn("reprovado", saida)
+            self.assertRegex(saida, r"L-QEMU \| 4 \| 8 \| 2/3 \(1 infra\) \|.*\| SIM \|")
+            self.assertIn("[piloto_redis_L-QEMU_N32_extras]", saida)
+
+    def test_falha_de_infraestrutura_persistente_e_continuacoes(self):
         with tempfile.TemporaryDirectory() as temporario:
             home, repo, ambiente = self.preparar(Path(temporario))
             logs = home / "campanha_logs"
-            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", QEMU="1", FAKE_INFRA_N="4")
+            # 7 falhas no N=4: o piloto usa 2 + 2 reposições; a 1ª continuação, 2 + 2 (1 válida);
+            # a 2ª continuação só precisa de 1 rodada.
+            infra = dict(QEMU="1", FAKE_INFRA_N="4", FAKE_INFRA_VEZES="7")
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", **infra)
             self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
-            self.assertIn("N=4: 1 rodada(s) com FALHA DE INFRAESTRUTURA", saida)
-            self.assertIn("N=4 NÃO avaliado: FALHA DE INFRAESTRUTURA", saida)
-            self.assertIn("[falha de infraestrutura] TimeoutExpired", saida)
+            self.assertIn("N=4 NÃO avaliado: FALHA DE INFRAESTRUTURA (Docker) também nas reposições", saida)
+            self.assertIn("[falha de infraestrutura, excluída] TimeoutExpired", saida)
             self.assertNotIn("capacidade atingida", saida)
+            self.assertNotIn("N=4 reprovado", saida)
             self.assertIn("bloco_RP.sh L-QEMU continuacao 4", saida)
             self.assertIn("[piloto_redis_L-QEMU_N2_extras]", saida)
             anteriores = {p: p.read_bytes() for p in logs.iterdir() if p.is_file()}
 
-            # Continuação recusada fora do N em que o piloto parou.
-            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "8", QEMU="1")
-            self.assertIn("não lançou N=8", saida, saida[-2000:])
-            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "3", QEMU="1")
+            # Continuação recusada fora do N em que a execução anterior parou.
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "8", **infra)
+            self.assertIn("nenhuma execução anterior de L-QEMU lançou N=8", saida, saida[-2000:])
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "3", **infra)
             self.assertIn("informe o N em que o piloto parou", saida, saida[-2000:])
 
-            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "4", QEMU="1")
-            self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
-            self.assertIn("CONTINUAÇÃO do piloto de L-QEMU a partir de N=4", saida)
-            # Checklist, 300 s e preflight também na continuação.
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "4", **infra)
+            self.assertIn("CONTINUAÇÃO 1 do piloto de L-QEMU a partir de N=4", saida, saida[-2000:])
             self.assertIn("checklist OK", saida)
             self.assertIn("Espera de assentamento de 300 s", saida)
             self.assertIn("Resultado: PASS", saida)
-            self.assertIn("rodadas extras já feitas em 1 2", saida)
+            self.assertIn("das execuções anteriores: N aprovados 1 2", saida)
             self.assertNotIn("Piloto N=1 ", saida)
-            self.assertNotIn("Piloto N=2 ", saida)
             self.assertIn("[piloto_redis_L-QEMU_continuacao_N4]", saida)
-            self.assertIn("[piloto_redis_L-QEMU_continuacao_N32_extras]", saida)
-            self.assertIn("[piloto_redis_L-QEMU_continuacao_N64_exploratorio]", saida)
-            # A tabela junta o piloto anterior e a continuação; a rodada com falha de
-            # infraestrutura fica como tentativa, fora da aprovação e da duração.
-            self.assertRegex(saida, r"L-QEMU \| 4 \| 8 \| 3/4 \(1 infra\) \| 155 \|.*\| SIM \|")
-            self.assertIn("L-QEMU | 1 | 2 | 5/5", saida)
-            # O piloto anterior fica intacto.
+            self.assertIn("[piloto_redis_L-QEMU_continuacao_N4_reposicao]", saida)
+            self.assertIn("N=4 NÃO avaliado: FALHA DE INFRAESTRUTURA", saida)
             for caminho, conteudo in anteriores.items():
                 self.assertEqual(caminho.read_bytes(), conteudo, caminho.name)
-            self.assertTrue((logs / "piloto_redis_L-QEMU_continuacao_pastas.txt").exists())
-            self.assertTrue((logs / "piloto_redis_resumo_L-QEMU_continuacao.txt").exists())
+            anteriores = {p: p.read_bytes() for p in logs.iterdir() if p.is_file()}
 
-            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "4", QEMU="1")
-            self.assertIn("continuação do piloto de L-QEMU já foi lançada antes", saida)
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "4", **infra)
+            self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
+            self.assertIn("CONTINUAÇÃO 2 do piloto de L-QEMU a partir de N=4", saida)
+            # A válida da 1ª continuação conta: falta só 1 rodada no N=4.
+            self.assertIn("Piloto N=4 (8 containers), 1 rodada(s), recuperação de 30 s "
+                          "[piloto_redis_L-QEMU_continuacao2_N4]", saida)
+            self.assertIn("N=4 aprovado (2 válidas; 7 falha(s) de infraestrutura excluída(s)", saida)
+            self.assertIn("[piloto_redis_L-QEMU_continuacao2_N32_extras]", saida)
+            self.assertIn("[piloto_redis_L-QEMU_continuacao2_N64_exploratorio]", saida)
+            # As extras de N=1 e N=2 já existiam: N=2 não roda de novo.
+            self.assertNotIn("[piloto_redis_L-QEMU_continuacao2_N2_extras]", saida)
+            self.assertRegex(saida, r"L-QEMU \| 4 \| 8 \| 2/9 \(7 infra\) \| 155 \|.*\| SIM \|")
+            self.assertIn("L-QEMU | 1 | 2 | 5/5", saida)
+            for caminho, conteudo in anteriores.items():
+                self.assertEqual(caminho.read_bytes(), conteudo, caminho.name)
+            self.assertTrue((logs / "piloto_redis_L-QEMU_continuacao2_pastas.txt").exists())
+            self.assertTrue((logs / "piloto_redis_resumo_L-QEMU_continuacao2.txt").exists())
+
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", "continuacao", "4", **infra)
+            self.assertIn("já passou do N=4", saida)
 
     def test_piloto_exige_mitigacao_de_tela(self):
         with tempfile.TemporaryDirectory() as temporario:
@@ -301,7 +328,7 @@ class TestBlocosRedis(unittest.TestCase):
             # VM no meio do aquecimento, 2,5 p.p. por par: N=16 deixa 60 % livre;
             # N=32 ficaria em 20 % (< 25 %).
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_KIB_POR_PAR="100000")
-            self.assertIn("VM livre no pico (aquecimento) projetada para N=32: 20%", saida, saida[-2000:])
+            self.assertIn("N=16: VM livre no pico projetada para N=32: 20%", saida, saida[-2000:])
             self.assertIn("FREIO DE MEMÓRIA (projeção) impede o N=32", saida)
             self.assertIn("N máximo aprovado em todos os backends: 16", saida)
             self.assertNotIn("Piloto N=32", saida)
@@ -316,16 +343,22 @@ class TestBlocosRedis(unittest.TestCase):
             self.assertIn("BLOCO RP CONCLUÍDO", saida)
 
         with tempfile.TemporaryDirectory() as temporario:
-            # Sem a leitura da VM no meio do aquecimento (fail-closed): N=4 NÃO é aprovado
-            # e a escalada para.
+            # Emenda de 07/12: sem a leitura do aquecimento (melhor esforço que falhou), o
+            # nível é avaliado pelas leituras ociosas menos a folga de 3 p.p. e não para.
             home, _, ambiente = self.preparar(Path(temporario))
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_SEM_PICO_N="4")
-            self.assertIn("N=4: sem a leitura da VM no meio do aquecimento em alguma rodada: "
-                          "nível NÃO aprovado", saida, saida[-2000:])
-            self.assertIn("N=4 reprovado no piloto", saida)
-            self.assertIn("N máximo aprovado em todos os backends: 2", saida)
-            self.assertNotIn("Piloto N=8 ", saida)
+            self.assertIn("N=4: tentadas=2 válidas=2 falhas de infraestrutura=0 VM livre mín=93% "
+                          "leitura do aquecimento validada em 0/2 (sem ela: ociosas − 3 p.p.)",
+                          saida, saida[-2000:])
+            self.assertIn("N=4 aprovado", saida)
+            self.assertIn("N máximo aprovado em todos os backends: 32", saida)
+            self.assertRegex(saida, r"L-DVMM \| 4 \| 8 \| 2/2 \|.*\| \? \(0/2\) \|")
             self.assertIn("BLOCO RP CONCLUÍDO", saida)
+
+    def test_max_reposicoes_igual_no_bloco_e_no_python(self):
+        from scripts import redis_capacidade
+        texto = (BLOCOS / "bloco_RP.sh").read_text(encoding="utf-8")
+        self.assertIn(f"MAX_REPOSICOES={redis_capacidade.MAX_REPOSICOES} ", texto)
 
 
 if __name__ == "__main__":

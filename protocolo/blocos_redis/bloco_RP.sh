@@ -3,8 +3,11 @@
 # (2N containers), 2 rodadas por N, e para no primeiro N reprovado ou no freio; depois +3
 # rodadas nos 2 maiores N aprovados e 64 pares como nível exploratório (1 rodada). [PROPOSTA]
 # Uso: bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM   (ou L-QEMU)
-# Continuação depois de FALHA DE INFRAESTRUTURA no N0 (reboot antes; o piloto anterior
-# fica intacto e suas rodadas continuam como tentativas):
+# Falha de infraestrutura (Docker) não é capacidade: a rodada é excluída e reposta, até
+# 2 reposições por nível em cada execução; aprovação = rodadas válidas suficientes e
+# nenhuma reprovação (VM abaixo do limite, projeção, freio por % livre, outra inválida).
+# Continuação no N0 em que a execução anterior parou (reboot antes; tudo o que foi
+# rodado antes fica intacto e conta: as válidas e as tentativas que falharam):
 #      bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU continuacao 4
 # Rode num terminal comum, com bash (não cole no terminal). Não edite:
 # o SHA256SUMS de ~/campanha_blocos_redis confere este arquivo, que é idêntico
@@ -286,12 +289,9 @@ NIVEIS_PILOTO=(1 2 4 8 16 32)
 RODADAS_POR_NIVEL=2
 RODADAS_EXTRAS=3      # nos 2 maiores N aprovados: 2 + 3 = 5 rodadas (dispersão do skew)
 N_EXPLORATORIO=64     # 128 containers: 1 rodada, por último, fora do desenho oficial
-# Rodada 8: aprovação e projeção pela memória da VM. A aprovação usa o menor % livre entre
-# pós-preparo, MEIO DO AQUECIMENTO (memtier do aquecimento ativos) e entre-fases; a
-# projeção usa só a leitura do aquecimento (o pico). Sem a leitura do aquecimento em
-# alguma rodada: nível não aprovado e não sobe. O host (host.csv) fica só como registro.
-VM_LIVRE_MIN_PCT=20
-VM_LIVRE_PROJETADA_MIN_PCT=25
+# Aprovação e projeção pela memória da VM (limites 20 % e 25 % e a folga sem a leitura do
+# aquecimento ficam em scripts/redis_capacidade.py, avaliar_nivel). O host fica só como registro.
+MAX_REPOSICOES=2      # = redis_capacidade.MAX_REPOSICOES (o teste confere)
 # Curva de retorno da RAM do host: recuperação de 120 s (em vez de 30 s) nas rodadas
 # de 16 e 32 pares, inclusive as extras. As sessões oficiais continuam com 30 s.
 RECUPERACAO_CURVA_S=120
@@ -339,110 +339,52 @@ ler_backend() {
 }
 
 avaliar_nivel() {
-  # Lê o resultado da sessão do nível $1 e imprime uma linha; retorna 0 só se aprovado.
-  # Uso: avaliar_nivel N PROXIMO_N RODADAS_ESPERADAS
-  # Códigos: 0 aprovado; 1 reprovado (ou freio de memória do driver); 3 sessão anormal
-  # (inclui freio cego); 4 aprovado, mas o freio por projeção impede o próximo N;
-  # 5 não avaliado: falha de infraestrutura (Docker: prazo esgotado ou erro), não capacidade.
-  python3 -B - "$PASTA_NIVEL" "$1" "${3:-$RODADAS_POR_NIVEL}" "$VM_LIVRE_MIN_PCT" \
-    "${PASTA_ANTERIOR:-}" "${2:-0}" "$VM_LIVRE_PROJETADA_MIN_PCT" <<'PY'
-import json, sys
-from pathlib import Path
-pasta, n, esperadas, livre_min = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
-anterior, proximo, projetada_min = sys.argv[5], int(sys.argv[6]), float(sys.argv[7])
+  # Uso: avaliar_nivel N ANTERIOR PROXIMO ESPERADAS [PASTA_DA_SESSAO]
+  # Decide com TODAS as tentativas do backend (piloto e continuações); imprime as linhas e
+  # deixa a contagem em RESULTADO. Códigos: 0 aprovado; 4 aprovado, mas a projeção freia o
+  # próximo N; 1 reprovado; 3 sessão anormal (inclui freio cego); 5 faltam rodadas válidas.
+  local n="$1" anterior="$2" proximo="$3" esperadas="$4" sessao="${5:-}" arquivo saida codigo pastas=()
+  for arquivo in "$LOGS/piloto_redis_${BACKEND}_pastas.txt" "$LOGS/piloto_redis_${BACKEND}_continuacao"*_pastas.txt; do
+    if [[ -f "$arquivo" ]]; then mapfile -t -O "${#pastas[@]}" pastas <"$arquivo"; fi
+  done
+  saida="$(cd "$REPO" && python3 -B -m scripts.redis_capacidade --avaliar-nivel "$n" \
+    --backend "$BACKEND" --esperadas "$esperadas" --anterior "$anterior" --proximo "$proximo" \
+    ${sessao:+--sessao "$sessao"} "${pastas[@]}" 2>&1)"
+  codigo=$?
+  printf '%s\n' "$saida" | grep -v '^RESULTADO ' || true
+  RESULTADO="$(grep '^RESULTADO ' <<<"$saida" | tail -n 1)"
+  return "$codigo"
+}
 
-def pct(m):
-    m = m or {}
-    if m.get("memtotal_kib") and m.get("memavailable_kib") is not None:
-        return 100 * m["memavailable_kib"] / m["memtotal_kib"]
-    return None
+valor() { sed -n "s/.* $1=\([0-9]*\).*/\1/p" <<<" $RESULTADO"; }
 
-def livre_rodada(r):
-    # Menor % livre da VM na rodada; None (fail-closed) sem a leitura do aquecimento.
-    aquecimento = pct(r.get("memoria_vm_aquecimento"))
-    if aquecimento is None:
-        return None
-    outras = [pct(r.get(c)) for c in ("memoria_vm_pos_preparo", "memoria_vm_entre_fases")]
-    return min([aquecimento] + [v for v in outras if v is not None])
-
-def pico_vm(pasta_sessao):
-    # Menor % livre da VM no MEIO DO AQUECIMENTO entre as rodadas do nível (o pico);
-    # None se faltar em alguma rodada.
-    valores = []
-    for arquivo in sorted(Path(pasta_sessao).glob("rodada_*/resultado_rodada.json")):
-        r = json.loads(arquivo.read_text(encoding="utf-8"))
-        livre = pct(r.get("memoria_vm_aquecimento"))
-        if livre is None:
-            return None
-        valores.append((livre, r["n"]))
-    return min(valores) if valores else None
-
-def infraestrutura(r):
-    # Prazo de um comando docker esgotado ou erro do Docker; rodadas gravadas antes
-    # dessa classificação (07/12) trazem o TimeoutExpired como falha_workload.
-    return not r.get("valida") and (
-        "falha_infraestrutura" in (r.get("categorias_falha") or []) or bool(r.get("falha_docker"))
-        or str(r.get("erro_execucao") or "").startswith("TimeoutExpired"))
-
-resultado = json.loads((pasta / "resultado_sessao.json").read_text(encoding="utf-8"))
-rodadas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(pasta.glob("rodada_*/resultado_rodada.json"))]
-validas = sum(bool(r.get("valida")) for r in rodadas)
-invalidas = [r for r in rodadas if not r.get("valida")]
-avaliadas = [r for r in rodadas if not infraestrutura(r)]
-livres = [v for v in map(livre_rodada, avaliadas) if v is not None]
-host = [(r.get("memoria_host_carga") or {}).get("livre_min_pct_carga") for r in rodadas]
-host = [v for v in host if v is not None]
-margens = [(r.get("tempos_leitura_aquecimento") or {}).get("margem_s") for r in rodadas]
-margens = [v for v in margens if v is not None]
-duracoes = [r.get("duracao_rodada_s") or 0 for r in rodadas]
-motivos = sorted({("[falha de infraestrutura] " if infraestrutura(r) else "")
-                  + (r.get("erro_validacao") or r.get("erro_execucao") or "")[:90] for r in invalidas} - {""})
-print(f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)} "
-      f"VM livre mín={min(livres):.0f}% " if livres else f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)} VM livre mín=? ",
-      end="")
-print(f"duração média={sum(duracoes) / max(len(duracoes), 1):.0f} s"
-      + (f" host livre mín na carga (registro)={min(host):.0f}%" if host else "")
-      + (f" margem mín da leitura no aquecimento={min(margens):.2f} s" if margens else "")
-      + (f" motivos: {'; '.join(motivos)}" if motivos else ""))
-if len(livres) != len(avaliadas):
-    print(f"N={n}: sem a leitura da VM no meio do aquecimento em alguma rodada: nível NÃO aprovado")
-if resultado.get("status") == "freio_cego":
-    print(f"N={n}: FREIO CEGO: o /proc/meminfo do container não bate com o docker info")
-    sys.exit(3)
-freio_docker = [r for r in invalidas if infraestrutura(r) and r.get("freio_memoria")]
-if resultado.get("status") == "freio_memoria" and freio_docker:
-    print(f"N={n}: o freio agiu porque a leitura da VM falhou no Docker (prazo esgotado ou erro): "
-          "FALHA DE INFRAESTRUTURA, não capacidade")
-    sys.exit(5)
-if resultado.get("status") == "freio_memoria":
-    print(f"N={n}: FREIO DE MEMÓRIA do driver ({resultado.get('etapa')}): a escalada para aqui")
-    sys.exit(1)
-if resultado.get("status") not in ("concluida", "concluida_com_invalidas"):
-    sys.exit(3)
-if (invalidas and all(map(infraestrutura, invalidas))
-        and len(livres) == len(avaliadas) and (not livres or min(livres) >= livre_min)):
-    print(f"N={n}: {len(invalidas)} rodada(s) com FALHA DE INFRAESTRUTURA (Docker: prazo esgotado ou "
-          "erro do daemon), não capacidade: nível NÃO avaliado")
-    sys.exit(5)
-ok = validas == len(rodadas) == esperadas == len(livres) and min(livres) >= livre_min
-if not ok:
-    sys.exit(1)
-# Freio por projeção: consumo por par da VM no PICO (meio do aquecimento) entre o nível
-# anterior e este, extrapolado em linha reta até o próximo N. Sem o pico, não sobe.
-atual = pico_vm(pasta)
-if proximo and atual is None:
-    print(f"N={n}: sem a leitura da VM no meio do aquecimento: FREIO, não sobe para N={proximo}")
-    sys.exit(4)
-antes = pico_vm(anterior) if anterior else None
-if proximo and atual and antes and atual[1] > antes[1]:
-    por_par = (antes[0] - atual[0]) / (atual[1] - antes[1])
-    projetada = atual[0] - por_par * (proximo - atual[1])
-    print(f"N={n}: VM livre no pico (aquecimento) projetada para N={proximo}: {projetada:.0f}% "
-          f"({por_par:.2f} p.p. por par; freio abaixo de {projetada_min:.0f}%)")
-    if projetada < projetada_min:
-        sys.exit(4)
-sys.exit(0)
-PY
+nivel() {
+  # Uso: nivel N ANTERIOR PROXIMO ALVO ROTULO. Avalia o N com o que já foi rodado (todas
+  # as execuções) e roda só o que falta para ALVO válidas. Falha de infraestrutura é
+  # excluída e reposta: nesta chamada, no máximo o que faltava no início + MAX_REPOSICOES.
+  # Retorna o código de avaliar_nivel (5 = reposições esgotadas); 2 = PARE já emitido.
+  local n="$1" anterior="$2" proximo="$3" alvo="$4" rotulo="$5" sessao="" codigo
+  local orcamento="" lancadas=0 rodadas
+  while :; do
+    avaliar_nivel "$n" "$anterior" "$proximo" "$alvo" "$sessao"
+    codigo=$?
+    if [[ -z "$RESULTADO" ]]; then
+      pare "a avaliação do N=$n não devolveu resultado (código $codigo; veja a saída acima)"
+      return 2
+    fi
+    ((codigo == 5)) || return "$codigo"
+    if [[ -z "$orcamento" ]]; then orcamento=$(($(valor faltam) + MAX_REPOSICOES)); fi
+    rodadas=$(valor faltam)
+    if ((rodadas > orcamento - lancadas)); then rodadas=$((orcamento - lancadas)); fi
+    ((rodadas > 0)) || return 5
+    if ((lancadas > 0 || $(valor tentadas) > 0)); then
+      printf 'N=%s: %s rodada(s) para completar %s válidas (as já feitas contam; falha de infraestrutura é reposta)\n' "$n" "$rodadas" "$alvo"
+    fi
+    lancadas=$((lancadas + rodadas))
+    rodar_nivel "$n" "$rodadas" "$rotulo" || return 2
+    sessao="$PASTA_NIVEL"
+    rotulo="${5}_reposicao"
+  done
 }
 
 ler_modo() {
@@ -464,37 +406,32 @@ ler_modo() {
   esac
 }
 
+lancado_antes() {
+  # Uso: lancado_antes N. Alguma execução anterior (piloto ou continuação) lançou o N?
+  local prefixo="$LOGS/piloto_redis_${BACKEND}"
+  compgen -G "${prefixo}_N$1_*lancamento.txt" >/dev/null \
+    || compgen -G "${prefixo}_continuacao*_N$1_*lancamento.txt" >/dev/null
+}
+
 conferir_piloto_anterior() {
-  # A continuação só vale se o piloto anterior lançou N0, parou nele e nunca foi continuado.
+  # A continuação começa no N em que a última execução parou: N0 lançado antes, o
+  # seguinte nunca. Pode haver mais de uma continuação; cada uma tem os seus arquivos.
   local prefixo="$LOGS/piloto_redis_${BACKEND}" indice proximo=""
   if [[ ! -s "${prefixo}_pastas.txt" ]]; then
     pare "continuação sem piloto anterior de $BACKEND (${prefixo}_pastas.txt ausente ou vazio)"
     return 1
   fi
-  if ! compgen -G "${prefixo}_N${N0}_2*_lancamento.txt" >/dev/null; then
-    pare "o piloto anterior de $BACKEND não lançou N=$N0; a continuação começa no N em que ele parou"
+  if ! lancado_antes "$N0"; then
+    pare "nenhuma execução anterior de $BACKEND lançou N=$N0; a continuação começa no N em que ela parou"
     return 1
   fi
   for indice in "${!NIVEIS_PILOTO[@]}"; do
     if ((NIVEIS_PILOTO[indice] == N0)); then proximo="${NIVEIS_PILOTO[$((indice + 1))]:-}"; fi
   done
-  if [[ -n "$proximo" ]] && compgen -G "${prefixo}_N${proximo}_2*_lancamento.txt" >/dev/null; then
-    pare "o piloto anterior de $BACKEND já passou do N=$N0 (lançou N=$proximo): não há o que continuar"
+  if [[ -n "$proximo" ]] && lancado_antes "$proximo"; then
+    pare "uma execução anterior de $BACKEND já passou do N=$N0 (lançou N=$proximo): não há o que continuar"
     return 1
   fi
-  if compgen -G "${prefixo}_continuacao_*lancamento.txt" >/dev/null; then
-    pare "a continuação do piloto de $BACKEND já foi lançada antes; não repita sem o revisor"
-    return 1
-  fi
-}
-
-pasta_do_nivel() {
-  # Uso: pasta_do_nivel ARQUIVO_DE_PASTAS N. Imprime a 1ª pasta da lista com rodadas de N.
-  local pasta
-  while IFS= read -r pasta; do
-    if compgen -G "$pasta/rodada_*_N$2" >/dev/null; then printf '%s' "$pasta"; return 0; fi
-  done <"$1"
-  return 1
 }
 
 principal() {
@@ -510,12 +447,17 @@ principal() {
   conferir_branch || return 1
   if [[ "$MODO" == continuacao ]]; then
     conferir_piloto_anterior || return 1
-    # Arquivos novos: os logs, as pastas e a tabela do piloto anterior não são tocados.
-    ARQ_PASTAS="$LOGS/piloto_redis_${BACKEND}_continuacao_pastas.txt"
-    ROTULO="piloto_redis_${BACKEND}_continuacao"
-    sufixo_resumo="_continuacao"
-    printf 'CONTINUAÇÃO do piloto de %s a partir de N=%s. O piloto anterior fica intacto:\n' "$BACKEND" "$N0"
-    printf 'as rodadas dele (inclusive a da falha de infraestrutura) continuam como tentativas.\n'
+    # Arquivos novos (continuacao, continuacao2, ...): nada das execuções anteriores é tocado.
+    local k=1 nome=continuacao
+    while compgen -G "$LOGS/piloto_redis_${BACKEND}_${nome}_*" >/dev/null; do
+      k=$((k + 1))
+      nome="continuacao$k"
+    done
+    ARQ_PASTAS="$LOGS/piloto_redis_${BACKEND}_${nome}_pastas.txt"
+    ROTULO="piloto_redis_${BACKEND}_${nome}"
+    sufixo_resumo="_${nome}"
+    printf 'CONTINUAÇÃO %s do piloto de %s a partir de N=%s. As execuções anteriores ficam intactas:\n' "$k" "$BACKEND" "$N0"
+    printf 'as rodadas válidas delas contam, e as que falharam continuam como tentativas.\n'
   elif compgen -G "$LOGS/piloto_redis_${BACKEND}_N*_lancamento.txt" >/dev/null; then
     pare "o piloto Redis de $BACKEND já foi lançado antes; não repita sem o revisor"
     return 1
@@ -541,46 +483,37 @@ principal() {
   espera_assentamento || return 1
   preflight || return 1
 
-  local n m ja codigo indice proximo aprovado_max=0 aprovados=() codigo_32=1 inicio=0 feitos=() infra_n=""
-  PASTA_ANTERIOR=""
+  local n codigo indice proximo aprovado_max=0 aprovados=() codigo_32=1 inicio=0 infra_n=""
   if [[ "$MODO" == continuacao ]]; then
-    # Os N abaixo de N0 foram aprovados no piloto anterior (a escalada só sobe com aprovação).
+    # Os N abaixo de N0 foram aprovados antes (a escalada só sobe com aprovação).
     for indice in "${!NIVEIS_PILOTO[@]}"; do
       n="${NIVEIS_PILOTO[$indice]}"
       if ((n == N0)); then inicio="$indice"; break; fi
       aprovados+=("$n")
       aprovado_max="$n"
-      if compgen -G "$LOGS/piloto_redis_${BACKEND}_N${n}_extras_2*_lancamento.txt" >/dev/null; then
-        feitos+=("$n")
-      fi
     done
-    if ! PASTA_ANTERIOR="$(pasta_do_nivel "$LOGS/piloto_redis_${BACKEND}_pastas.txt" "$aprovado_max")"; then
-      pare "não achei a pasta do N=$aprovado_max do piloto anterior (projeção do freio)"
-      return 1
-    fi
-    nota "do piloto anterior: N aprovados ${aprovados[*]}; rodadas extras já feitas em ${feitos[*]:-nenhum}"
+    nota "das execuções anteriores: N aprovados ${aprovados[*]}; as rodadas de N=$N0 já feitas contam"
   fi
-  # Fase 1: escalada, 2 rodadas por N, até o primeiro reprovado ou o freio.
+  # Fase 1: escalada, 2 válidas por N, até o primeiro reprovado ou o freio.
   for indice in "${!NIVEIS_PILOTO[@]}"; do
     ((indice >= inicio)) || continue
     n="${NIVEIS_PILOTO[$indice]}"
     proximo="${NIVEIS_PILOTO[$((indice + 1))]:-$N_EXPLORATORIO}"
-    rodar_nivel "$n" "$RODADAS_POR_NIVEL" "${ROTULO}_N${n}" || return 1
-    avaliar_nivel "$n" "$proximo" "$RODADAS_POR_NIVEL"
+    nivel "$n" "$aprovado_max" "$proximo" "$RODADAS_POR_NIVEL" "${ROTULO}_N${n}"
     codigo=$?
-    if ((codigo == 3)); then
-      pare "a sessão do N=$n não terminou normalmente (Docker sem resposta, limpeza, interrupção ou freio cego); veja $PASTA_NIVEL"
-      return 1
-    fi
-    if ((codigo == 5)); then
-      infra_n="$n"
-      nota "N=$n NÃO avaliado: FALHA DE INFRAESTRUTURA (Docker: prazo esgotado ou erro do daemon), não capacidade; a escalada para aqui (detalhes acima)"
-      break
-    fi
-    if ((codigo != 0 && codigo != 4)); then
-      nota "N=$n reprovado no piloto: capacidade atingida (detalhes acima)"
-      break
-    fi
+    case "$codigo" in
+      0|4) ;;
+      1) nota "N=$n reprovado no piloto: capacidade atingida ou rodada inválida que não é de infraestrutura (detalhes acima)"
+         break ;;
+      5) infra_n="$n"
+         nota "N=$n NÃO avaliado: FALHA DE INFRAESTRUTURA (Docker) também nas reposições (até $MAX_REPOSICOES); não é capacidade; a escalada para aqui"
+         break ;;
+      2) return 1 ;;
+      3) pare "a sessão do N=$n não terminou normalmente (Docker sem resposta, limpeza, interrupção ou freio cego); veja $PASTA_NIVEL"
+         return 1 ;;
+      *) pare "a avaliação do N=$n devolveu o código $codigo"
+         return 1 ;;
+    esac
     aprovado_max="$n"
     aprovados+=("$n")
     if ((n == 32)); then codigo_32="$codigo"; fi
@@ -588,58 +521,45 @@ principal() {
       nota "N=$n aprovado, mas o FREIO DE MEMÓRIA (projeção) impede o N=$proximo: a escalada para aqui"
       break
     fi
-    nota "N=$n aprovado ($RODADAS_POR_NIVEL/$RODADAS_POR_NIVEL válidas, VM com folga)"
-    PASTA_ANTERIOR="$PASTA_NIVEL"
+    nota "N=$n aprovado ($(valor validas) válidas; $(valor infra) falha(s) de infraestrutura excluída(s); VM com folga)"
   done
 
-  # Fase 2: +3 rodadas nos 2 maiores N aprovados (5 no total), do menor para o maior.
-  # Na continuação, os N que já tiveram as extras no piloto anterior não repetem.
+  # Fase 2: 5 válidas nos 2 maiores N aprovados (+3 rodadas), do menor para o maior.
+  # Conta o que já foi rodado: N que já tem as 5 não roda de novo.
   local extras=("${aprovados[@]: -2}")
   for n in "${extras[@]}"; do
-    ja=0
-    for m in "${feitos[@]}"; do
-      if ((m == n)); then ja=1; fi
-    done
-    if ((ja)); then
-      nota "N=$n: rodadas extras já feitas no piloto anterior"
-      continue
-    fi
-    rodar_nivel "$n" "$RODADAS_EXTRAS" "${ROTULO}_N${n}_extras" || return 1
-    avaliar_nivel "$n" 0 "$RODADAS_EXTRAS"
+    nivel "$n" 0 0 "$((RODADAS_POR_NIVEL + RODADAS_EXTRAS))" "${ROTULO}_N${n}_extras"
     codigo=$?
-    if ((codigo == 3)); then
-      pare "a sessão extra do N=$n não terminou normalmente; veja $PASTA_NIVEL"
-      return 1
-    fi
-    if ((codigo == 5)); then
-      nota "N=$n: FALHA DE INFRAESTRUTURA nas rodadas extras (Docker), não capacidade; N não aprovado por enquanto"
-      if ((n == 32)); then codigo_32=1; fi
-    elif ((codigo != 0)); then
-      nota "N=$n REPROVADO nas rodadas extras (o N só é aprovado com as 5 rodadas válidas)"
-      if ((n == 32)); then codigo_32=1; fi
-    else
-      nota "N=$n: rodadas extras válidas ($((RODADAS_POR_NIVEL + RODADAS_EXTRAS)) no total)"
-    fi
+    case "$codigo" in
+      0) nota "N=$n: $(valor validas) rodadas válidas no total ($(valor infra) falha(s) de infraestrutura excluída(s))" ;;
+      5) nota "N=$n: FALHA DE INFRAESTRUTURA também nas reposições das extras (Docker), não capacidade; N não aprovado por enquanto"
+         if ((n == 32)); then codigo_32=1; fi ;;
+      1) nota "N=$n REPROVADO nas rodadas extras (o N só é aprovado com as 5 rodadas válidas)"
+         if ((n == 32)); then codigo_32=1; fi ;;
+      2) return 1 ;;
+      *) pare "a sessão extra do N=$n não terminou normalmente (código $codigo); veja $PASTA_NIVEL"
+         return 1 ;;
+    esac
   done
 
   # Fase 3: 64 pares, EXPLORATÓRIO (fora do desenho oficial), 1 rodada, por último.
   if ((aprovado_max == 32 && codigo_32 == 0)); then
-    rodar_nivel "$N_EXPLORATORIO" 1 "${ROTULO}_N${N_EXPLORATORIO}_exploratorio" || return 1
-    avaliar_nivel "$N_EXPLORATORIO" 0 1
+    nivel "$N_EXPLORATORIO" 0 0 1 "${ROTULO}_N${N_EXPLORATORIO}_exploratorio"
     codigo=$?
-    if ((codigo == 3)); then
-      pare "a sessão EXPLORATÓRIA de N=$N_EXPLORATORIO não terminou normalmente; veja $PASTA_NIVEL"
-      return 1
-    fi
-    nota "N=$N_EXPLORATORIO EXPLORATÓRIO (fora do desenho oficial): $([[ $codigo == 0 ]] && echo válida || { [[ $codigo == 5 ]] && echo 'inválida (falha de infraestrutura)' || echo inválida; })"
+    case "$codigo" in
+      2) return 1 ;;
+      3) pare "a sessão EXPLORATÓRIA de N=$N_EXPLORATORIO não terminou normalmente; veja $PASTA_NIVEL"
+         return 1 ;;
+    esac
+    nota "N=$N_EXPLORATORIO EXPLORATÓRIO (fora do desenho oficial): $([[ $codigo == 0 ]] && echo válida || { [[ $codigo == 5 ]] && echo 'não avaliado (falha de infraestrutura)' || echo inválida; })"
   else
     nota "N=$N_EXPLORATORIO exploratório NÃO rodado (exige N=32 aprovado com as 5 rodadas e sem freio por projeção)"
   fi
 
   etapa "Resumo do piloto de capacidade"
-  # A tabela junta o piloto e a continuação (se houver) dos dois backends.
+  # A tabela junta o piloto e as continuações (se houver) dos dois backends.
   local todas=() arquivo outro
-  for arquivo in "$LOGS"/piloto_redis_{L-DVMM,L-QEMU}{,_continuacao}_pastas.txt; do
+  for arquivo in "$LOGS"/piloto_redis_L-*_pastas.txt; do
     if [[ -f "$arquivo" ]]; then mapfile -t -O "${#todas[@]}" todas <"$arquivo"; fi
   done
   outro="$LOGS/piloto_redis_$([[ "$BACKEND" == L-DVMM ]] && echo L-QEMU || echo L-DVMM)_pastas.txt"
@@ -648,10 +568,8 @@ principal() {
     --json "$LOGS/piloto_redis_capacidade_$(date +%Y%m%d_%H%M%S).json") \
     | tee "$LOGS/piloto_redis_resumo_${BACKEND}${sufixo_resumo}.txt"
   nota "maior N aprovado em $BACKEND: $aprovado_max (tabela em $LOGS/piloto_redis_resumo_${BACKEND}${sufixo_resumo}.txt)"
-  if [[ -n "$infra_n" && "$MODO" == continuacao ]]; then
-    concluido "NOVA falha de infraestrutura em N=$infra_n: mande a saída ao revisor (uma 2ª continuação não está prevista)."
-  elif [[ -n "$infra_n" ]]; then
-    concluido "falha de infraestrutura em N=$infra_n: mande a saída ao revisor. Para continuar (reboot antes): bash $BLOCOS/bloco_RP.sh $BACKEND continuacao $infra_n"
+  if [[ -n "$infra_n" ]]; then
+    concluido "falha de infraestrutura persistente em N=$infra_n (reposições esgotadas): mande a saída ao revisor. Para continuar (reboot antes; o que já foi rodado conta): bash $BLOCOS/bloco_RP.sh $BACKEND continuacao $infra_n"
   elif [[ -f "$outro" ]]; then
     concluido "mande a TABELA ao revisor. A Sarah escolhe os níveis (protocolo/niveis_redis.json) e a semente do sorteio Redis."
   else

@@ -95,10 +95,17 @@ class TestCapacidade(unittest.TestCase):
             self.assertFalse(cap.memoria_aprovada([], []))
             self.assertFalse(cap.memoria_aprovada([0.5], [{}, {}]))
             self.assertTrue(cap.memoria_aprovada([0.5, 0.2], [{}, {}]))
-            # Sem a leitura do aquecimento (fail-closed): não aprovado.
+            # Emenda de 07/12: sem a leitura do aquecimento, ociosas − 3 p.p. (60 % → 57 %).
             sem = gravar_sessao(raiz, "d", "L-DVMM", [(8, True, 180, 600), (8, True, 180, 600)],
                                 aquecimento=False)
             linha, = cap.resumir(cap.ler_rodadas([sem]))
+            self.assertTrue(linha["aprovado"])
+            self.assertAlmostEqual(linha["memoria_vm_livre_min"], 0.57)
+            self.assertEqual(linha["aquecimento_validadas"], 0)
+            # A folga decide: 22 % ociosa vira 19 % (< 20 %) sem a leitura do aquecimento.
+            justa = gravar_sessao(raiz, "e", "L-DVMM", [(8, True, 180, 220), (8, True, 180, 220)],
+                                  aquecimento=False)
+            linha, = cap.resumir(cap.ler_rodadas([justa]))
             self.assertFalse(linha["aprovado"])
             a, b = cap.ajustar_duracao(tabela)
             self.assertAlmostEqual(a + b * 1, 150, delta=5)
@@ -119,6 +126,61 @@ class TestCapacidade(unittest.TestCase):
             resumo = json.loads(saida.read_text())
             self.assertEqual([e["dentro_da_capacidade"] for e in resumo["estimativas"]],
                              [True, False])
+
+    def test_avaliar_nivel_do_piloto(self):
+        def rodada(n, valida=True, livre=600, aquecimento=600, **extra):
+            r = {"n": n, "valida": valida, "backend": "L-QEMU",
+                 "memoria_vm_pos_preparo": {"memtotal_kib": 1000, "memavailable_kib": livre},
+                 "memoria_vm_entre_fases": {"memtotal_kib": 1000, "memavailable_kib": livre}}
+            if aquecimento is not None:
+                r["memoria_vm_aquecimento"] = {"memtotal_kib": 1000, "memavailable_kib": aquecimento}
+            r.update(extra)
+            return r
+
+        infra = rodada(4, False, erro_execucao="TimeoutExpired: docker exec", falha_docker=True,
+                       categorias_falha=["falha_infraestrutura"])
+        # Freio antigo por falha da leitura do aquecimento (antes da emenda): infraestrutura.
+        atrasada = rodada(4, False, aquecimento=None, freio_memoria=True,
+                          categorias_falha=["falha_workload", "freio_memoria"],
+                          erro_execucao="FreioMemoria: freio de memória: leitura da VM falhou no meio "
+                                        "do aquecimento (memtier do aquecimento ativos) (leitura "
+                                        "terminou depois do fim previsto do aquecimento)")
+        self.assertTrue(cap.falha_infraestrutura(atrasada))
+        # 1 válida + 2 de infraestrutura: faltam rodadas (5), não é reprovação.
+        codigo, mensagens, contagem = cap.avaliar_nivel([rodada(4), infra, atrasada], 4, 2)
+        self.assertEqual(codigo, 5)
+        self.assertEqual(contagem, {"tentadas": 3, "validas": 1, "infra": 2, "faltam": 1})
+        self.assertIn("FALHA(S) DE INFRAESTRUTURA", mensagens[-1])
+        # As válidas de execuções diferentes contam juntas (L-QEMU N=4 de 07/12).
+        codigo, _, contagem = cap.avaliar_nivel([rodada(4), infra, atrasada, rodada(4)], 4, 2)
+        self.assertEqual((codigo, contagem["faltam"]), (0, 0))
+        # Sem rodadas: faltam todas.
+        self.assertEqual(cap.avaliar_nivel([], 8, 2)[0], 5)
+        # Freio do driver por % livre: capacidade.
+        freio = rodada(8, False, freio_memoria=True, categorias_falha=["falha_workload", "freio_memoria"],
+                       erro_execucao="FreioMemoria: freio de memória: VM com 10% livre (< 15%) entre as fases")
+        codigo, mensagens, _ = cap.avaliar_nivel([rodada(8), freio], 8, 2)
+        self.assertEqual(codigo, 1)
+        self.assertIn("FREIO DE MEMÓRIA do driver", mensagens[-1])
+        # Outra inválida (workload) também reprova.
+        self.assertEqual(cap.avaliar_nivel([rodada(8), rodada(8, False)], 8, 2)[0], 1)
+        # VM abaixo de 20 %: reprovado; sem a leitura do aquecimento, ociosas − 3 p.p.
+        self.assertEqual(cap.avaliar_nivel([rodada(8, livre=190, aquecimento=190)] * 2, 8, 2)[0], 1)
+        sem = rodada(8, livre=220, aquecimento=None)
+        self.assertEqual(cap.avaliar_nivel([sem, sem], 8, 2)[0], 1)
+        nao_validada = rodada(8, livre=220, aquecimento=220, leitura_aquecimento_ok=False)
+        self.assertEqual(cap.avaliar_nivel([nao_validada] * 2, 8, 2)[0], 1)
+        validada = rodada(8, livre=220, aquecimento=220, leitura_aquecimento_ok=True)
+        self.assertEqual(cap.avaliar_nivel([validada] * 2, 8, 2)[0], 0)
+        # Projeção do pico: 80 % em N=4 e 60 % em N=8 → 20 % em N=16 (< 25 %): código 4.
+        rodadas = [rodada(4, livre=800, aquecimento=800)] * 2 + [rodada(8, aquecimento=600)] * 2
+        codigo, mensagens, _ = cap.avaliar_nivel(rodadas, 8, 2, anterior=4, proximo=16)
+        self.assertEqual(codigo, 4)
+        self.assertIn("projetada para N=16: 20%", mensagens[-1])
+        # Sessão anormal ou freio cego: 3.
+        self.assertEqual(cap.avaliar_nivel([rodada(8)] * 2, 8, 2, sessao={"status": "freio_cego"})[0], 3)
+        self.assertEqual(cap.avaliar_nivel([rodada(8)] * 2, 8, 2,
+                                           sessao={"status": "docker_nao_responsivo"})[0], 3)
 
     def test_referencia_sysbench(self):
         # Redis N pares ≈ Sysbench 2N containers + logs/limpeza + 2 s.
