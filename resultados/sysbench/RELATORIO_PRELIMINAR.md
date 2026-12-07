@@ -6,7 +6,7 @@
 Rótulo usado neste relatório:
 - **[R]** = [RESULTADO, gerado por `scripts/analise_sysbench.py`, commit `3120295`]. Os arquivos estão em `resultados/sysbench/` (commit `1ed70e2`).
 - Os números de cada tabela marcada com [R] vêm de `tabelas.md` e dos CSV dessa pasta, sem edição manual.
-- **[E]** = [RESULTADO EXPLORATÓRIO, não pré-registrado, gerado por `scripts/analise_sysbench_exploratoria.py`, commit `87e1eee`]. Os arquivos estão em `resultados/sysbench/exploratoria/` (commit `0830462`). Esses números ficam só na seção 11 e não substituem a análise primária.
+- **[E]** = [RESULTADO EXPLORATÓRIO, não pré-registrado, gerado por `scripts/analise_sysbench_exploratoria.py`, commit `1ae6963`]. Os arquivos estão em `resultados/sysbench/exploratoria/` (commit `c124bc0`). Os números que já existiam na versão `87e1eee` não mudaram. Esses números ficam só na seção 11 e não substituem a análise primária.
 - Hipóteses levam o rótulo **[HIPÓTESE]**. Nenhuma afirmação causal vai além do que os dados mostram.
 
 ## 1. O que foi analisado
@@ -185,6 +185,9 @@ Vistas nos dados desta campanha:
   - Os IC e os testes tratam as 30 rodadas como independentes e não levam em conta o agrupamento por sessão.
   - Com só 2 sessões por backend, não há como estimar a variância entre sessões com precisão.
   - A diferença de 0,7–0,8 % entre backends, portanto, **não deve ser apresentada como robusta**.
+- **Carryover de RAM no L-DVMM:** depois de uma rodada com N=64, o baseline da rodada seguinte começa cerca de 216 MiB mais baixo (seção 11.5). Por isso, o delta de RAM de uma rodada, medido em relação ao baseline da própria rodada, depende do N da rodada anterior.
+  - A ordem aleatorizada espalha esse efeito entre os N, mas não o equilibra exatamente.
+  - Como sensibilidade, a seção 11.5 usa a RAM mínima absoluta e o delta em relação ao baseline de sessão. A conclusão de RAM se mantém, mas o tamanho da diferença em N=64 depende da referência (−354 a −625 MiB).
 - **Skew real:** a mediana em N=64 é de 207–246 ms e o máximo de 452–468 ms (seção 8), acima da faixa do piloto.
 - **Calibração (gate) em duas tentativas no L-DVMM:**
   - o K=8 de "ensaio" de 05/12 não foi usado (D4);
@@ -276,7 +279,10 @@ Como ler esta tabela:
 - **O que muda é a incerteza.**
   - O IC "ABBA" reamostra rodadas dentro de cada sessão. Ele ainda trata as sessões como fixas e não inclui a variação entre sessões.
   - A coluna "sessão como unidade" usa as 4 médias de sessão como observações. O IC fica em cerca de ±6 a ±8 %, porque o desvio-padrão entre sessões do mesmo backend é de 175 a 199 eventos/s em N ≥ 4, contra uma diferença de 76 a 95. Com só 2 sessões por backend (gl = 2), essa variância é mal estimada e a inferência é fraca.
-- **Pares de posições vizinhas:** os dois pares dão o mesmo sinal em N ≥ 4 (L-DVMM maior), com 0,36 a 0,96 %. A consistência do sinal é compatível com uma diferença pequena a favor do L-DVMM. O tamanho dela, porém, é menor que o salto entre as metades da campanha (cerca de 2,5 %), e o desenho não separa os dois com segurança.
+- **Sinal consistente nos pares de posições vizinhas:** nos dois pares (S1 vs S2 e S4 vs S3), o L-DVMM ficou à frente em N ≥ 4, com +0,36 a +0,96 %.
+- **Degrau entre as metades da campanha:** média(S3, S4) − média(S1, S2) = +2,14 % [1,94; 2,35] em N=4, +2,50 % [2,33; 2,67] em N=16 e +2,28 % [1,92; 2,59] em N=64 (E4b). Em N=1 o degrau é de −0,03 %.
+  - O ABBA equilibra esse degrau: cada backend tem uma sessão em cada metade (L-DVMM em S1 e S4; L-QEMU em S2 e S3), então ele não entra na diferença entre backends.
+- **Mesmo assim, não há robustez estatística:** nenhum Welch com Holm ficou abaixo de 0,05 (seção 3), e com a sessão como unidade o IC inclui o zero em todos os N. A consistência do sinal é compatível com uma diferença pequena a favor do L-DVMM, mas com 2 sessões por backend o desenho não a separa da variação entre sessões.
 - **CPU do host:** pela estimativa ABBA, o L-DVMM fica 0,05 a 0,06 p.p. abaixo em N ≥ 4. Com a sessão como unidade, o IC vai de cerca de −1 % a +1 %. A conclusão continua sendo de CPU equivalente.
 
 ### 11.3 Tendência no tempo — exploratória (não pré-registrada) [E]
@@ -291,7 +297,7 @@ Inclinação do EPS agregado contra as horas desde a 1ª rodada da sessão, com 
 | S4 L-DVMM (01h49–03h58) | 0,29 [−0,06; 0,63] | −0,13 [−0,44; 0,19] |
 
 - **Dentro da sessão:** nenhuma das 16 inclinações (4 sessões × 4 N, em `tendencia_inclinacoes.csv`) tem IC que exclua o zero. A da S2 em N=4 encosta no zero (limite superior +0,00001 %/h). Os sinais também variam entre as sessões.
-- **Entre as sessões:** a mudança aparece entre a S2 (fim às 22h53) e a S3 (início às 23h11). As sessões S1 e S2 ficam num nível e S3 e S4 em outro, cerca de 2,5 % acima (figuras `fig_tendencia_horario` e `fig_tendencia_ordem`).
+- **Entre as sessões:** a mudança aparece entre a S2 (fim às 22h53) e a S3 (início às 23h11). As sessões S1 e S2 ficam num nível e S3 e S4 em outro, de 2,1 a 2,5 % acima em N ≥ 4 (seção 11.2; figuras `fig_tendencia_horario` e `fig_tendencia_ordem`).
 - [HIPÓTESE] Cada sessão começa com um reboot (D18). Um nível diferente por boot, ou uma condição ambiente que mudou entre 23h e 4h (temperatura da sala, estado térmico ou de potência do notebook), é compatível com esse padrão. Frequência e temperatura não foram amostradas (D22), então isso **não é testável** com estes dados.
 
 Figuras: `exploratoria/fig_tendencia_ordem.png` / `.svg` e `exploratoria/fig_tendencia_horario.png` / `.svg`.
@@ -336,11 +342,60 @@ As faixas acima são lidas na figura. Os números exatos da recuperação estão
 - **L-QEMU, N=64:** a mediana volta para cerca de −40 MiB. A média no fim da recuperação (cerca de −100 MiB) é puxada por poucas rodadas com quedas grandes (mínimo de −887 MiB).
 - **Nos dois backends:** a RAM disponível do baseline cai ao longo de cada sessão (`rodadas.csv`, coluna `ram_disp_media_baseline_mib`). Isso não é exclusivo do L-DVMM.
 
+**Carryover: o delta de uma rodada depende da anterior** (`ram_carryover.csv`, E6b, L-DVMM):
+- **N=16:** o delta da média foi de −71,2 MiB quando a rodada anterior tinha N=64 (11 rodadas). Depois de N=1, 4 ou 16, ficou entre −158,6 e −170,7 MiB.
+- **N=1:** o delta foi de +49,1 MiB depois de N=64, contra −11,5 MiB depois de N=4.
+- **N=64:** o delta ficou entre −693,9 e −722,2 MiB quando a anterior tinha N=1, 4 ou 16. Só 1 rodada teve outra N=64 antes (−599,2 MiB).
+- **L-QEMU:** o efeito é menor. Em N=16, por exemplo, o delta foi de −6,0 MiB depois de N=64, contra −16,2 a −20,2 MiB nos outros casos.
+- A ordem aleatorizada dentro dos blocos espalha a rodada anterior entre os N, mas não a equilibra exatamente. As contagens de cada combinação estão na tabela E6b.
+
+**Sensibilidade: duas medidas que não usam o baseline da rodada** — exploratória (não pré-registrada) [E]
+
+| N | Mínima absoluta [R]: L-DVMM / L-QEMU / dif. | Delta da média vs. baseline de sessão (60 s): L-DVMM / L-QEMU / dif. [IC 95%] (Welch p Holm) |
+|---|---|---|
+| 1 | 7.037,2 / 6.877,2 / +160,0 | −827,2 / −1.046,8 / +219,6 [118,5; 310,5] (<0,001) |
+| 4 | 7.030,2 / 6.874,7 / +155,5 | −838,8 / −1.051,1 / +212,3 [125,6; 283,1] (<0,001) |
+| 16 | 6.899,2 / 6.842,1 / +57,1 | −967,2 / −1.083,9 / +116,6 [69,4; 164,4] (<0,001) |
+| 64 | 6.407,9 / 6.825,1 / −417,1 | −1.448,0 / −1.094,3 / −353,7 [−414,1; −285,9] (<0,001) |
+
+A mínima absoluta é a da análise primária (seção 6.2). O delta da mínima em relação à mínima do baseline de sessão dá praticamente os mesmos números (E6c).
+
+**Mudança de N=1 para N=64 dentro de cada backend** (`ram_variacao_N1_N64.csv`, E6d; MiB, com IC 95%):
+
+| Medida | L-DVMM | L-QEMU |
+|---|---|---|
+| Mínima absoluta | −629,3 [−741,3; −516,7] | −52,2 [−142,7; 14,9] |
+| Delta da média vs. baseline da rodada | −737,5 [−769,7; −708,0] | −87,9 [−167,6; −32,9] |
+| Delta da média vs. baseline de sessão | −620,8 [−709,4; −537,4] | −47,5 [−134,2; 17,5] |
+| Delta da mínima vs. baseline de sessão | −629,3 [−723,3; −542,8] | −52,2 [−136,4; 13,9] |
+
+**A conclusão de RAM se mantém?** Sim, na forma de "o L-DVMM perde muito mais RAM disponível quando N cresce".
+- De N=1 para N=64, o L-DVMM perde de 620 a 740 MiB em todas as medidas. O L-QEMU perde de 47 a 88 MiB, e o IC inclui o zero em 3 das 4 medidas.
+- Em N=64, o L-DVMM tem menos RAM disponível que o L-QEMU nas três medidas: −625 MiB (delta da rodada), −354 MiB (baseline de sessão) e −417 MiB (mínima absoluta). O tamanho da diferença depende da referência.
+- **O que muda:** com poucos containers, as medidas que não usam o baseline da rodada mostram o L-DVMM com **mais** RAM disponível que o L-QEMU (+155 a +220 MiB em N=1 e 4). A diferença entre os backends, portanto, não é um consumo maior do L-DVMM em qualquer N. Ela está em como a RAM do host varia com N.
+
 [HIPÓTESE] O padrão é compatível com o L-DVMM pedir memória ao host sob demanda quando os containers são criados e devolvê-la aos poucos depois da remoção, enquanto o L-QEMU manteria a memória da VM já ocupada desde o início. A RAM mínima do L-DVMM mais alta em N=1 e N=4 (seção 6.2) também é compatível com isso. Os dados não mostram o mecanismo, e isso não foi verificado na documentação dos backends.
+
+### 11.5b RQ4: escalabilidade em N nos dois backends
+
+As razões em relação ao N=1 e a eficiência por worker estão na análise primária e eram pré-registradas [R] (seção 5, `rq4_tendencia_N.csv`). A variação a partir de N=4 não estava no plano e é exploratória [E] (`rq4_variacao_desde_N4.csv`, E8).
+
+| Medida | L-DVMM | L-QEMU | L-DVMM − L-QEMU |
+|---|---|---|---|
+| EPS(N=4) / EPS(N=1) [R] | 3,601 [3,589; 3,614] | 3,580 [3,563; 3,597] | — |
+| Variação de N=4 para N=16 [E] | −2,15 % [−2,69; −1,59] | −2,32 % [−2,96; −1,67] | +0,18 p.p. [−0,67; 1,01] |
+| Variação de N=4 para N=64 [E] | −5,79 % [−6,31; −5,26] | −5,90 % [−6,55; −5,27] | +0,11 p.p. [−0,69; 0,94] |
+| Eficiência por worker vs. N=1, N=4 [R] | 0,900 [0,897; 0,903] | 0,895 [0,891; 0,899] | — |
+| Eficiência por worker vs. N=1, N=16 [R] | 0,220 [0,219; 0,221] | 0,219 [0,217; 0,220] | — |
+| Eficiência por worker vs. N=1, N=64 [R] | 0,053 [0,053; 0,053] | 0,053 [0,052; 0,053] | — |
+
+- **Os dois backends escalam do mesmo jeito.** O EPS agregado sobe cerca de ×3,6 de N=1 para N=4, cai cerca de 2,2–2,3 % até N=16 e 5,8–5,9 % até N=64.
+- A diferença entre os backends nessa queda é de 0,1–0,2 p.p., e o IC inclui o zero.
+- A estimativa do revisor (≈ ×3,6 e ≈ −5,8 a −5,9 % de N=4 para 64) está confirmada.
 
 ### 11.6 Rascunho da conclusão (para a Sarah e o revisor aprovarem)
 
-> No Sysbench CPU, a diferença de desempenho entre L-DVMM e L-QEMU foi pequena: 0,05 % com 1 container e 0,66 a 0,84 % a favor do L-DVMM com 4, 16 e 64 containers. Essa diferença é menor que a variação entre as duas sessões do mesmo backend (1,8 a 2,6 %), e nenhum teste de Welch ajustado ficou abaixo de 0,05. Não há evidência robusta de diferença de desempenho. A CPU do host foi equivalente nos dois backends (diferença de até 0,06 p.p., em torno de 33,6 % com 4 ou mais containers). A RAM disponível do host foi a única métrica com diferença grande e reprodutível. Com 64 containers, o L-DVMM reduziu a RAM disponível em cerca de 720 MiB em relação ao baseline da rodada nas duas sessões (−719,6 e −719,2 MiB), contra cerca de 95 MiB no L-QEMU (−98,8 e −90,7 MiB). A diferença já aparece com 16 containers (cerca de −130 contra −15 MiB). No L-DVMM, só parte dessa memória voltou nos 30 s de recuperação (cerca de −240 MiB no fim). Esses resultados valem para um único notebook, uma VM de 4 vCPU e uma carga só de CPU.
+> No Sysbench CPU, a diferença de desempenho entre L-DVMM e L-QEMU foi pequena: 0,05 % com 1 container e 0,66 a 0,84 % a favor do L-DVMM com 4, 16 e 64 containers. O sinal foi o mesmo nos dois pares de sessões vizinhas (S1 vs S2 e S4 vs S3: +0,36 a +0,96 %). O degrau de 2,1 a 2,5 % entre a primeira e a segunda metade da campanha não entra nessa comparação, porque no desenho ABBA cada backend tem uma sessão em cada metade. Mesmo assim, a diferença não tem robustez estatística: nenhum teste de Welch ajustado por Holm ficou abaixo de 0,05 (0,063 a 0,083), e com a sessão como unidade (2 por backend) o IC inclui o zero. A escalabilidade foi igual nos dois backends. O EPS agregado com 4 containers foi ×3,60 (L-DVMM) e ×3,58 (L-QEMU) o de 1 container. De 4 para 16 containers ele caiu 2,2–2,3 %, e de 4 para 64 caiu 5,8–5,9 % (diferença entre backends de 0,11 p.p., IC 95% de −0,69 a 0,94). A eficiência por worker em relação ao N=1 foi de 0,900 e 0,895 em N=4, 0,220 e 0,219 em N=16 e 0,053 nos dois em N=64. A CPU do host foi equivalente (diferença de até 0,06 p.p., em torno de 33,6 % com 4 ou mais containers). A RAM disponível do host foi a única métrica com diferença grande e reprodutível. De 1 para 64 containers, o L-DVMM perdeu de 620 a 740 MiB de RAM disponível, conforme a medida (mínima absoluta, ou delta em relação ao baseline da rodada ou da sessão), contra 47 a 88 MiB no L-QEMU. O resultado se repetiu nas duas sessões de cada backend: com 64 containers, o delta foi de −719,6 e −719,2 MiB no L-DVMM e de −98,8 e −90,7 MiB no L-QEMU. Com 1 ou 4 containers, o L-DVMM manteve até mais RAM disponível que o L-QEMU (155 a 220 MiB a mais nas medidas que não usam o baseline da rodada). A diferença, portanto, está em como a memória do host varia com o número de containers, e não num consumo maior em qualquer N. Depois de uma rodada com 64 containers, só parte da memória voltou nos 30 s de recuperação: o baseline da rodada seguinte começou cerca de 216 MiB mais baixo. Esses resultados valem para um único notebook, uma VM de 4 vCPU e uma carga só de CPU.
 
 ## 12. Reprodução (análises exploratórias)
 
