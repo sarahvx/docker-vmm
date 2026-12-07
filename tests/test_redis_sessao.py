@@ -26,8 +26,10 @@ class DockerSessao(DockerSimulado):
     """Acrescenta o que a sessão usa: image inspect, meminfo e .hgrm coerente."""
 
     def __init__(self, problema=None, ao_esperar=None, ao_parar=None, escala_hgrm=1,
-                 meminfo_vm=None):
+                 meminfo_vm=None, atraso_leitura_aquecimento_s=2):
         super().__init__(problema)
+        # Instante da leitura do aquecimento, em s depois do alvo (relógio da VM simulado).
+        self.atraso_leitura_aquecimento_s = atraso_leitura_aquecimento_s
         self.escala_hgrm = escala_hgrm
         self.meminfo_vm = meminfo_vm or (lambda: MEMINFO)
         self.ao_esperar = ao_esperar
@@ -37,6 +39,13 @@ class DockerSessao(DockerSimulado):
         if args[:2] == ("image", "inspect"):
             self.chamadas.append(args)
             return subprocess.CompletedProcess(args, 0, REFERENCIAS[args[-1]] + "\n", "")
+        if args[:2] == ("container", "exec") and prototipo.LER_MEMORIA_AQUECIMENTO in args:
+            self.chamadas.append(args)
+            caminhos = args[args.index(prototipo.LER_MEMORIA_AQUECIMENTO) + 1:]
+            antes = self.alvos["aquecimento"] + int(self.atraso_leitura_aquecimento_s * 10**9)
+            return subprocess.CompletedProcess(args, 0, json.dumps({
+                "clientes_iniciados": len(caminhos), "antes_ns": antes, "depois_ns": antes + 10**6,
+                "meminfo": self.meminfo_vm()}), "")
         if args[:2] == ("container", "exec") and "/proc/meminfo" in args:
             self.chamadas.append(args)
             return subprocess.CompletedProcess(args, 0, self.meminfo_vm(), "")
@@ -365,32 +374,42 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertNotIn("janela_carga_inicio", dados["_eventos"])
         self.assertFalse(any(fake.recursos.values()))
 
-    def test_timeout_do_docker_no_aquecimento_e_falha_de_infraestrutura(self):
-        # 07/12 (L-QEMU, N=4): o docker exec da consulta do aquecimento passou de 5 s.
+    def test_timeout_na_leitura_do_aquecimento_so_fica_registrado(self):
+        # 07/12 (L-QEMU, N=4): o docker exec sob carga passou do prazo. Emenda: melhor
+        # esforço; não invalida nem freia.
         class ExecLento(DockerSessao):
-            def __init__(self):
-                super().__init__()
-                self.timeouts = 1
-
             def __call__(self, *args, entrada=None, **kwargs):
-                if (self.timeouts and prototipo.CONSULTAR_ESTADOS in args
-                        and args[-1].endswith("aquecimento-iniciado.json")):
-                    self.timeouts -= 1
+                if prototipo.LER_MEMORIA_AQUECIMENTO in args:
+                    self.chamadas.append(args)
                     raise subprocess.TimeoutExpired(["docker", *args], kwargs.get("limite"))
                 return super().__call__(*args, entrada=entrada, **kwargs)
 
         with patch("sys.stdout"):
             codigo, dados, linhas, fake = self.executar(
                 ["--niveis", "1", "--repeticoes", "2", "--semente", "1"], fake=ExecLento())
-        self.assertEqual(codigo, 1)
-        # A sessão segue: não é freio nem capacidade; a 2ª rodada é válida.
-        self.assertEqual(dados["resultado_sessao.json"]["status"], "concluida_com_invalidas")
-        self.assertEqual([l["valida"] for l in linhas], ["False", "True"])
-        self.assertEqual(linhas[0]["categorias_falha"], "falha_infraestrutura")
-        self.assertIn("TimeoutExpired", linhas[0]["motivo"])
-        self.assertEqual(dados["resultado_sessao.json"]["categorias_falha"],
-                         ["falha_infraestrutura"])
+        self.assertEqual(codigo, 0)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "concluida")
+        self.assertEqual([l["valida"] for l in linhas], ["True", "True"])
+        self.assertEqual([l["aquecimento_leitura_ok"] for l in linhas], ["False", "False"])
+        self.assertEqual(linhas[0]["vm_memavailable_kib_aquecimento"], "")
+        rodada = dados[f"{linhas[0]['rodada']}/resultado_rodada.json"]
+        self.assertIn("TimeoutExpired", rodada["leitura_aquecimento_motivo"])
+        self.assertTrue(rodada["memoria_vm_aquecimento"]["falha_docker"])
+        self.assertEqual(rodada["categorias_falha"], [])
         self.assertFalse(any(fake.recursos.values()))
+
+    def test_prazo_da_leitura_do_aquecimento_vai_ate_o_fim_previsto(self):
+        rodada = object.__new__(prototipo.RodadaRedis)
+        rodada.pares = [prototipo.Par(1, "srv", "cli", servidor="srv", cliente="cli")]
+        limites = []
+
+        def falso_docker(*argumentos, limite=20, **_):
+            limites.append(limite)
+            return subprocess.CompletedProcess(["docker"], 0, '{"meminfo": ""}', "")
+
+        with patch.object(prototipo, "docker", side_effect=falso_docker):
+            rodada.ler_memoria_aquecimento(7.5)
+        self.assertEqual(limites, [7.5])
 
     def test_leitura_da_vm_sem_resposta_do_docker_freia_como_infraestrutura(self):
         def sem_resposta():
@@ -479,21 +498,21 @@ class TestSessaoRedis(unittest.TestCase):
         # Margem da leitura: consulta dos clientes, leitura da VM e fim do aquecimento − fim da leitura.
         tempos = next(v for k, v in dados.items()
                       if k.endswith("resultado_rodada.json"))["tempos_leitura_aquecimento"]
-        self.assertGreaterEqual(tempos["consulta_clientes_s"], 0)
+        self.assertIsNone(tempos["consulta_clientes_s"])   # consulta e leitura numa só chamada
         self.assertGreaterEqual(tempos["leitura_vm_s"], 0)
         self.assertGreater(tempos["margem_s"], 0)
         self.assertEqual(float(linhas[0]["aquecimento_margem_s"]), tempos["margem_s"])
         self.assertEqual(float(linhas[0]["aquecimento_leitura_vm_s"]), tempos["leitura_vm_s"])
-        self.assertEqual(float(linhas[0]["aquecimento_consulta_clientes_s"]),
-                         tempos["consulta_clientes_s"])
+        self.assertEqual(linhas[0]["aquecimento_consulta_clientes_s"], "")
+        self.assertEqual(linhas[0]["aquecimento_leitura_ok"], "True")
         self.assertEqual(int(linhas[0]["vm_memavailable_kib_entre_fases"]), 3000000)
-        # Ordem: libera o aquecimento → confirma que todos começaram → lê a VM → libera a medição.
+        # Ordem: libera o aquecimento → uma chamada lê a VM → libera a medição.
         chamadas = fake.chamadas
         liberar = [i for i, c in enumerate(chamadas) if prototipo.PUBLICAR_LIBERACAO in c]
-        confirmar = [i for i, c in enumerate(chamadas) if prototipo.CONSULTAR_ESTADOS in c
-                     and str(c[-1]).endswith("aquecimento-iniciado.json")]
-        meminfo = [i for i, c in enumerate(chamadas) if "/proc/meminfo" in c]
-        self.assertTrue(liberar[0] < confirmar[0] < meminfo[2] < liberar[1])
+        aquecimento = [i for i, c in enumerate(chamadas) if prototipo.LER_MEMORIA_AQUECIMENTO in c]
+        self.assertEqual(len(aquecimento), 1)
+        self.assertTrue(liberar[0] < aquecimento[0] < liberar[1])
+        self.assertTrue(str(chamadas[aquecimento[0]][-1]).endswith("aquecimento-iniciado.json"))
         self.assertIn("aquecimento", chamadas[liberar[0]])
         self.assertIn("medicao", chamadas[liberar[1]])
 
@@ -514,27 +533,43 @@ class TestSessaoRedis(unittest.TestCase):
                              if prototipo.PUBLICAR_LIBERACAO in c))   # medição não liberada
         self.assertFalse(any(fake.recursos.values()))
 
-    def test_aquecimento_nao_confirmado_aciona_o_freio(self):
-        with patch("sys.stdout"), patch.object(prototipo, "PRAZO_CONFIRMAR_AQUECIMENTO_S", -3):
+    def test_leitura_fora_do_aquecimento_dos_clientes_nao_vale_mas_nao_invalida(self):
+        # Timestamps dos clientes: no simulador o memtier do par 2 começa em alvo + 20 ms;
+        # uma leitura em alvo + 10 ms não pega todos ativos.
+        with patch("sys.stdout"):
             codigo, dados, linhas, fake = self.executar(
-                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"],
-                fake=DockerSessao("sem_aquecimento"))
-        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
-        self.assertIn("nem todos os clientes confirmaram o aquecimento", linhas[0]["motivo"])
-        self.assertEqual(sum("/proc/meminfo" in c for c in fake.chamadas), 2)  # não leu a VM
-        self.assertFalse(any("medicao" in c for c in fake.chamadas
-                             if prototipo.PUBLICAR_LIBERACAO in c))
-        self.assertFalse(any(fake.recursos.values()))
+                ["--niveis", "2", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao(atraso_leitura_aquecimento_s=0.01))
+        self.assertEqual(codigo, 0)
+        self.assertEqual(linhas[0]["valida"], "True")
+        self.assertEqual(linhas[0]["aquecimento_leitura_ok"], "False")
+        rodada = dados[f"{linhas[0]['rodada']}/resultado_rodada.json"]
+        self.assertIn("par-2: memtier do aquecimento não estava ativo", rodada["leitura_aquecimento_motivo"])
 
-    def test_leitura_atrasada_do_aquecimento_nao_vale(self):
-        with patch("sys.stdout"), patch.object(prototipo, "FASES", {**prototipo.FASES,
-                                                                    "aquecimento": -60}):
+    def test_validacao_da_leitura_pelos_timestamps(self):
+        with tempfile.TemporaryDirectory() as raiz:
+            pasta = Path(raiz) / "par-1"
+            pasta.mkdir()
+            (pasta / "aquecimento-estado.json").write_text(json.dumps(
+                {"inicio_monotonic_ns": 100, "fim_monotonic_ns": 200}))
+            leitura = {"memtotal_kib": 10, "memavailable_kib": 5, "antes_ns": 120, "depois_ns": 130}
+            self.assertEqual(sessao.validar_leitura_aquecimento(leitura, [pasta]), (True, ""))
+            ok, motivo = sessao.validar_leitura_aquecimento({**leitura, "depois_ns": 250}, [pasta])
+            self.assertFalse(ok)
+            ok, motivo = sessao.validar_leitura_aquecimento(leitura, [Path(raiz) / "par-2"])
+            self.assertIn("ilegível", motivo)
+            ok, motivo = sessao.validar_leitura_aquecimento({"erro": "x"}, [pasta])
+            self.assertEqual((ok, motivo), (False, "x"))
+
+    def test_sem_tempo_para_a_leitura_do_aquecimento_nao_tenta(self):
+        with patch("sys.stdout"), patch.object(prototipo, "LEITURA_AQUECIMENTO_MIN_S", 1000):
             codigo, dados, linhas, fake = self.executar(
                 ["--niveis", "1", "--repeticoes", "1", "--semente", "1"])
-        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
-        self.assertIn("depois do fim previsto do aquecimento", linhas[0]["motivo"])
-        self.assertLess(float(linhas[0]["aquecimento_margem_s"]), 0)
-        self.assertFalse(any(fake.recursos.values()))
+        self.assertEqual(codigo, 0)
+        self.assertEqual(linhas[0]["aquecimento_leitura_ok"], "False")
+        self.assertFalse(any(prototipo.LER_MEMORIA_AQUECIMENTO in c for c in fake.chamadas))
+        rodada = dados[f"{linhas[0]['rodada']}/resultado_rodada.json"]
+        self.assertIn("sem tempo antes do fim do aquecimento", rodada["leitura_aquecimento_motivo"])
 
     def test_memtotal_do_container_diferente_do_docker_info_cega_o_freio(self):
         with patch("sys.stdout"):

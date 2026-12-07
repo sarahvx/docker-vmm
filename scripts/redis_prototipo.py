@@ -59,13 +59,14 @@ MIN_SOBREPOSICAO_MS = 59_000
 # em voo no fim da medição (o Redis respondeu, o memtier não contou).
 GET_EM_VOO_MAX = 16
 LIMITE_OSCILACAO_RELOGIO_MS = 50
-# Rodada 8: leitura da memória da VM durante o aquecimento, com os N memtier do
-# aquecimento ativos; só vale se todos os clientes publicarem que começaram até
-# alvo + 8 s (o aquecimento acaba em alvo + 10 s). Fora da janela de medição.
-# 07/12/2026: a consulta começa em alvo + 2 s (antes, + 5 s) e o seu prazo vai até
-# alvo + 8 s; no L-QEMU com a VM saturada um docker exec passou de 5 s (piloto N=4).
+# Leitura da memória da VM durante o aquecimento (alvo + ~2 s), com os N memtier do
+# aquecimento ativos. Fora da janela de medição. Emenda de 07/12/2026: é MELHOR
+# ESFORÇO (um único docker exec, com prazo até o fim previsto do aquecimento); falha
+# ou prazo esgotado só ficam registrados. A leitura vale como pico só se os
+# timestamps dos clientes (relógio monotônico da VM) mostram os N memtier ativos
+# durante ela; essa conferência é feita depois da rodada, sem docker exec sob carga.
 LEITURA_AQUECIMENTO_S = 2
-PRAZO_CONFIRMAR_AQUECIMENTO_S = 8
+LEITURA_AQUECIMENTO_MIN_S = 1.0     # com menos tempo que isso até o fim, não tenta
 # Prazo operacional (não é critério de validade) para os clientes publicarem
 # estados e encerrarem. Cresce com N porque as chamadas Docker são sequenciais.
 PRAZO_CLIENTES_BASE_S = 25
@@ -84,6 +85,18 @@ temporario = destino.with_suffix('.tmp')
 temporario.write_text(json.dumps({'inicio_monotonic_ns': alvo}))
 temporario.replace(destino)
 print(alvo)
+"""
+# Uma chamada: conta os clientes que já publicaram o início do aquecimento, lê
+# /proc/meminfo e marca o relógio monotônico da VM antes e depois da leitura.
+LER_MEMORIA_AQUECIMENTO = """
+import json, sys, time
+from pathlib import Path
+iniciados = sum(Path(p).is_file() for p in sys.argv[1:])
+antes = time.monotonic_ns()
+meminfo = Path('/proc/meminfo').read_text()
+depois = time.monotonic_ns()
+print(json.dumps({'clientes_iniciados': iniciados, 'antes_ns': antes, 'depois_ns': depois,
+                  'meminfo': meminfo}))
 """
 CONSULTAR_ESTADOS = """
 import json, sys
@@ -290,7 +303,7 @@ class RodadaRedis:
                         "percentis": [50, 95, 99], "segundos_por_fase": FASES},
             "pre_rodada_s": PRE_RODADA_S, "antecedencia_barreira_s": ANTECEDENCIA_S,
             "leitura_aquecimento_s": LEITURA_AQUECIMENTO_S,
-            "prazo_confirmar_aquecimento_s": PRAZO_CONFIRMAR_AQUECIMENTO_S,
+            "leitura_aquecimento": "melhor_esforco_validada_por_timestamps",
             "recuperacao_s": duracao_recuperacao_s,
             "criterios_funcionais_ms": {
                 "folga_duracao": FOLGA_DURACAO_MS, "alerta_dispersao": LIMITE_DISPERSAO_MS,
@@ -464,23 +477,12 @@ class RodadaRedis:
             (self.pasta_par(par) / f"redis-{destino}.txt").write_text(info, encoding="utf-8")
             contadores_redis(info)
 
-    def clientes_aquecendo(self, prazo):
-        """True só se todos os clientes publicaram '<aquecimento>-iniciado.json' até o prazo."""
+    def ler_memoria_aquecimento(self, limite):
+        """Um docker exec no cliente do par 1 (melhor esforço; o chamador trata a falha)."""
         caminhos = [f"/dados/par-{par.numero}/aquecimento-iniciado.json" for par in self.pares]
-        while True:
-            # O exec nunca passa do prazo de confirmação (mínimo de 1 s por tentativa).
-            limite = max(1.0, prazo - time.monotonic())
-            resposta = docker("container", "exec", self.pares[0].cliente, "python3", "-B",
-                              "-c", CONSULTAR_ESTADOS, *caminhos, limite=limite, verificar=False)
-            if resposta.returncode == 0 and resposta.stdout.strip():
-                try:
-                    estados = json.loads(resposta.stdout)
-                except ValueError:
-                    return False
-                return all(e.get("codigo") == 0 for e in estados)
-            if time.monotonic() >= prazo:
-                return False
-            time.sleep(0.15)
+        resposta = docker("container", "exec", self.pares[0].cliente, "python3", "-B",
+                          "-c", LER_MEMORIA_AQUECIMENTO, *caminhos, limite=limite)
+        return json.loads(resposta.stdout)
 
     def executar_fases(self):
         self.registrar_contadores("antes-aquecimento")
@@ -488,16 +490,12 @@ class RodadaRedis:
         liberado = time.monotonic()
         fim_aquecimento = liberado + ANTECEDENCIA_S + FASES["aquecimento"]
         if self.ao_aquecimento:
-            # Leitura da VM no meio do aquecimento (pico com os memtier ativos). Fora da
-            # janela de medição; durante o aquecimento só há estas consultas.
+            # Leitura da VM no meio do aquecimento (pico com os memtier ativos), melhor
+            # esforço. Fora da janela de medição; durante o aquecimento só há esta chamada.
             time.sleep(ANTECEDENCIA_S + LEITURA_AQUECIMENTO_S)
-            inicio_consulta = time.monotonic()
-            aquecendo = self.clientes_aquecendo(
-                liberado + ANTECEDENCIA_S + PRAZO_CONFIRMAR_AQUECIMENTO_S)
-            consulta_s = time.monotonic() - inicio_consulta
-            self.evento("aquecimento_confirmado" if aquecendo else "aquecimento_nao_confirmado",
-                        detalhe=f"consulta_s={consulta_s:.3f}")
-            self.ao_aquecimento(aquecendo, fim_aquecimento, consulta_s)
+            self.evento("inicio_leitura_aquecimento")
+            self.ao_aquecimento(fim_aquecimento)
+            self.evento("fim_leitura_aquecimento")
         restante = fim_aquecimento - time.monotonic()
         if restante > 0:
             time.sleep(restante)

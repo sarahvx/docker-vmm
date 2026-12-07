@@ -80,7 +80,7 @@ COLUNAS = (
     "ram_disponivel_min_kib_recuperacao", "ram_disponivel_fim_recuperacao_kib",
     "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_aquecimento",
     "vm_memavailable_kib_entre_fases", "aquecimento_consulta_clientes_s",
-    "aquecimento_leitura_vm_s", "aquecimento_margem_s",
+    "aquecimento_leitura_vm_s", "aquecimento_margem_s", "aquecimento_leitura_ok",
     "vm_memavailable_kib_depois_medicao", "duracao_rodada_s", "interrupcao",
 )
 
@@ -277,6 +277,29 @@ def memoria_vm(rodada):
         return {"erro": f"{type(erro).__name__}: {erro}", "falha_docker": falha_do_docker(erro)}
 
 
+def validar_leitura_aquecimento(leitura, pastas_pares):
+    """A leitura do aquecimento vale como pico só se os N memtier do aquecimento estavam
+    ativos durante ela: início ≤ antes_ns e fim ≥ depois_ns, no relógio monotônico da VM
+    (aquecimento-estado.json que cada cliente grava). Não usa docker exec.
+    Devolve (ok, motivo)."""
+    if leitura.get("erro"):
+        return False, leitura["erro"]
+    antes, depois = leitura.get("antes_ns"), leitura.get("depois_ns")
+    if not leitura.get("memtotal_kib") or leitura.get("memavailable_kib") is None:
+        return False, "MemTotal/MemAvailable ausentes"
+    if not isinstance(antes, int) or not isinstance(depois, int) or depois < antes:
+        return False, "marcas de tempo da leitura ausentes ou inválidas"
+    for pasta in pastas_pares:
+        try:
+            estado = json.loads((Path(pasta) / "aquecimento-estado.json").read_text(encoding="utf-8"))
+            inicio, fim = estado["inicio_monotonic_ns"], estado["fim_monotonic_ns"]
+        except (OSError, ValueError, KeyError, TypeError) as erro:
+            return False, f"{Path(pasta).name}: estado do aquecimento ilegível ({type(erro).__name__})"
+        if not (isinstance(inicio, int) and isinstance(fim, int) and inicio <= antes and depois <= fim):
+            return False, f"{Path(pasta).name}: memtier do aquecimento não estava ativo durante a leitura"
+    return True, ""
+
+
 def conferir_memoria_host(caminho=None):
     try:
         memoria = ler_meminfo((caminho or MEMINFO_HOST).read_text(encoding="utf-8"))
@@ -451,27 +474,36 @@ class Sessao:
                         resumo["memtotal_diferenca_docker_info"] = conferir_memtotal_vm(
                             leitura, (rodada.configuracao.get("vm") or {}).get("ram_bytes"))
 
-            def frear_aquecimento(aquecendo, fim_previsto, consulta_s):
-                # Pico: memtier do aquecimento ativos. Fail-closed: sem confirmação de
-                # todos os clientes, ou leitura terminada depois do fim previsto do
-                # aquecimento, a leitura não vale e o freio age.
+            def ler_aquecimento(fim_previsto):
+                # Melhor esforço (emenda de 07/12/2026): nenhum docker exec sob carga decide
+                # validade ou freio. Falha ou prazo esgotado: só registro. Leitura obtida e
+                # abaixo do limite: freia como as outras (o valor é real, mesmo sem validar).
                 tempos = resumo["tempos_leitura_aquecimento"] = {
-                    "consulta_clientes_s": round(consulta_s, 3), "leitura_vm_s": None,
-                    "margem_s": None}
-                if not aquecendo:
-                    leitura = {"erro": "nem todos os clientes confirmaram o aquecimento a tempo"}
+                    "consulta_clientes_s": None, "leitura_vm_s": None, "margem_s": None}
+                limite = fim_previsto - time.monotonic()
+                if limite < prototipo.LEITURA_AQUECIMENTO_MIN_S:
+                    leitura = {"erro": f"sem tempo antes do fim do aquecimento ({limite:.2f} s)"}
                 else:
                     inicio_leitura = time.monotonic()
-                    leitura = memoria_vm(rodada)
+                    try:
+                        bruta = rodada.ler_memoria_aquecimento(limite)
+                        leitura = {**ler_meminfo(bruta.pop("meminfo")), **bruta,
+                                   "pares": n, "container": "cliente do par 1"}
+                    except (RuntimeError, OSError, ValueError, TypeError, KeyError, AttributeError,
+                            subprocess.SubprocessError) as erro:
+                        leitura = {"erro": f"{type(erro).__name__}: {erro}",
+                                   "falha_docker": falha_do_docker(erro)}
                     fim_leitura = time.monotonic()
                     # margem = fim previsto do aquecimento − fim da leitura (s); < 0 = atrasada.
                     tempos["leitura_vm_s"] = round(fim_leitura - inicio_leitura, 3)
                     tempos["margem_s"] = round(fim_previsto - fim_leitura, 3)
-                    if fim_leitura > fim_previsto:
-                        leitura["memavailable_kib_atrasada"] = leitura.pop("memavailable_kib", None)
-                        leitura["erro"] = "leitura terminou depois do fim previsto do aquecimento"
                 resumo["memoria_vm_aquecimento"] = leitura
-                conferir_memoria_vm(leitura, "no meio do aquecimento (memtier do aquecimento ativos)")
+                # Decidido depois da rodada, pelos timestamps dos clientes.
+                resumo["leitura_aquecimento_ok"] = False
+                resumo["leitura_aquecimento_motivo"] = leitura.get("erro") or "não conferida"
+                total, livre = leitura.get("memtotal_kib"), leitura.get("memavailable_kib")
+                if total and livre is not None:
+                    conferir_memoria_vm(leitura, "no meio do aquecimento (memtier do aquecimento ativos)")
 
             def frear_entre_fases():
                 resumo["memoria_vm_entre_fases"] = memoria_vm(rodada)
@@ -480,7 +512,7 @@ class Sessao:
 
             rodada.ao_iniciar_servidor = frear
             rodada.ao_entre_fases = frear_entre_fases
-            rodada.ao_aquecimento = frear_aquecimento
+            rodada.ao_aquecimento = ler_aquecimento
             rodada.preparar()
             # A pré-carga (10 000 chaves por servidor) já aconteceu aqui.
             resumo["memoria_vm_pos_preparo"] = memoria_vm(rodada)
@@ -511,6 +543,10 @@ class Sessao:
                     resumo["interrupcao"] = rodada.interrupcao_recuperacao
                     codigo = 128 + signal.Signals[rodada.interrupcao_recuperacao].value
                 resumo["falhas_instrumentacao"] = rodada.falhas_instrumentacao
+                if "memoria_vm_aquecimento" in resumo:
+                    ok, motivo = validar_leitura_aquecimento(
+                        resumo["memoria_vm_aquecimento"], [rodada.pasta_par(p) for p in rodada.pares])
+                    resumo["leitura_aquecimento_ok"], resumo["leitura_aquecimento_motivo"] = ok, motivo
                 if codigo == 0 and not resumo["erros_limpeza"] and not rodada.falhas_instrumentacao:
                     try:
                         resumo.update(rodada.auditar())
@@ -607,6 +643,7 @@ def linha_csv(resumo):
            for coluna, chave in (("aquecimento_consulta_clientes_s", "consulta_clientes_s"),
                                  ("aquecimento_leitura_vm_s", "leitura_vm_s"),
                                  ("aquecimento_margem_s", "margem_s"))},
+        "aquecimento_leitura_ok": resumo.get("leitura_aquecimento_ok"),
         "vm_memavailable_kib_depois_medicao": (resumo.get("memoria_vm_depois_medicao") or {}).get(
             "memavailable_kib"),
         "duracao_rodada_s": resumo.get("duracao_rodada_s"),
