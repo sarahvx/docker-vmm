@@ -13,13 +13,13 @@ Não os execute com o motor Docker sem a confirmação correspondente. Todos os
 comandos abaixo são para o checkout congelado e um terminal na raiz do
 repositório.
 
-## Valores ainda pendentes
+## Valores pendentes na época
 
 O mapeamento A/B está aprovado pela decisão D14: A=L-DVMM e B=L-QEMU. A
-semente proposta é `S=20261206`, ainda aguardando confirmação final da Sarah.
-Ela deve confirmar ou trocar `S`, executar o sorteio uma única vez e registrar
-o resultado em `protocolo/sorteio_sessoes.json`; até então, não há ordem
-oficial.
+semente proposta era `S=20261206`, depois confirmada pela equipe. O sorteio
+deveria ser executado uma única vez e registrado em
+`protocolo/sorteio_sessoes.json`; até então, não havia ordem oficial. O
+resultado está em [planejamento_sorteio.md](planejamento_sorteio.md).
 
 Depois que o JSON tiver sido registrado, carregue os valores dele sem
 sortear novamente:
@@ -269,7 +269,7 @@ apresenta EPS agregado coerente.
 
 Com o mapeamento D14, este cenário corresponde a `ABBA`.
 
-1. Faça boot limpo e confirme manualmente L-DVMM. No prompt de preparação
+1. Faça boot limpo e confirme manualmente L-DVMM. Na pergunta de preparação
    comum, informe `L-DVMM`.
 2. Faça K=8, revise a proposta, aprove e execute o piloto curto Ctrl+C real
    em `L-DVMM`, usando os comandos comuns.
@@ -291,7 +291,7 @@ scripts/lancar_sessao.sh \
 5. Verifique hashes e uma rodada pelo procedimento acima. Pare se qualquer
    verificação falhar.
 6. **Troca manual:** selecione L-QEMU no Docker Desktop. Rode preflight
-   oficial, responda ao prompt comum com `L-QEMU`, faça K=8, revise/aprove a
+   oficial, responda à pergunta comum com `L-QEMU`, faça K=8, revise/aprove a
    proposta, execute o piloto Ctrl+C real,
    o piloto L-QEMU N=1,2,4 ×2 e o manifesto L-QEMU.
 7. Lance cada sessão L-QEMU sequencialmente; espere o término e verifique
@@ -313,7 +313,7 @@ scripts/lancar_sessao.sh \
   --niveis 1 2 4 --repeticoes 30 --semente "$((SEMENTE_MESTRA + 3))"
 ```
 8. **Troca manual:** volte para L-DVMM e rode o preflight oficial novamente.
-   Responda ao prompt comum com `L-DVMM`. Lance a sessão 4 em L-DVMM,
+   Responda à pergunta comum com `L-DVMM`. Lance a sessão 4 em L-DVMM,
    `--sequencia ABBA`, posição 4, ID `sessao-4` e
    semente `S+4`. Valide SHA-256 e uma rodada.
 
@@ -329,7 +329,7 @@ scripts/lancar_sessao.sh \
 
 Com o mapeamento D14, este cenário corresponde a `BAAB`.
 
-1. Faça boot limpo e confirme manualmente L-QEMU. No prompt de preparação
+1. Faça boot limpo e confirme manualmente L-QEMU. Na pergunta de preparação
    comum, informe `L-QEMU`.
 2. Faça K=8, revise a proposta, aprove, execute o piloto Ctrl+C real, o piloto
    L-QEMU N=1,2,4 ×2 e registre o manifesto L-QEMU.
@@ -349,7 +349,7 @@ scripts/lancar_sessao.sh \
 ```
 
 4. Verifique hashes e uma rodada. **Troca manual:** selecione L-DVMM no Docker
-   Desktop. Rode preflight oficial, responda ao prompt comum com `L-DVMM`,
+   Desktop. Rode preflight oficial, responda à pergunta comum com `L-DVMM`,
    faça K=8, revise/aprove, piloto Ctrl+C
    real e manifesto L-DVMM.
 5. Lance cada sessão L-DVMM sequencialmente; espere o término e verifique
@@ -371,7 +371,7 @@ scripts/lancar_sessao.sh \
   --niveis 1 2 4 --repeticoes 30 --semente "$((SEMENTE_MESTRA + 3))"
 ```
 6. **Troca manual:** volte para L-QEMU e rode novo preflight oficial. Responda
-   ao prompt comum com `L-QEMU`. Lance a
+   à pergunta comum com `L-QEMU`. Lance a
    sessão 4 em L-QEMU, `--sequencia BAAB`, posição 4, ID `sessao-4` e
    semente `S+4`. Verifique hashes e uma rodada.
 

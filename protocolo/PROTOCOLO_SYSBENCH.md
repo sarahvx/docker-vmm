@@ -1,8 +1,11 @@
 # Protocolo Sysbench Linux — congelado antes da sessão 1
 
-**Estado:** CONGELADO em 06/12/2026, antes de qualquer K=8 oficial, sorteio ou
-sessão oficial. Tag local `protocolo-sysbench-congelado`. Decisões D1–D23
-aprovadas pela Sarah (operadora e responsável) e pelo revisor independente.
+> Versão editorial. O texto congelado antes da coleta está nas tags
+> `protocolo-sysbench-congelado` e `protocolo-sysbench-emenda-1/2/3`.
+
+Congelado em 06/12/2026, antes de qualquer K=8 oficial, sorteio ou sessão
+oficial (tag `protocolo-sysbench-congelado`). Decisões D1–D23 aprovadas pela
+equipe.
 Qualquer mudança posterior entra como desvio declarado, num commit próprio,
 sem apagar este texto. A operação está em
 [roteiro_manual_campanha.md](roteiro_manual_campanha.md).
@@ -12,7 +15,7 @@ sem apagar este texto. A operação está em
 - **Hardware:** Lenovo IdeaPad 1-15IAU7, i7-1255U (CPUs 0–3 = 2 P-cores com HT;
   4–11 = E-cores), ~11 GiB de RAM, Ubuntu, kernel 7.0.0-44-generic. VM do
   Docker: 4 vCPU, ~4 GiB, 1 GiB de swap.
-- **Backends** (escopo Linux aprovado pelo professor em 03/12): L-DVMM (Docker
+- **Backends** (escopo Linux definido com a orientação acadêmica em 03/12): L-DVMM (Docker
   Desktop + Docker VMM) e L-QEMU (Docker Desktop + QEMU/KVM). Windows
   congelado e preservado, fora desta campanha.
 - **Fator:** N containers simultâneos = 1, 2, 4. **Unidade experimental:** a
@@ -36,9 +39,9 @@ sem apagar este texto. A operação está em
   bater com o desenho, não uma mudança de desenho. O roteiro antigo
   (`roteiro_operacional_pre_k8.md`, com `--repeticoes 30` = 90 rodadas por
   sessão) estava errado e nunca foi executado.
-- **D19 — sementes:** semente mestra S = 20261206, confirmada pela Sarah.
+- **D19 — sementes:** semente mestra S = 20261206, confirmada pela equipe.
   Sorteio = `random.Random(S).choice(("ABBA","BAAB"))` em
-  `scripts/sortear_sessoes.py`, rodado uma vez pela Sarah; o
+  `scripts/sortear_sessoes.py`, rodado uma única vez; o
   `protocolo/sorteio_sessoes.json`, o sidecar `.sha256` e a versão do Python
   (`sorteio_sessoes.python.txt`) são comitados. Sessões 1–4: S+1…S+4.
   Continuações: S+10+k. Blocos extras: S+20+k (D21).
@@ -95,8 +98,9 @@ reserva e substituições (seção 5). D22 frequência e temperatura não amostr
 - **D18:** reboot limpo antes de cada sessão oficial (inclusive continuação e
   blocos extras) e antes de cada K=8, seguido de checklist e preflight
   oficial. A troca de backend é feita no Docker Desktop antes do reboot.
-- Só um terminal aberto (sem navegador, VS Code, agentes, Discord, Claude
-  Desktop). Claude Desktop desinstalado (o Cowork dele usa VM QEMU/KVM).
+- Só um terminal aberto (sem navegador, editores, Discord ou outros
+  aplicativos). Um aplicativo de desktop que cria a própria VM QEMU/KVM foi
+  desinstalado antes da campanha.
   Nenhuma VM de outro hipervisor: em L-DVMM nenhum processo QEMU; em L-QEMU
   só o QEMU do Docker Desktop. Módulo do VirtualBox descarregado
   (`systemctl stop vboxdrv.service`, reversível). Carregador ligado. Perfil
@@ -109,7 +113,7 @@ reserva e substituições (seção 5). D22 frequência e temperatura não amostr
   único** `kill -INT -- -<PID>` (launcher; o PID impresso é o do
   `systemd-inhibit`, que ignora SIGINT) e esperar a limpeza. Nunca mandar um
   segundo sinal: o handler continua ativo durante a limpeza e a
-  interromperia. Corrigir o handler fica para a Fase 5 (pós-campanha).
+  interromperia. Corrigir o handler fica para depois da campanha.
 
 ## 5. Falhas, reserva e substituições (D21)
 
@@ -178,7 +182,7 @@ Categorias: `falha_workload`, `falha_instrumentacao`, `falha_infraestrutura`.
 
 ## 8. Emenda 1 — declarada antes de qualquer dado (06/12/2026 ~11h20)
 
-Emenda aprovada pela Sarah e pelo revisor **antes** de qualquer K=8 oficial,
+Emenda aprovada pela equipe **antes** de qualquer K=8 oficial,
 piloto novo ou sessão oficial. O único registro novo desde o congelamento é o
 sorteio (commit `1595086`, ORDEM = ABBA). Não é um desvio: nenhum dado foi
 coletado sob a regra anterior. O texto das seções 1–7 fica como estava; a tag
@@ -215,8 +219,8 @@ código. Tag local: `protocolo-sysbench-emenda-2`.
   diferente de 0/8), a tentativa fica registrada como **calibração
   reprovada**: dados e proposta preservados, nunca aprovados. Em seguida:
   investigar a causa, reboot, K=8 completo de novo. Máximo de **2 tentativas
-  por backend**. Se a 2ª reprovar, a campanha para e é reavaliada com o
-  revisor. Todas as tentativas são reportadas no TCC.
+  por backend**. Se a 2ª reprovar, a campanha para e é reavaliada pela
+  equipe. Todas as tentativas são reportadas no TCC.
 - **(b) Tentativa 1 do L-DVMM: reprovada.** K=8 de 06/12 12:21:51–12:30:21
   (`dados/piloto/calibracao/20261206_122151_bbe9a7`), proposta
   `config/propostas/limiares_L-DVMM_20261206T153021Z.json` (SHA-256
@@ -237,13 +241,14 @@ código. Tag local: `protocolo-sysbench-emenda-2`.
 ## 10. Emenda 3 — N alto, recuperação e nova ordem (06/12/2026 ~17h, antes de qualquer dado oficial)
 
 Declarada depois dos pilotos de capacidade e **antes** de qualquer calibração
-aprovada e de qualquer sessão oficial. Decisões da operadora e do revisor.
+aprovada e de qualquer sessão oficial. Decisões da equipe.
 Tag local: `protocolo-sysbench-emenda-3`. Código congelado de novo na tag
 `pre-k8-codigo-congelado-3`.
 
 ### 10.1 Motivo e exceção ao congelamento
 
-- O professor considerou N = 1, 2, 4 pouco e pediu N alto (meta: até 128).
+- A orientação acadêmica considerou N = 1, 2, 4 pouco e pediu N alto (meta:
+  até 128).
 - Para testar N > 4 foi preciso mudar o código (o orquestrador só aceitava
   1, 2 e 4). A exceção à regra de congelamento foi aprovada porque **não
   existe calibração aprovada** (a tentativa 1 do L-DVMM foi reprovada, emenda
