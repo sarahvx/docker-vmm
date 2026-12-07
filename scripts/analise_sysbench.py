@@ -528,8 +528,31 @@ def escrever_markdown(caminho, meta, cont, resumo_, comp, rq4, sess_dif, skew):
     Path(caminho).write_text("\n".join(partes) + "\n", encoding="utf-8")
 
 
-CORES = {"L-DVMM": "#257de0", "L-QEMU": "#f47230"}   # paleta validada (2 cores)
+# Okabe-Ito: azul e laranja distinguíveis por daltônicos; além da cor, cada backend tem
+# marcador e estilo de linha próprios, e um deslocamento horizontal pequeno, para que as
+# duas séries apareçam mesmo quando os valores coincidem.
+CORES = {"L-DVMM": "#0072B2", "L-QEMU": "#E69F00"}
 MARCADORES = {"L-DVMM": "o", "L-QEMU": "s"}
+LINHAS = {"L-DVMM": "-", "L-QEMU": "--"}
+PREENCHIDO = {"L-DVMM": True, "L-QEMU": False}
+DESLOCAMENTO = {"L-DVMM": -0.08, "L-QEMU": 0.08}
+COR_DIFERENCA = "#333333"
+DPI_FIGURA = 200
+
+
+def estilo_backend(backend):
+    """Argumentos de errorbar/plot do backend (cor, marcador, linha, preenchimento)."""
+    cor = CORES[backend]
+    return {"color": cor, "marker": MARCADORES[backend], "linestyle": LINHAS[backend],
+            "markerfacecolor": cor if PREENCHIDO[backend] else "white",
+            "markeredgecolor": cor, "markeredgewidth": 1.5}
+
+
+def salvar_figura(fig, caminho_sem_ext):
+    """PNG (dpi >= 200) e SVG sem data, com hashsalt fixado por quem chama."""
+    for ext in ("png", "svg"):
+        fig.savefig(f"{caminho_sem_ext}.{ext}", dpi=DPI_FIGURA,
+                    metadata=None if ext == "png" else {"Date": None})
 
 
 def figuras(saida, resumo_, rq4, comp):
@@ -538,39 +561,62 @@ def figuras(saida, resumo_, rq4, comp):
     import matplotlib.pyplot as plt
     matplotlib.rcParams["svg.hashsalt"] = "analise_sysbench"   # SVG reprodutível
 
-    def grafico(nome, titulo, rotulo_y, series, referencia_zero=False,
-                nota="Barras: IC 95% bootstrap da média (30 rodadas por ponto)"):
-        fig, ax = plt.subplots(figsize=(6.4, 4.2), dpi=150)
-        finais = sorted(series, key=lambda s: s[2][-1])
-        for backend, xs, ys, infs, sups in series:
-            erro = [[y - i for y, i in zip(ys, infs)], [s - y for y, s in zip(ys, sups)]]
-            ax.errorbar(xs, ys, yerr=erro, color=CORES[backend], marker=MARCADORES[backend],
-                        markersize=6, linewidth=2, capsize=4, label=backend)
-            # rótulo direto no último ponto; o de maior valor sobe, o outro desce
-            desvio = 0 if len(series) == 1 else (8 if finais[-1][0] == backend else -8)
-            ax.annotate(backend, (xs[-1], ys[-1]), xytext=(10, desvio),
-                        textcoords="offset points", va="center", fontsize=9, color="#333333")
-        ax.margins(y=0.12)                                 # folga para os rótulos
-        if referencia_zero:
-            ax.axhline(0, color="#888888", linewidth=1)
-        ax.set_xscale("log", base=2)
-        ax.set_xticks(xs)
-        ax.set_xticklabels([str(x) for x in xs])
-        ax.set_xlim(min(xs) / 1.5, max(xs) * 2.2)
-        ax.set_xlabel("N (containers simultâneos)")
-        ax.set_ylabel(rotulo_y)
-        ax.set_title(titulo, fontsize=11)
+    def eixo(ax):
         ax.grid(True, color="#e5e5e5", linewidth=0.8)
         ax.set_axisbelow(True)
         for lado in ("top", "right"):
             ax.spines[lado].set_visible(False)
-        if len(series) > 1:
-            ax.legend(frameon=False, fontsize=9)
+
+    def barras(ys, infs, sups):
+        return [[y - i for y, i in zip(ys, infs)], [s - y for y, s in zip(ys, sups)]]
+
+    def grafico(nome, titulo, rotulo_y, series, diferenca=None, simples=None,
+                nota="Barras: IC 95% bootstrap da média (30 rodadas por ponto)"):
+        """series: (backend, Ns, médias, IC inf, IC sup); diferenca: (rótulo, Ns, dif, inf, sup)
+        num painel inferior com a linha do zero; simples: idem, como figura de uma série."""
+        niveis = sorted({n for s in series for n in s[1]} if series else set(simples[1]))
+        pos = {n: i for i, n in enumerate(niveis)}
+        if diferenca:
+            fig, (ax, axd) = plt.subplots(2, 1, figsize=(6.4, 6.2), sharex=True,
+                                          gridspec_kw={"height_ratios": [2.2, 1]})
+        else:
+            fig, ax = plt.subplots(figsize=(6.4, 4.6))
+            axd = None
+        for backend, xs, ys, infs, sups in series:
+            ax.errorbar([pos[x] + DESLOCAMENTO[backend] for x in xs], ys,
+                        yerr=barras(ys, infs, sups), markersize=6, linewidth=1.8,
+                        elinewidth=1.2, capsize=4, alpha=0.85, label=backend,
+                        **estilo_backend(backend))
+        if simples:
+            rotulo, xs, ys, infs, sups = simples
+            ax.errorbar([pos[x] for x in xs], ys, yerr=barras(ys, infs, sups),
+                        color=COR_DIFERENCA, marker="o", markersize=6, linewidth=1.8,
+                        elinewidth=1.2, capsize=4, alpha=0.85, label=rotulo)
+            ax.axhline(0, color="#888888", linewidth=1)
+        ax.set_ylabel(rotulo_y)
+        ax.margins(y=0.08)
+        eixo(ax)
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2, frameon=False,
+                  fontsize=9)
+        fig.suptitle(titulo, fontsize=11)
+        base = ax
+        if axd is not None:
+            rotulo, xs, ys, infs, sups = diferenca
+            axd.errorbar([pos[x] for x in xs], ys, yerr=barras(ys, infs, sups),
+                         color=COR_DIFERENCA, marker="D", markersize=5, linewidth=1.5,
+                         elinewidth=1.2, capsize=4, alpha=0.85)
+            axd.axhline(0, color="#888888", linewidth=1)
+            axd.set_ylabel(rotulo, fontsize=9)
+            axd.margins(y=0.15)
+            eixo(axd)
+            base = axd
+        base.set_xticks(range(len(niveis)))
+        base.set_xticklabels([str(n) for n in niveis])
+        base.set_xlim(-0.5, len(niveis) - 0.5)
+        base.set_xlabel("N (containers simultâneos)")
         fig.text(0.01, 0.01, nota, fontsize=7, color="#555555")
         fig.tight_layout(rect=(0, 0.03, 1, 1))
-        for ext in ("png", "svg"):
-            fig.savefig(Path(saida) / f"{nome}.{ext}", metadata=None if ext == "png" else
-                        {"Date": None})
+        salvar_figura(fig, Path(saida) / nome)
         plt.close(fig)
         return [f"{nome}.png", f"{nome}.svg"]
 
@@ -584,11 +630,26 @@ def figuras(saida, resumo_, rq4, comp):
                                [x["ic_inf"] for x in r], [x["ic_sup"] for x in r]))
         return series
 
+    def dif_comp(metrica, rotulo, relativa=True):
+        campos = (("dif_rel_pct", "rel_ic_inf", "rel_ic_sup") if relativa
+                  else ("diferenca", "dif_ic_inf", "dif_ic_sup"))
+        d = sorted((c for c in comp if c["metrica"] == metrica and c[campos[0]] is not None),
+                   key=lambda c: c["N"])
+        if not d:
+            return None
+        return (rotulo, [c["N"] for c in d], *([c[k] for c in d] for k in campos))
+
+    nota_dif = ("Barras: IC 95% bootstrap (30 rodadas por ponto). "
+                "Painel inferior: L-DVMM − L-QEMU, com IC 95% e linha do zero")
     arquivos = []
     arquivos += grafico("fig_eps_agregado", "EPS agregado por N", "EPS agregado (eventos/s)",
-                        series_resumo("eps_agregado"))
+                        series_resumo("eps_agregado"),
+                        diferenca=dif_comp("eps_agregado", "L-DVMM − L-QEMU (%)"),
+                        nota=nota_dif)
     arquivos += grafico("fig_eps_por_worker", "EPS por worker por N",
-                        "EPS por worker (eventos/s)", series_resumo("eps_por_worker"))
+                        "EPS por worker (eventos/s)", series_resumo("eps_por_worker"),
+                        diferenca=dif_comp("eps_por_worker", "L-DVMM − L-QEMU (%)"),
+                        nota=nota_dif)
     series_efi = []
     for backend in BACKENDS:
         r = sorted((x for x in rq4 if x["backend"] == backend), key=lambda x: x["N"])
@@ -598,19 +659,18 @@ def figuras(saida, resumo_, rq4, comp):
                                [x["eficiencia_ic_inf"] for x in r],
                                [x["eficiencia_ic_sup"] for x in r]))
     arquivos += grafico("fig_eficiencia_worker", "Eficiência por worker relativa ao N=1",
-                        "EPS por worker / EPS agregado em N=1", series_efi)
-    dif = sorted((c for c in comp if c["metrica"] == "eps_agregado"
-                  and c["dif_rel_pct"] is not None), key=lambda c: c["N"])
+                        "EPS por worker / EPS agregado em N=1 (adimensional)", series_efi)
+    dif = dif_comp("eps_agregado", "L-DVMM − L-QEMU")
     if dif:
         arquivos += grafico(
             "fig_diferenca_eps", "EPS agregado: diferença relativa L-DVMM − L-QEMU",
-            "Diferença relativa a L-QEMU (%)",
-            [("L-DVMM", [c["N"] for c in dif], [c["dif_rel_pct"] for c in dif],
-              [c["rel_ic_inf"] for c in dif], [c["rel_ic_sup"] for c in dif])],
-            referencia_zero=True,
+            "Diferença relativa a L-QEMU (%)", [], simples=dif,
             nota="Barras: IC 95% bootstrap da diferença relativa (30 + 30 rodadas por ponto)")
     arquivos += grafico("fig_cpu_host", "CPU total do host na janela de carga",
-                        "CPU total média (%)", series_resumo("cpu_total_media_pct"))
+                        "CPU total média (%)", series_resumo("cpu_total_media_pct"),
+                        diferenca=dif_comp("cpu_total_media_pct", "L-DVMM − L-QEMU (p.p.)",
+                                           relativa=False),
+                        nota=nota_dif)
     arquivos += grafico("fig_ram_host", "RAM disponível mínima na janela de carga",
                         "RAM disponível mínima (MiB)", series_resumo("ram_disp_min_mib"))
     return arquivos

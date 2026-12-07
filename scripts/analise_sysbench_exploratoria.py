@@ -644,12 +644,10 @@ def figuras(saida, linhas, curvas):
     matplotlib.rcParams["svg.hashsalt"] = "analise_sysbench_exploratoria"
     arquivos = []
 
-    def salvar(fig, nome, nota):
+    def salvar(fig, nome, nota, topo=1):
         fig.text(0.01, 0.01, nota, fontsize=7, color="#555555")
-        fig.tight_layout(rect=(0, 0.04, 1, 1))
-        for ext in ("png", "svg"):
-            fig.savefig(Path(saida) / f"{nome}.{ext}",
-                        metadata=None if ext == "png" else {"Date": None})
+        fig.tight_layout(rect=(0, 0.04, 1, topo))
+        primaria.salvar_figura(fig, Path(saida) / nome)
         plt.close(fig)
         arquivos.extend([f"{nome}.png", f"{nome}.svg"])
 
@@ -659,9 +657,14 @@ def figuras(saida, linhas, curvas):
         for lado in ("top", "right"):
             ax.spines[lado].set_visible(False)
 
+    def legenda_acima(fig, ax):
+        # legenda da figura entre o título e os painéis, fora da área dos dados
+        fig.legend(*ax.get_legend_handles_labels(), loc="upper center",
+                   bbox_to_anchor=(0.5, 0.93), ncol=4, frameon=False, fontsize=8)
+
     def serie(ax, x, y, sessao, backend, reta=True):
         ax.plot(x, y, linestyle="none", marker=primaria.MARCADORES[backend], markersize=4,
-                color=primaria.CORES[backend], alpha=0.75,
+                color=primaria.CORES[backend], alpha=0.85,
                 markerfacecolor=primaria.CORES[backend] if LINHA[sessao] == "-" else "white",
                 label=f"{NOME_CURTO[sessao]} {backend}")
         if reta and len(x) > 2:
@@ -682,12 +685,12 @@ def figuras(saida, linhas, curvas):
         ax.set_xlabel("Ordem da rodada na sessão (1–60)")
         ax.set_ylabel("EPS agregado (eventos/s)")
         eixo(ax)
-    eixos[0].legend(frameon=False, fontsize=8, ncol=2)
+    legenda_acima(fig, eixos[0])
     fig.suptitle("EPS agregado pela ordem da rodada — exploratória (não pré-registrada)",
                  fontsize=11)
     salvar(fig, "fig_tendencia_ordem",
            "Pontos: rodadas válidas. Retas: mínimos quadrados por sessão "
-           "(contínua = 1ª sessão do backend; tracejada = 2ª)")
+           "(contínua = 1ª sessão do backend; tracejada = 2ª)", topo=0.88)
 
     # tendência pelo horário de relógio (eixo comum às 4 sessões)
     import matplotlib.dates as mdates
@@ -708,11 +711,11 @@ def figuras(saida, linhas, curvas):
         ax.set_ylabel("EPS agregado (eventos/s)")
         ax.margins(y=0.12)
         eixo(ax)
-    eixos[0].legend(frameon=False, fontsize=8, ncol=2)
+    legenda_acima(fig, eixos[0])
     fig.suptitle("EPS agregado pelo horário — exploratória (não pré-registrada)", fontsize=11)
     salvar(fig, "fig_tendencia_horario",
            "Pontos: rodadas válidas. Retas: mínimos quadrados por sessão. "
-           "Sem medida de temperatura ou frequência (D22)")
+           "Sem medida de temperatura ou frequência (D22)", topo=0.88)
 
     # RAM ao longo de uma rodada N = 64
     if curvas:
