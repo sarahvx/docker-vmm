@@ -1,5 +1,14 @@
 # Pendências: testes herdados que leem o `config/` real
 
+> **RESOLVIDO (07/12/2026, ~10h -03:00).** Os 4 testes foram tornados
+> herméticos no `main` pelo commit `f9252f8` ("test: isolar do config/ real os
+> testes que esperam nao_calibrado"; `main` = `v0.6-baseline` = `0f2f815`, que
+> contém `ea4e8e6`). O `redis` recebeu o `main` pelo merge `57edd55`; o teste 4
+> (`test_redis_prototipo`) voltou à asserção hermética do `main` no commit
+> `917cc94` (o ajuste antigo `2c2a2e1` deixou de valer). **[VERIFICADO]** Suíte
+> do `redis`: 265 testes, **OK** (100 % verde, sem falhas conhecidas); `main`
+> sozinho: 204 testes, OK. O texto abaixo fica só como registro histórico.
+
 Versão de 06/12/2026 (noite, -03:00), branch `redis`. Registro para a correção **hermética**
 posterior no `v0.6-baseline` (depois da campanha Sysbench). Nenhum teste do
 Sysbench é alterado no `redis`.
@@ -34,14 +43,13 @@ comitado. Nos testes 1–3 o backend é `BACKEND_TESTE = "L-QEMU"`
 `baseline_sessao.json`) também dependem do arquivo real. No teste 4 o
 backend é `L-DVMM`.
 
-## Situação no branch `redis`
+## Situação no branch `redis` (histórico, até o merge `57edd55`)
 
-- Testes 1–3: **falham também no `redis`** e não são corrigidos aqui.
-- Teste 4: **corrigido no `redis`** pelo commit `2c2a2e1` (feito para o merge
-  de `1935767`). No `redis` ele passa.
+- Testes 1–3: falhavam também no `redis` e não foram corrigidos aqui.
+- Teste 4: tinha sido ajustado no `redis` pelo commit `2c2a2e1`.
 
-Ao reportar a suíte do `redis`: **"X OK + 3 falhas conhecidas (testes 1–3
-desta lista)"**. Qualquer falha fora desta lista é problema real.
+Até 07/12/2026 a suíte do `redis` era reportada como "X OK + 3 falhas
+conhecidas". **Desde o merge do `main`, qualquer falha é problema real.**
 
 ## Teste 4: o que mudou, linha a linha
 

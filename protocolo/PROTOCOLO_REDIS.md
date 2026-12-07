@@ -1,7 +1,9 @@
 # Protocolo Redis (Linux) — RASCUNHO
 
 **Estado:** RASCUNHO de 06/12/2026, preparado no branch `redis`, a partir de
-`v0.6-baseline` (commit `1bdb21c`; merge de `1935767` em 06/12). Decisões da
+`v0.6-baseline` (commit `1bdb21c`; merge de `1935767` em 06/12; merge do
+`main` = `0f2f815`, base oficial depois da campanha Sysbench, em 07/12/2026
+~10h -03:00, commit `57edd55`). Decisões da
 Sarah registradas na seção 10: DR1, DR3, DR5, DR8, DR9, DR10 (06/12/2026, noite,
 -03:00) e DR4, DR6, DR7 (06/12/2026 22h34 -03:00). Pendente: DR2. Datas e
 horas sempre em America/Sao_Paulo, com o fuso explícito. Mensagens de commits
@@ -642,16 +644,16 @@ no meio do aquecimento (10 s), não na medição (60 s), para não pôr
 `docker exec` na janela de medição; supõe-se a mesma memória por par nas duas
 fases [HIPÓTESE] (seção 6.2).
 
-### 11.1 Falhas herdadas da suíte de testes
+### 11.1 Falhas herdadas da suíte de testes — resolvidas
 
-**[VERIFICADO]** No HEAD de `origin/v0.6-baseline` (`1935767`) falham 4
-testes que leem o `config/` real (agora comitado). A lista exata, o motivo e
-o que mudou no 4º (o do Redis, já corrigido no `redis` pelo commit
-`2c2a2e1`) estão em
-[pendencias_testes_herdados.md](pendencias_testes_herdados.md). No `redis`
-falham só os 3 do Sysbench, que **não** são corrigidos aqui.
-Suíte reportada como "X OK + 3 falhas conhecidas (lista no arquivo)"; falha
-fora da lista é problema real.
+**[VERIFICADO]** Os 4 testes que liam o `config/` real foram tornados
+herméticos no `main` (commit `f9252f8`). O `redis` recebeu o `main` (`0f2f815`)
+pelo merge `57edd55` (07/12/2026, -03:00) e o teste do protótipo Redis voltou à
+versão hermética do `main` (`917cc94`). Suíte do `redis`: **265 testes, OK**
+(100 % verde); **qualquer falha é problema real**. Os testes de análise do
+Sysbench vindos do `main` precisam de `numpy`, `scipy` e `matplotlib`
+instalados. Histórico em
+[pendencias_testes_herdados.md](pendencias_testes_herdados.md).
 
 ## 12. O que só pode ser validado no notebook
 

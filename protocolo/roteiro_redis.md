@@ -17,7 +17,7 @@ Como usar (igual aos blocos do Sysbench):
   próximo passo (salvo em `~/campanha_logs/resumo_bloco_X_<horário>.txt`).
 - Parar uma sessão: **um único** `kill -INT -- -<PID>` e esperar a limpeza.
 
-## 0. Pegar o branch `redis` (sem merge)
+## 0. Pegar o branch `redis` (sem merge para o `main`)
 
 ```bash
 cd ~/docker-vmm
@@ -30,13 +30,12 @@ git merge-base --is-ancestor calibracoes-aprovadas HEAD && echo ANCESTRAL
 python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
 ```
 
-OK se aparecer: `ANCESTRAL` e, no fim da suíte, `FAILED (failures=3)` **só** com
-os 3 testes do Sysbench listados em
-[pendencias_testes_herdados.md](pendencias_testes_herdados.md)
-(`test_agregado_n1`, `test_agregado_n2`, `test_agregado_n4_e_ordem_da_barreira`).
-**[VERIFICADO]** Eles leem o `config/` real, e `config/limiares_*.json` está
-comitado desde `1935767`. Qualquer outra falha: PARE. **Não faça merge** com
-`v0.6-baseline`. Para voltar ao Sysbench: `git switch v0.6-baseline`.
+OK se aparecer: `ANCESTRAL` e, no fim da suíte, `OK` (265 testes em
+07/12/2026). **Qualquer falha: PARE.** **[VERIFICADO]** O `redis` já contém o
+`main` (`0f2f815`, merge `57edd55`); as antigas "3 falhas conhecidas" foram
+resolvidas no `main` (`f9252f8`). A suíte precisa de `numpy`, `scipy` e
+`matplotlib` (testes de análise do Sysbench). **Não faça merge** do `redis` para
+o `main` nem para o `v0.6-baseline`. Para voltar à base: `git switch main`.
 `config/` é rastreado: o Redis nunca escreve lá, e **nunca** use
 `aprovar_calibracao.py --substituir` (protocolo, seção 3.1).
 
