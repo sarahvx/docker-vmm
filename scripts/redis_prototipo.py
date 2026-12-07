@@ -98,12 +98,26 @@ def salvar_json(caminho, dados):
     temporario.replace(caminho)
 
 
+class ErroDocker(RuntimeError):
+    """Falha do próprio Docker (CLI ou daemon), não do comando rodado no container."""
+
+
+# Código de saída do CLI quando o erro é do daemon, não do comando no container.
+CODIGO_ERRO_DAEMON = 125
+
+
 def docker(*argumentos, entrada=None, limite=20, verificar=True):
     comando = ["docker", "--context", CONTEXTO, *argumentos]
     resultado = subprocess.run(comando, input=entrada, capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=limite)
     if verificar and resultado.returncode:
-        raise RuntimeError(f"Docker {' '.join(argumentos[:2])}: {resultado.stderr.strip()}")
+        mensagem = f"Docker {' '.join(argumentos[:2])}: {resultado.stderr.strip()}"
+        # Em exec/run o código pode ser do comando no container (workload); nos
+        # demais comandos (create, start, cp, inspect...) é sempre do Docker.
+        no_container = bool({"exec", "run"} & set(argumentos[:2]))
+        if not no_container or resultado.returncode == CODIGO_ERRO_DAEMON:
+            raise ErroDocker(mensagem)
+        raise RuntimeError(mensagem)
     return resultado
 
 
@@ -494,7 +508,11 @@ class RodadaRedis:
             restante = prazo - time.monotonic()
             if restante <= 0:
                 raise RuntimeError("Prazo de encerramento dos clientes esgotado.")
-            espera = docker("container", "wait", par.cliente, limite=restante)
+            try:
+                espera = docker("container", "wait", par.cliente, limite=restante)
+            except subprocess.TimeoutExpired as erro:
+                # Prazo dos clientes (workload), não do Docker: mesma mensagem do caso acima.
+                raise RuntimeError("Prazo de encerramento dos clientes esgotado.") from erro
             self.saidas[par.numero] = int(espera.stdout)
             self.evento("cliente_encerramento_observado", worker=par.numero,
                         detalhe=f"codigo={self.saidas[par.numero]}")

@@ -121,6 +121,12 @@ MEMINFO_HOST = Path("/proc/meminfo")
 class FreioMemoria(RuntimeError):
     """Memória abaixo do limite: a rodada para antes da carga e a sessão é encerrada."""
 
+    def __init__(self, mensagem, falha_docker=False):
+        super().__init__(mensagem)
+        # True quando o freio agiu porque a leitura da VM falhou no Docker (prazo ou
+        # erro do daemon): o freio continua agindo, mas a falha é de infraestrutura.
+        self.falha_docker = falha_docker
+
 
 class FreioCego(FreioMemoria):
     """O /proc/meminfo do container não é o da VM: o freio da VM não vale."""
@@ -256,6 +262,11 @@ def ler_meminfo(texto):
     return {"memtotal_kib": campos.get("MemTotal"), "memavailable_kib": campos.get("MemAvailable")}
 
 
+def falha_do_docker(erro):
+    """Prazo de um comando docker esgotado ou erro do próprio Docker: infraestrutura."""
+    return isinstance(erro, (subprocess.TimeoutExpired, prototipo.ErroDocker))
+
+
 def memoria_vm(rodada):
     """[HIPÓTESE] /proc/meminfo dentro do container mostra a memória da VM."""
     try:
@@ -263,7 +274,7 @@ def memoria_vm(rodada):
                                  "cat", "/proc/meminfo", limite=10)
         return ler_meminfo(saida.stdout)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as erro:
-        return {"erro": f"{type(erro).__name__}: {erro}"}
+        return {"erro": f"{type(erro).__name__}: {erro}", "falha_docker": falha_do_docker(erro)}
 
 
 def conferir_memoria_host(caminho=None):
@@ -297,7 +308,7 @@ def conferir_memoria_vm(memoria, momento):
     if not total or livre is None:
         raise FreioMemoria(f"freio de memória: leitura da VM falhou {momento} "
                            f"({memoria.get('erro', 'MemTotal/MemAvailable ausentes')}); "
-                           "sem leitura não segue")
+                           "sem leitura não segue", falha_docker=bool(memoria.get("falha_docker")))
     if livre / total < FREIO_VM_LIVRE_MIN:
         raise FreioMemoria(f"freio de memória: VM com {100 * livre / total:.0f}% livre "
                            f"(< {100 * FREIO_VM_LIVRE_MIN:.0f}%) {momento}")
@@ -371,7 +382,11 @@ def categorias_da_rodada(resumo):
         categorias.append("falha_infraestrutura")
     if resumo.get("falhas_instrumentacao"):
         categorias.append("falha_instrumentacao")
-    if resumo.get("erro_execucao") or resumo.get("erro_validacao"):
+    if resumo.get("falha_docker"):
+        # TimeoutExpired ou erro do Docker: não é capacidade nem workload.
+        if "falha_infraestrutura" not in categorias:
+            categorias.append("falha_infraestrutura")
+    elif resumo.get("erro_execucao") or resumo.get("erro_validacao"):
         categorias.append("falha_workload")
     if resumo.get("freio_memoria"):
         categorias.append("freio_memoria")
@@ -482,6 +497,7 @@ class Sessao:
             resumo["erro_execucao"] = f"{type(erro).__name__}: {erro}"
             resumo["freio_memoria"] = isinstance(erro, FreioMemoria)
             resumo["freio_cego"] = isinstance(erro, FreioCego)
+            resumo["falha_docker"] = falha_do_docker(erro) or getattr(erro, "falha_docker", False)
             codigo = 1
         finally:
             # Limpeza com sinais bloqueados; um sinal pendente só é tratado depois.

@@ -328,6 +328,18 @@ Nunca se invalida pelo valor medido.
 Categorias: `falha_workload` (3, 4, 5 e erro de execução), `falha_instrumentacao`
 (6 e interrupção), `falha_infraestrutura` (7 e Docker sem resposta),
 `freio_memoria` (9, junto com `falha_workload`).
+Desde 07/12/2026 (piloto L-QEMU, N=4: um `docker exec` passou do prazo de 5 s com
+a VM saturada), o **prazo esgotado de um comando docker** (`TimeoutExpired`) e o
+**erro do próprio Docker** (código 125 do CLI, ou falha de create, start, cp,
+inspect…) são `falha_infraestrutura`, não `falha_workload`. O código de saída do
+comando rodado dentro do container (`exec`) continua sendo do workload, e o
+prazo dos clientes (`container wait`) também. Se a leitura da VM do freio falhar
+por isso, o freio continua agindo (fail-closed), mas a rodada leva as duas
+categorias (`falha_infraestrutura` e `freio_memoria`). No piloto, uma falha de
+infraestrutura **não é capacidade atingida**: o N fica "não avaliado", a rodada
+continua contada como tentativa e fica fora da aprovação e da duração média. As
+rodadas gravadas antes dessa regra são reclassificadas só na leitura (pelo texto
+`TimeoutExpired`), sem alterar os arquivos.
 Limpeza não confirmada, Docker sem resposta ou freio de memória **encerram a
 sessão** (as rodadas seguintes poderiam ser contaminadas ou derrubar o Docker).
 

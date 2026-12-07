@@ -44,6 +44,27 @@ class TestCapacidade(unittest.TestCase):
         self.assertEqual(cap.duracao_com_recuperacao_oficial(
             {"duracao_rodada_s": 150.0, "recuperacao_s": 30}), 150.0)
 
+    def test_falha_de_infraestrutura_e_tentativa_mas_nao_reprova_o_n(self):
+        # Piloto L-QEMU de 07/12: N=4 com 1 TimeoutExpired do docker exec (gravado como
+        # falha_workload, antes da classificação) + continuação com 2 válidas.
+        with tempfile.TemporaryDirectory() as raiz:
+            antiga = gravar_sessao(raiz, "antiga", "L-QEMU", [(4, False, 43, 840), (4, True, 160, 840)])
+            arquivo = antiga / "rodada_b01_p01_N4" / "resultado_rodada.json"
+            resumo = json.loads(arquivo.read_text())
+            del resumo["erro_validacao"], resumo["memoria_vm_aquecimento"]
+            resumo.update(erro_execucao="TimeoutExpired: Command '['docker', ...]' timed out "
+                          "after 5 seconds", categorias_falha=["falha_workload"])
+            arquivo.write_text(json.dumps(resumo))
+            nova = gravar_sessao(raiz, "nova", "L-QEMU", [(4, True, 162, 830), (4, True, 158, 830)])
+            linha, = cap.resumir(cap.ler_rodadas([antiga]))
+            self.assertFalse(linha["aprovado"])          # só 1 rodada avaliada: não basta
+            linha, = cap.resumir(cap.ler_rodadas([antiga, nova]))
+        self.assertEqual((linha["tentadas"], linha["validas"], linha["falhas_infraestrutura"]),
+                         (4, 3, 1))
+        self.assertTrue(linha["aprovado"])
+        self.assertEqual(linha["duracao_media_s"], 160)  # sem a rodada abortada (43 s)
+        self.assertTrue(linha["motivos"][0].startswith("[infraestrutura] TimeoutExpired"))
+
     def test_tabela_n_maximo_e_estimativa(self):
         with tempfile.TemporaryDirectory() as raiz:
             dvmm = gravar_sessao(raiz, "a", "L-DVMM", [

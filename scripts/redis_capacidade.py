@@ -109,6 +109,19 @@ def _janela(resumo):
     return resumo.get("janela_vm") or resumo.get("diagnostico_janela") or {}
 
 
+def falha_infraestrutura(resumo):
+    """Rodada inválida por falha do Docker (prazo esgotado ou erro do daemon), não do N.
+
+    Rodadas anteriores à classificação (07/12) têm o TimeoutExpired como falha_workload:
+    a leitura reclassifica pelo texto do erro, sem alterar os arquivos.
+    """
+    if resumo.get("valida"):
+        return False
+    return ("falha_infraestrutura" in (resumo.get("categorias_falha") or [])
+            or bool(resumo.get("falha_docker"))
+            or str(resumo.get("erro_execucao") or "").startswith("TimeoutExpired"))
+
+
 def duracao_com_recuperacao_oficial(resumo):
     """Duração da rodada como se a recuperação fosse a oficial (30 s)."""
     recuperacao = resumo.get("recuperacao_s") or RECUPERACAO_OFICIAL_S
@@ -121,7 +134,11 @@ def resumir(rodadas):
         chave = (resumo["backend"], resumo["n"])
         celulas.setdefault(chave, []).append(resumo)
     tabela = []
-    for (backend, n), itens in sorted(celulas.items()):
+    for (backend, n), todas in sorted(celulas.items()):
+        # Todas as tentativas são reportadas; as falhas de infraestrutura (Docker) não
+        # contam na aprovação nem na duração média: a capacidade do N não foi avaliada nelas.
+        itens = [r for r in todas if not falha_infraestrutura(r)] or todas
+        infraestrutura = sum(map(falha_infraestrutura, todas))
         livres = [f for f in map(_fracao_livre, itens) if f is not None]
         picos = [f for f in map(_pico_host, itens) if f is not None]
         aquecimentos = [f for f in map(_fracao_aquecimento, itens) if f is not None]
@@ -132,8 +149,9 @@ def resumir(rodadas):
         sobreposicoes = [_janela(r)["sobreposicao_ms"] for r in itens
                          if _janela(r).get("sobreposicao_ms") is not None]
         validas = sum(bool(r.get("valida")) for r in itens)
-        motivos = sorted({(r.get("erro_validacao") or r.get("erro_execucao") or "")[:80]
-                          for r in itens if not r.get("valida")} - {""})
+        motivos = sorted({("[infraestrutura] " if falha_infraestrutura(r) else "")
+                          + (r.get("erro_validacao") or r.get("erro_execucao") or "")[:80]
+                          for r in todas if not r.get("valida")} - {""})
         memoria_ok = memoria_aprovada(livres, itens)
         consultas = [v for v in (_tempos_aquecimento(r).get("consulta_clientes_s") for r in itens)
                      if v is not None]
@@ -142,8 +160,8 @@ def resumir(rodadas):
         margens = [v for v in (_tempos_aquecimento(r).get("margem_s") for r in itens)
                    if v is not None]
         tabela.append({
-            "backend": backend, "n": n, "containers": 2 * n, "tentadas": len(itens),
-            "validas": validas,
+            "backend": backend, "n": n, "containers": 2 * n, "tentadas": len(todas),
+            "validas": validas, "falhas_infraestrutura": infraestrutura,
             "duracao_media_s": statistics.fmean(map(duracao_com_recuperacao_oficial, itens)),
             "recuperacao_max_s": max(r.get("recuperacao_s") or RECUPERACAO_OFICIAL_S
                                      for r in itens),
@@ -162,7 +180,8 @@ def resumir(rodadas):
             "get_s_mediana": statistics.median(
                 [r["metricas"]["throughput"]["get_s_redis_agregado"] for r in itens
                  if r.get("metricas")] or [float("nan")]),
-            "aprovado": validas == len(itens) >= RODADAS_POR_NIVEL and memoria_ok,
+            "aprovado": (validas == len(itens) >= RODADAS_POR_NIVEL and memoria_ok
+                         and not all(map(falha_infraestrutura, itens))),
             "motivos": motivos,
         })
     return tabela
@@ -275,7 +294,8 @@ def principal(argv=None):
         tempos = "/".join("?" if l[c] is None else f"{l[c]:.2f}" for c in (
             "aquecimento_consulta_max_s", "aquecimento_leitura_vm_max_s"))
         margem = "?" if l["aquecimento_margem_min_s"] is None else f"{l['aquecimento_margem_min_s']:.2f}"
-        print(f"{l['backend']} | {l['n']} | {l['containers']} | {l['validas']}/{l['tentadas']} "
+        infra = f" ({l['falhas_infraestrutura']} infra)" if l["falhas_infraestrutura"] else ""
+        print(f"{l['backend']} | {l['n']} | {l['containers']} | {l['validas']}/{l['tentadas']}{infra} "
               f"| {l['duracao_media_s']:.0f} | {l['skew_inicio_mediana_ms']}/{l['skew_inicio_max_ms']} "
               f"| {l['skew_acima_250_ms']} | {l['sobreposicao_min_ms']} | {livre} | {aquec} | {pico} "
               f"| {tempos}, {margem} "

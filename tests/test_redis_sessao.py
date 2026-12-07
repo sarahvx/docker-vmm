@@ -365,6 +365,53 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertNotIn("janela_carga_inicio", dados["_eventos"])
         self.assertFalse(any(fake.recursos.values()))
 
+    def test_timeout_do_docker_no_aquecimento_e_falha_de_infraestrutura(self):
+        # 07/12 (L-QEMU, N=4): o docker exec da consulta do aquecimento passou de 5 s.
+        class ExecLento(DockerSessao):
+            def __init__(self):
+                super().__init__()
+                self.timeouts = 1
+
+            def __call__(self, *args, entrada=None, **kwargs):
+                if (self.timeouts and prototipo.CONSULTAR_ESTADOS in args
+                        and args[-1].endswith("aquecimento-iniciado.json")):
+                    self.timeouts -= 1
+                    raise subprocess.TimeoutExpired(["docker", *args], kwargs.get("limite"))
+                return super().__call__(*args, entrada=entrada, **kwargs)
+
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "2", "--semente", "1"], fake=ExecLento())
+        self.assertEqual(codigo, 1)
+        # A sessão segue: não é freio nem capacidade; a 2ª rodada é válida.
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "concluida_com_invalidas")
+        self.assertEqual([l["valida"] for l in linhas], ["False", "True"])
+        self.assertEqual(linhas[0]["categorias_falha"], "falha_infraestrutura")
+        self.assertIn("TimeoutExpired", linhas[0]["motivo"])
+        self.assertEqual(dados["resultado_sessao.json"]["categorias_falha"],
+                         ["falha_infraestrutura"])
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_leitura_da_vm_sem_resposta_do_docker_freia_como_infraestrutura(self):
+        def sem_resposta():
+            raise subprocess.TimeoutExpired(["docker", "exec"], 10)
+
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao(meminfo_vm=sem_resposta))
+        # O freio continua agindo (fail-closed), mas a categoria é de infraestrutura.
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
+        self.assertEqual(linhas[0]["categorias_falha"], "falha_infraestrutura;freio_memoria")
+        self.assertTrue(dados[f"{linhas[0]['rodada']}/resultado_rodada.json"]["falha_docker"])
+
+    def test_erro_do_workload_continua_falha_de_workload(self):
+        self.assertEqual(sessao.categorias_da_rodada({"erro_execucao": "RuntimeError: Par 1 falhou"}),
+                         ["falha_workload"])
+        self.assertEqual(sessao.categorias_da_rodada(
+            {"erro_execucao": "TimeoutExpired: ...", "falha_docker": True}),
+            ["falha_infraestrutura"])
+
     def test_leitura_do_host_que_falha_aciona_o_freio(self):
         with tempfile.TemporaryDirectory() as raiz, self.assertRaises(sessao.FreioMemoria):
             sessao.conferir_memoria_host(Path(raiz) / "nao_existe")

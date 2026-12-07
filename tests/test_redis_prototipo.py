@@ -579,5 +579,22 @@ class TestRedisPrototipo(unittest.TestCase):
         self.assertEqual(resultado["status"], "bloqueado_por_gate_baseline")
 
 
+
+class TestErroDocker(unittest.TestCase):
+    def rodar(self, codigo, *argumentos):
+        resultado = subprocess.CompletedProcess(["docker"], codigo, "", "falhou")
+        with patch.object(redis.subprocess, "run", return_value=resultado):
+            redis.docker(*argumentos)
+
+    def test_erro_do_docker_e_do_comando_no_container(self):
+        with self.assertRaises(redis.ErroDocker):
+            self.rodar(1, "container", "start", "x")
+        with self.assertRaises(redis.ErroDocker):
+            self.rodar(redis.CODIGO_ERRO_DAEMON, "container", "exec", "x", "true")
+        with self.assertRaises(RuntimeError) as contexto:
+            self.rodar(1, "container", "exec", "x", "false")
+        self.assertNotIsInstance(contexto.exception, redis.ErroDocker)
+
+
 if __name__ == "__main__":
     unittest.main()
