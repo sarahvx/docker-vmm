@@ -1,0 +1,9 @@
+metrica,descricao,N,media_L-DVMM,media_L-QEMU,n_L-DVMM,n_L-QEMU,diferenca,dif_ic_inf,dif_ic_sup,welch_t,welch_gl,welch_p,mw_u,mw_p,observacao,welch_p_holm
+ram_disp_media_delta_sessao_mib,RAM disponível média: janela − baseline de sessão,1,-827.218249,-1046.831523,30,30,219.613275,118.450782,310.538108,4.387812,57.424158,4.961e-05,826.000000,2.831e-08,,4.961e-05
+ram_disp_media_delta_sessao_mib,RAM disponível média: janela − baseline de sessão,4,-838.766602,-1051.096272,30,30,212.329670,125.637715,283.057732,5.192866,47.485726,4.269e-06,838.000000,1.010e-08,,1.281e-05
+ram_disp_media_delta_sessao_mib,RAM disponível média: janela − baseline de sessão,16,-967.246899,-1083.896847,30,30,116.649948,69.430412,164.387918,4.688725,54.337004,1.891e-05,735.000000,2.597e-05,,3.781e-05
+ram_disp_media_delta_sessao_mib,RAM disponível média: janela − baseline de sessão,64,-1448.021289,-1094.283579,30,30,-353.737711,-414.105690,-285.901318,-10.643728,43.242144,1.171e-13,52.000000,4.183e-09,,4.684e-13
+ram_disp_min_delta_sessao_mib,RAM disponível mínima: janela − mínima do baseline de sessão,1,-816.738672,-1032.423828,30,30,215.685156,114.305234,309.680352,4.251217,57.587488,7.885e-05,813.000000,8.352e-08,,7.885e-05
+ram_disp_min_delta_sessao_mib,RAM disponível mínima: janela − mínima do baseline de sessão,4,-823.757552,-1034.976042,30,30,211.218490,120.394772,282.007549,5.099336,48.133031,5.709e-06,828.000000,2.390e-08,,1.713e-05
+ram_disp_min_delta_sessao_mib,RAM disponível mínima: janela − mínima do baseline de sessão,16,-954.802214,-1067.589714,30,30,112.787500,66.298304,159.940807,4.568679,52.895539,2.977e-05,732.000000,3.157e-05,,5.953e-05
+ram_disp_min_delta_sessao_mib,RAM disponível mínima: janela − mínima do baseline de sessão,64,-1446.057031,-1084.607292,30,30,-361.449740,-426.111191,-292.939958,-10.402664,43.024816,2.552e-13,52.000000,4.183e-09,,1.021e-12
