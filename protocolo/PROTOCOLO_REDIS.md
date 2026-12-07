@@ -388,16 +388,21 @@ obrigatória no RP), 300 s e preflight:
    desenho oficial**; aparece na tabela como EXPLORATÓRIO e não conta para o N
    máximo.
 
-N aprovado = todas as rodadas válidas (sobreposição ≥ 59 s e os demais
-critérios da seção 5) e VM com ≥ 20 % livre no menor valor entre pós-preparo,
-**meio do aquecimento** e entre-fases (rodada 8). A escalada para no primeiro N
-**reprovado**:
+N aprovado = rodadas válidas suficientes (2 na escalada; 5 nos N das extras),
+nenhuma outra rodada inválida (sobreposição ≥ 59 s e os demais critérios da
+seção 5) e VM com ≥ 20 % livre no menor valor entre pós-preparo, **meio do
+aquecimento** e entre-fases (rodada 8). Desde a emenda de 07/12/2026 (abaixo),
+falha de infraestrutura não reprova: a rodada é excluída e reposta, e a leitura
+do aquecimento que falhou é trocada pelas leituras ociosas − 3 p.p. A escalada
+para no primeiro N **reprovado**:
 
-- alguma rodada inválida; ou
-- memória livre da VM < 20 % nessas leituras, ou **sem a leitura do
-  aquecimento** em alguma rodada (fail-closed); ou
+- alguma rodada inválida que não seja de infraestrutura; ou
+- memória livre da VM < 20 % nessas leituras; ou
 - Docker sem resposta, limpeza não confirmada ou interrupção (PARE);
 - **freio de memória** (abaixo).
+
+Ou para com o N **não avaliado** quando as falhas de infraestrutura continuam
+depois de 2 reposições (abaixo); isso não é capacidade atingida.
 
 Saída: tabela por backend e N (válidas, duração, skew de início mediana/máximo,
 rodadas com skew > 250 ms, sobreposição mínima, memória livre, GET/s) e o maior
@@ -428,12 +433,12 @@ aquele N deixa de ser aprovado (o N máximo baixa) e o bloco segue.
 | Driver, antes de criar recursos | `MemAvailable` do host (`/proc/meminfo`) | ≥ 2 GiB | rodada inválida (`freio_memoria`) sem criar containers; sessão encerrada |
 | Driver, durante a criação | `MemAvailable/MemTotal` da VM a cada 8 servidores iniciados e no último | ≥ 15 % | para antes da carga, limpa, rodada inválida, sessão encerrada |
 | Driver, depois de criar os 2N (a **pré-carga já aconteceu**) | idem | ≥ 15 % | idem |
-| Driver, **no meio do aquecimento** (rodada 8: consulta a partir de alvo + ~2 s — até 07/12/2026, + ~5 s —, os N memtier do aquecimento ativos e confirmados) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada. Sem a confirmação de todos os clientes até alvo + 8 s, ou leitura terminada depois do fim do aquecimento: freio (fail-closed) |
+| Driver, **no meio do aquecimento** (rodada 8: alvo + ~2 s, os N memtier do aquecimento ativos) — **melhor esforço** desde a emenda de 07/12/2026 | idem | ≥ 15 % | leitura obtida e abaixo do limite: para **antes da medição**, limpa, rodada inválida, sessão encerrada. Leitura que falha, passa do prazo ou não pega os N memtier ativos: **só registro** (`leitura_aquecimento_ok` = false e o motivo), sem invalidar nem frear |
 | Driver, **entre as fases** (clientes ativos, antes de liberar a medição) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada |
 | Driver, depois da medição | idem | — | **só registro** |
 | Driver, na 1ª leitura de cada rodada | `MemTotal` do container × `MemTotal` do `docker info` | diferença ≤ 1 % | acima: **freio cego** (`freio_cego`): o RP e o RE dão **PARE** |
-| Bloco RP, entre níveis | **Pico da VM**: menor % livre da VM **no meio do aquecimento** no nível, projetado para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado |
-| Bloco RP, por nível | Menor % livre da VM entre pós-preparo, **meio do aquecimento** e entre-fases, em todas as rodadas | ≥ 20 % | nível reprovado. Sem a leitura do aquecimento em alguma rodada: nível **não aprovado** e não sobe (fail-closed) |
+| Bloco RP, entre níveis | **Pico da VM**: menor % livre da VM **no meio do aquecimento** no nível (sem a leitura validada: menor ociosa − 3 p.p.), projetado para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado |
+| Bloco RP, por nível | Menor % livre da VM entre pós-preparo, **meio do aquecimento** e entre-fases, nas rodadas válidas (sem a leitura do aquecimento validada: menor ociosa − 3 p.p.) | ≥ 20 % | nível reprovado |
 | Registro (sem freio) | `MemAvailable` mínimo do `host.csv` na janela de carga (`memoria_host_carga`, colunas `ram_disponivel_min_kib_carga`, `host_livre_min_pct_carga`) | — | conferência cruzada; aparece na tabela do RP |
 
 Ordem dentro da preparação [VERIFICADO no código]: os N servidores são
@@ -509,6 +514,52 @@ momento importa pouco: nos pilotos, a VM livre no aquecimento e entre as fases
 diferiram de −87 a +69 MiB, sem crescimento sistemático. A leitura entre as fases e as
 métricas da janela de medição não mudam.
 
+**Emenda de 07/12/2026 (~19h, antes do congelamento): nenhum `docker exec` sob
+carga decide validade ou freio.** Motivo: na continuação do piloto L-QEMU
+(N = 4), a leitura da VM no aquecimento levou 7,66 s e terminou 0,04 s depois do
+fim previsto do aquecimento; pela regra anterior isso virou freio de memória e
+o nível foi dado como "capacidade atingida", com a VM 84 % livre. No QEMU, o
+`docker exec` sob carga trava por segundos (consulta: até 2,51 s e uma acima de
+5 s; leitura: até 7,66 s); com os containers ociosos responde em décimos de
+segundo. **[VERIFICADO nos pilotos]** a leitura do aquecimento ficou no máximo
+1,73 p.p. abaixo da menor leitura ociosa da mesma rodada (L-DVMM, 32 pares), e
+≤ 0,85 p.p. nos demais níveis (L-DVMM 1 a 16 pares; L-QEMU 1, 2 e 4). Regras:
+
+1. **Leitura do aquecimento = melhor esforço.** Um único `docker exec` no
+   cliente do par 1, em alvo + ~2 s, conta os clientes que já publicaram o
+   início do aquecimento, lê `/proc/meminfo` e marca o relógio monotônico da VM
+   antes e depois. O prazo da chamada é o fim previsto do aquecimento (com
+   menos de 1 s até lá, não tenta). Falha ou prazo esgotado: só registro
+   (`leitura_aquecimento_ok` = false, `leitura_aquecimento_motivo`, duração), sem
+   invalidar a rodada nem frear. Leitura obtida e com < 15 % livre: freia como
+   as outras (o valor é real).
+2. **Validação depois da rodada, sem `docker exec`:** a leitura só vale como
+   pico se, para todos os N pares, o memtier do aquecimento começou antes dela e
+   terminou depois dela (`inicio_monotonic_ns` ≤ antes e `fim_monotonic_ns` ≥
+   depois em `aquecimento-estado.json`, mesmo relógio da VM).
+3. **Sem a leitura validada**, o pico da rodada é a menor leitura ociosa
+   (pós-preparo, entre-fases) **− 3 p.p.** (cerca de 1,7 × o maior valor
+   observado, 1,73 p.p.); a aprovação (≥ 20 %) e a projeção (≥ 25 %) usam esse
+   valor. **[HIPÓTESE]** a diferença cresce pouco com N; acima de 32 pares não
+   foi medida.
+4. **Piloto (BLOCO RP):** falha de infraestrutura (prazo de um comando docker
+   esgotado, erro do Docker, ou, nos dados anteriores a esta emenda, freio por
+   falha da leitura do aquecimento) **não é capacidade atingida**, nem na
+   mensagem nem na decisão: a rodada é excluída e reposta, até **2 reposições
+   por nível** em cada execução do bloco. Aprovação = rodadas válidas
+   suficientes e nenhuma reprovação (VM abaixo do limite, projeção, freio por %
+   livre ou outra rodada inválida). Todas as tentativas são relatadas.
+5. **Continuação:** começa no N em que a execução anterior parou (reboot,
+   checklist, 300 s e preflight), não altera nada do que já foi rodado e conta as
+   rodadas válidas já obtidas. Cada continuação grava em arquivos próprios
+   (`_continuacao`, `_continuacao2`, …). No L-QEMU, N = 4 já tem 2 válidas
+   (uma do piloto e uma da 1ª continuação) e 2 falhas de infraestrutura.
+
+O piloto L-DVMM inteiro e as rodadas do L-QEMU até esta emenda seguiram a regra
+anterior (leitura do aquecimento obrigatória, fail-closed); a reavaliação deles
+pela regra nova é feita só na leitura, sem alterar arquivos, e não muda nenhum
+nível do L-DVMM.
+
 **Por que não o host (rodada 8):** % livre do host não serve para o freio de
 25 %. Em repouso o host tem ~7,7–7,9 GiB livres (K=8: 8.241.512 KiB no
 L-DVMM, 8.089.800 KiB no L-QEMU) de ~11 GiB, e a VM ocupa no máximo ~4 GiB;
@@ -520,9 +571,9 @@ atingido (freio inerte). O mínimo do host na carga continua gravado, só como
 continua.
 
 **Leitura que falha também aciona o freio** (host sem `MemAvailable`, ou
-`docker exec … cat /proc/meminfo` com erro ou sem os campos): nunca segue sem
-freio. No RP, um nível sem a leitura do aquecimento em alguma rodada não é
-aprovado e não sobe.
+`docker exec … cat /proc/meminfo` com erro ou sem os campos), **exceto a do
+aquecimento** desde a emenda de 07/12/2026: as leituras com os containers
+ociosos (durante a criação, pós-preparo, entre-fases) nunca seguem sem freio.
 No RP, sessão encerrada pelo freio = nível reprovado (sem PARE). No RD, o
 BLOCO RE dá **PARE** com `freio_memoria` (não continuar sem o revisor).
 **[VERIFICADO em teste]** com Docker simulado e stubs; **[HIPÓTESE]** o
