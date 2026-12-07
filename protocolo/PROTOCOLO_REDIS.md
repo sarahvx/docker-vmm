@@ -4,7 +4,9 @@
 `v0.6-baseline` (commit `1bdb21c`; merge de `1935767` em 06/12). Decisões da
 Sarah registradas na seção 10: DR1, DR3, DR5, DR8, DR9, DR10 (06/12/2026, noite,
 -03:00) e DR4, DR6, DR7 (06/12/2026 22h34 -03:00). Pendente: DR2. Datas e
-horas sempre em America/Sao_Paulo, com o fuso explícito. O
+horas sempre em America/Sao_Paulo, com o fuso explícito. Mensagens de commits
+anteriores (ex.: `1e0fdab`) citam "07/12" por causa do UTC; a data correta é
+06/12/2026, noite, -03:00. O
 resto é **[PROPOSTA]**, salvo quando outro rótulo aparece. As decisões são da Sarah
 (operadora e responsável) e do revisor. Este arquivo não muda o
 [PROTOCOLO_SYSBENCH.md](PROTOCOLO_SYSBENCH.md), que continua congelado. A
@@ -136,8 +138,13 @@ Redis não muda o que o gate mede.
 - Nunca usar `aprovar_calibracao.py --substituir` com arquivo rastreado (3.1 b).
 - **Gate reprovado 2 vezes seguidas = PARE.** Se o baseline de sessão de 60 s
   reprovar, o BLOCO RD dá PARE e permite **uma** nova tentativa da mesma sessão
-  (depois do ok do revisor, reboot e checklist; mesma semente, nenhuma rodada
-  tinha rodado). Se reprovar de novo, o BLOCO RD dá PARE e recusa novas
+  (**aprovada pela Sarah com condição**, rodada 8): depois do ok do revisor, a
+  nova tentativa repete o checklist **completo**, como numa sessão nova
+  (confirmações manuais, checklist, imagens, captura, espera de 300 s e
+  preflight), mais o **reboot conferido** (D18: o `uptime -s` tem de ser
+  posterior ao lançamento bloqueado; senão PARE antes de lançar) e a
+  **mitigação de tela obrigatória**. Mesma semente; nenhuma rodada tinha
+  rodado. Se reprovar de novo, o BLOCO RD dá PARE e recusa novas
   tentativas: nova decisão da Sarah, **com emenda**; **sem recalibração
   silenciosa**. A tentativa bloqueada fica na pasta de dados e é relatada.
   **[VERIFICADO em teste com stubs]**
@@ -350,11 +357,13 @@ obrigatória no RP), 300 s e preflight:
    máximo.
 
 N aprovado = todas as rodadas válidas (sobreposição ≥ 59 s e os demais
-critérios da seção 5) e VM com ≥ 20 % livre. A escalada para no primeiro N
+critérios da seção 5) e VM com ≥ 20 % livre no menor valor entre pós-preparo,
+**meio do aquecimento** e entre-fases (rodada 8). A escalada para no primeiro N
 **reprovado**:
 
 - alguma rodada inválida; ou
-- memória livre da VM depois de criar os containers < 20 %; ou
+- memória livre da VM < 20 % nessas leituras, ou **sem a leitura do
+  aquecimento** em alguma rodada (fail-closed); ou
 - Docker sem resposta, limpeza não confirmada ou interrupção (PARE);
 - **freio de memória** (abaixo).
 
@@ -387,11 +396,13 @@ aquele N deixa de ser aprovado (o N máximo baixa) e o bloco segue.
 | Driver, antes de criar recursos | `MemAvailable` do host (`/proc/meminfo`) | ≥ 2 GiB | rodada inválida (`freio_memoria`) sem criar containers; sessão encerrada |
 | Driver, durante a criação | `MemAvailable/MemTotal` da VM a cada 8 servidores iniciados e no último | ≥ 15 % | para antes da carga, limpa, rodada inválida, sessão encerrada |
 | Driver, depois de criar os 2N (a **pré-carga já aconteceu**) | idem | ≥ 15 % | idem |
+| Driver, **no meio do aquecimento** (rodada 8: alvo + ~5 s, os N memtier do aquecimento ativos e confirmados) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada. Sem a confirmação de todos os clientes até alvo + 8 s, ou leitura terminada depois do fim do aquecimento: freio (fail-closed) |
 | Driver, **entre as fases** (clientes ativos, antes de liberar a medição) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada |
 | Driver, depois da medição | idem | — | **só registro** |
 | Driver, na 1ª leitura de cada rodada | `MemTotal` do container × `MemTotal` do `docker info` | diferença ≤ 1 % | acima: **freio cego** (`freio_cego`): o RP e o RE dão **PARE** |
-| Bloco RP, entre níveis | **Pico**: `MemAvailable` mínimo do `host.csv` na janela de carga, em % do `MemTotal` do host, projetado para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado. Sem o pico em alguma rodada do nível: também não sobe |
-| Bloco RP, por nível | VM livre mínima depois de criar os 2N | ≥ 20 % | nível reprovado (critério já existente) |
+| Bloco RP, entre níveis | **Pico da VM**: menor % livre da VM **no meio do aquecimento** no nível, projetado para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado |
+| Bloco RP, por nível | Menor % livre da VM entre pós-preparo, **meio do aquecimento** e entre-fases, em todas as rodadas | ≥ 20 % | nível reprovado. Sem a leitura do aquecimento em alguma rodada: nível **não aprovado** e não sobe (fail-closed) |
+| Registro (sem freio) | `MemAvailable` mínimo do `host.csv` na janela de carga (`memoria_host_carga`, colunas `ram_disponivel_min_kib_carga`, `host_livre_min_pct_carga`) | — | conferência cruzada; aparece na tabela do RP |
 
 Ordem dentro da preparação [VERIFICADO no código]: os N servidores são
 criados e iniciados primeiro (leituras a cada 8, **sem dados**); depois, par a
@@ -408,26 +419,42 @@ servidor), mas a leitura "depois de criar" e a "entre as fases" incluem.
 |---|---|---|---|
 | Durante a criação (a cada 8 e no último) | os já iniciados, **sem dados** | containers dos clientes ainda não criados | não |
 | Pós-preparo ("depois de criar os 2N") | N, com a pré-carga | containers iniciados, só o `redis_cliente.py` esperando a liberação; **memtier não iniciado** | não |
+| **Meio do aquecimento** (rodada 8) | N, com a pré-carga, recebendo GETs | **N memtier ativos** (cada cliente publica `aquecimento-iniciado.json` logo depois de iniciar o memtier; a leitura só vale com os N) | não iniciado |
 | Entre-fases | N, com a pré-carga | **memtier já encerrou** (o estado da fase só é publicado depois de o processo sair) | não iniciado (o cliente espera a liberação) |
 | Depois-medição | N, com a pré-carga | — | **já encerrados** (o driver espera `docker container wait` de todos) |
 
-**O memtier da medição não está ativo em nenhuma leitura da VM.** Por isso as
-leituras da VM **não medem o pico**. O pico é o **mínimo do `MemAvailable` do
-`host.csv` durante a carga** (janela `janela_carga_inicio` .. `janela_carga_fim`,
-do comando de liberar a medição até o fim observado dos clientes), lido pelo
-coletor do host, **sem nenhum `docker exec` dentro da janela de medição** (dentro
-dela o driver só chama `docker container wait`). Esse mínimo vai para o
-`resultado_rodada.json` (`memoria_host_carga`) e para o CSV da rodada
-(`ram_disponivel_min_kib_carga`, `host_memtotal_kib`, `host_livre_min_pct_carga`),
-e é ele que entra na projeção de 25 % do BLOCO RP. **[VERIFICADO em teste]**
-**[HIPÓTESE]** a memória que a VM usa aparece no `MemAvailable` do host (a VM
-é um processo do host); a memória que a VM libera pode não voltar ao host na
-hora, então o pico do host tende a ser conservador. Os freios da VM (15 %, 20 %)
-continuam valendo como estão.
+**O memtier da medição não está ativo em nenhuma leitura da VM**, e não pode
+haver `docker exec` dentro da janela de medição. Por isso o **pico** é lido no
+**meio do aquecimento**, que tem a mesma carga por par (mesmo comando do
+memtier, 16 conexões, pipeline 1) e fica **fora** da janela de medição. Como é
+feito [VERIFICADO no código e em teste com Docker simulado]: depois de liberar
+o aquecimento, o driver espera 2 s + 5 s (alvo + ~5 s), confere com uma
+consulta ao volume compartilhado que **todos** os clientes publicaram
+`aquecimento-iniciado.json` (prazo: alvo + 8 s) e lê `/proc/meminfo` com a
+mesma `memoria_vm`. A leitura é gravada em `memoria_vm_aquecimento` e na
+coluna `vm_memavailable_kib_aquecimento`. **[HIPÓTESE]** o relógio do driver
+(host) e o alvo (relógio da VM) diferem só pela latência do `docker exec` de
+liberação, então "alvo + 5 s" é aproximado; por isso o driver também confere
+que a leitura terminou antes do fim previsto do aquecimento. Se não terminou, a
+leitura não vale e o freio age. **[HIPÓTESE]** a memória de 10 s de
+aquecimento representa a de 60 s de medição (mesma carga; o memtier não acumula
+estado que cresça com o tempo além dos buffers das conexões); o piloto
+compara com o registro do host.
+
+**Por que não o host (rodada 8):** % livre do host não serve para o freio de
+25 %. Em repouso o host tem ~7,7–7,9 GiB livres (K=8: 8.241.512 KiB no
+L-DVMM, 8.089.800 KiB no L-QEMU) de ~11 GiB, e a VM ocupa no máximo ~4 GiB;
+mesmo com a VM cheia o host ficaria com ~31–34 % livres [HIPÓTESE]. No
+piloto do Sysbench com 128 containers o host só caiu a 5819 MiB (L-DVMM) e
+6043 MiB (L-QEMU) livres [RELATADO]. Um limite de 25 % do host nunca seria
+atingido (freio inerte). O mínimo do host na carga continua gravado, só como
+**registro e conferência cruzada**; o freio do host ≥ 2 GiB antes da rodada
+continua.
 
 **Leitura que falha também aciona o freio** (host sem `MemAvailable`, ou
 `docker exec … cat /proc/meminfo` com erro ou sem os campos): nunca segue sem
-freio. No RP, um nível sem nenhuma leitura válida de memória é reprovado.
+freio. No RP, um nível sem a leitura do aquecimento em alguma rodada não é
+aprovado e não sobe.
 No RP, sessão encerrada pelo freio = nível reprovado (sem PARE). No RD, o
 BLOCO RE dá **PARE** com `freio_memoria` (não continuar sem o revisor).
 **[VERIFICADO em teste]** com Docker simulado e stubs; **[HIPÓTESE]** o
@@ -549,7 +576,7 @@ no `SHA256SUMS` da sessão. **[VERIFICADO em teste]**
 | DR7 | Skew de início em N alto | (a), (b), (c) da seção 5.1 | **Decidido (Sarah, 06/12/2026 22h34 -03:00): (b)** — inválida só com sobreposição < 59 s ou oscilação do relógio da VM > 50 ms; skew > 250 ms = alerta, relatado por N |
 | DR8 | Latência não confiável | só a latência fica fora / invalida a rodada | **Decidido (06/12/2026): só a latência fica fora** |
 | DR9 | Modelo de carga | P1, P2, P3 (seção 10.1) | **Decidido (06/12/2026): P1.** P2 só exploratório, depois do oficial, se sobrar tempo |
-| DR10 | Limites do freio de memória | host ≥ 2 GiB; VM ≥ 15 % (driver); projeção ≥ 25 % (RP) | **Decidido (06/12/2026): 2 GiB / 15 % / 25 %.** Rodada 7 (06/12/2026, -03:00): a projeção de 25 % usa o pico (mínimo do `MemAvailable` do host na carga), seção 6.2 |
+| DR10 | Limites do freio de memória | host ≥ 2 GiB; VM ≥ 15 % (driver); projeção ≥ 25 % (RP) | **Decidido (06/12/2026): 2 GiB / 15 % / 25 %.** Rodada 8 (06/12/2026, noite, -03:00): aprovação (20 %) e projeção (25 %) pela VM **no meio do aquecimento** (o pico); o host fica só como registro (seção 6.2) |
 
 ### 10.1 DR9 — modelo de carga (opções; decidido P1 em 06/12/2026)
 
@@ -589,9 +616,10 @@ continuamente. **Skew de início por N** (seção 5.1): cresce com N e é só
 alerta; o agregado soma taxas de janelas deslocadas (cota na seção 4.1.1).
 **Latência de loop fechado** sem correção de omissão coordenada (seção 4.2).
 **Calibração reaproveitada do Sysbench** (DR6, seção 3.2): desvio declarado; os
-limiares não foram coletados para a campanha Redis. **Memória:** as leituras
-da VM não pegam o pico (o memtier da medição não está vivo em nenhuma); o pico
-vem do `MemAvailable` do host na carga (seção 6.2).
+limiares não foram coletados para a campanha Redis. **Memória:** o pico é lido
+no meio do aquecimento (10 s), não na medição (60 s), para não pôr
+`docker exec` na janela de medição; supõe-se a mesma memória por par nas duas
+fases [HIPÓTESE] (seção 6.2).
 
 ### 11.1 Falhas herdadas da suíte de testes
 

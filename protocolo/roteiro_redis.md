@@ -123,8 +123,8 @@ O sorteio é feito **uma vez**. Não sorteie de novo.
   faltar), captura só de leitura, 300 s, preflight oficial e piloto N = 1, 2, 4,
   8, 16, 32 (2 rodadas cada; +3 nos 2 maiores aprovados; depois 64 pares com 1
   rodada, só exploratória) até o primeiro N reprovado ou até o **freio
-  de memória** (pico projetado para o próximo N < 25 % livre — o pico é o
-  mínimo do `MemAvailable` do host durante a carga —, ou freio do driver). Imprime a tabela e as estimativas de duração. Recusa repetir o
+  de memória** (VM livre no pico — leitura no meio do aquecimento — projetada
+  para o próximo N < 25 %, ou freio do driver). Imprime a tabela e as estimativas de duração. Recusa repetir o
   piloto do mesmo backend.
   OK se aparecer: `BLOCO RP CONCLUÍDO` e `N máximo aprovado em todos os backends: …`.
 - **BLOCO RD** — `bash ~/campanha_blocos_redis/bloco_RD.sh K` (ou `K continuacao`,
