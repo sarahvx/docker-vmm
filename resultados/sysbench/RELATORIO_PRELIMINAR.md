@@ -6,6 +6,7 @@
 Rótulo usado neste relatório:
 - **[R]** = [RESULTADO, gerado por `scripts/analise_sysbench.py`, commit `3120295`]. Os arquivos estão em `resultados/sysbench/` (commit `1ed70e2`).
 - Os números de cada tabela marcada com [R] vêm de `tabelas.md` e dos CSV dessa pasta, sem edição manual.
+- **[E]** = [RESULTADO EXPLORATÓRIO, não pré-registrado, gerado por `scripts/analise_sysbench_exploratoria.py`, commit `87e1eee`]. Os arquivos estão em `resultados/sysbench/exploratoria/` (commit `0830462`). Esses números ficam só na seção 11 e não substituem a análise primária.
 - Hipóteses levam o rótulo **[HIPÓTESE]**. Nenhuma afirmação causal vai além do que os dados mostram.
 
 ## 1. O que foi analisado
@@ -31,7 +32,7 @@ Rótulo usado neste relatório:
 | 305–306 | RQ4: tendência em N de 1 a 64, descritiva, com IC por nível | `tabela_rq4()`: razão de médias em relação ao N=1 do mesmo backend, IC bootstrap |
 | D7 | Nenhuma exclusão por resultado | `rodadas.csv` lista as 240 rodadas; só uma rodada tecnicamente inválida sairia das estatísticas (não houve nenhuma) |
 
-- **Não feito:** o modelo misto (linha 156) é só exploratório e não foi rodado.
+- **Não feito:** o modelo misto (linha 156) é só exploratório e não foi rodado, porque o `statsmodels` não está instalado (seção 11.4).
 
 ## 2. Contagem [R]
 
@@ -44,22 +45,22 @@ As 240 rodadas são válidas e não há nenhuma inválida. A D21 não foi aciona
 
 ## 3. Métrica primária: EPS agregado (eventos/s) [R]
 
-| N | L-DVMM: média [IC 95%] | L-QEMU: média [IC 95%] | Diferença [IC 95%] | Dif. rel. % [IC 95%] | Welch p (Holm) | MW p (Holm) |
+| N | L-DVMM: média [IC 95%] | L-QEMU: média [IC 95%] | Diferença [IC 95%] | Dif. rel. % [IC 95%] | Welch p (Holm) | MW p (Holm, sensibilidade) |
 |---|---|---|---|---|---|---|
 | 1 | 3.251,0 [3.248,7; 3.252,4] | 3.249,4 [3.246,0; 3.251,6] | 1,6 [−1,8; 5,5] | 0,05 [−0,06; 0,17] | 0,409 | 0,088 |
 | 4 | 11.708,0 [11.668,6; 11.748,7] | 11.631,5 [11.577,6; 11.685,4] | 76,5 [9,2; 143,5] | 0,66 [0,08; 1,24] | 0,083 | 0,048 |
 | 16 | 11.456,5 [11.405,8; 11.507,4] | 11.361,2 [11.308,1; 11.415,3] | 95,3 [20,5; 169,3] | 0,84 [0,18; 1,50] | 0,063 | 0,016 |
 | 64 | 11.030,6 [10.981,5; 11.078,3] | 10.945,3 [10.891,9; 10.999,8] | 85,2 [14,3; 158,1] | 0,78 [0,13; 1,45] | 0,083 | 0,020 |
 
-As colunas de p já trazem a correção de Holm. DP, mediana e os p sem correção estão em `tabelas.md` e `comparacoes_backend.csv`.
+- **Multiplicidade:** os IC 95% bootstrap desta tabela **não são corrigidos** para as 4 comparações (uma por N). Só os p-valores trazem a correção de Holm. Como sensibilidade, a seção 11.1 mostra o IC de Bonferroni (98,75 %) da diferença relativa.
+- DP, mediana e os p sem correção estão em `tabelas.md` e `comparacoes_backend.csv`.
 
 O que os dados mostram:
 - **N=1:** a diferença entre os backends é de 0,05 %, e o IC contém o zero.
-- **N=4, 16 e 64:** o L-DVMM tem média de 0,66 a 0,84 % maior que o L-QEMU, e o IC bootstrap da diferença não contém o zero.
-- **Testes:**
-  - Welch com Holm não passa de 0,05 em nenhum N (0,063 a 0,083);
-  - Mann-Whitney com Holm fica abaixo de 0,05 em N = 4, 16 e 64.
-  - Pelo plano, os testes são secundários.
+- **N=4, 16 e 64:** o L-DVMM tem média de 0,66 a 0,84 % maior que o L-QEMU. O IC 95% da diferença, sem correção para as 4 comparações, não contém o zero. Com Bonferroni (seção 11.1), o IC contém o zero em N=4 e N=64, e em N=16 o limite inferior fica em 0,01 %.
+- **Testes:** pelo plano, os testes são secundários.
+  - **Nenhum Welch ajustado por Holm ficou abaixo de 0,05** (0,063 a 0,083).
+  - O Mann-Whitney é só análise de sensibilidade no plano congelado. Os valores dele ficam na tabela, mas não são tratados como achado.
 - **Sessões:** a diferença entre as duas sessões do **mesmo** backend (1,8 a 2,6 % em N ≥ 4, seção 7) é maior que a diferença entre os backends (0,7 a 0,8 %). Por isso, a diferença entre backends deve ser lida com a ressalva da seção 9.
 
 Figuras:
@@ -150,7 +151,7 @@ Os valores são a média do EPS agregado por sessão, com 15 rodadas em cada.
 
 - Em N ≥ 4, a segunda sessão de cada backend tem EPS 1,8 a 2,6 % maior que a primeira.
 - Em N=1, as sessões ficam iguais (diferença de 0,1 % ou menos).
-- Em ordem cronológica, o EPS em N=64 foi 10.908,8 (S1), 10.819,3 (S2), 11.071,4 (S3) e 11.152,4 (S4). Ele tende a subir ao longo da noite, com exceção da S2.
+- Em ordem cronológica, o EPS em N=64 foi 10.908,8 (S1), 10.819,3 (S2), 11.071,4 (S3) e 11.152,4 (S4). Ele tende a subir ao longo da noite, com exceção da S2. A seção 11.3 (exploratória) mostra que o padrão é de nível por sessão (S1 e S2 mais baixas, S3 e S4 mais altas), sem inclinação clara dentro de cada sessão.
 - A RAM disponível média do L-DVMM foi 232 a 332 MiB menor na sessão 4 que na sessão 1 (`sessoes_diferencas.csv`).
 - [HIPÓTESE] Uma condição do notebook que mudou ao longo da noite pode explicar o padrão de sessão, por exemplo a temperatura ambiente ou o comportamento térmico e de potência. A frequência e a temperatura não foram amostradas (D22), então isso não pode ser verificado.
 
@@ -195,12 +196,13 @@ Vistas nos dados desta campanha:
   - N=128 ficou fora do desenho oficial (emenda 3, D24). Só há 1 rodada exploratória por backend, e a do L-DVMM foi inválida;
   - os deltas de swap são 0 em toda a campanha, então o swap não diferencia os backends nestas condições;
   - a diferença relativa dos deltas (RAM e CPU) não é interpretável, porque o denominador fica perto de zero.
+- **Análises exploratórias (seção 11):** não foram pré-registradas e foram escolhidas depois de ver os resultados primários. Servem para entender a robustez e não mudam a conclusão primária.
 - **Escolhas da análise:**
   - a janela do host começa no evento `janela_carga_inicio`, registrado antes da liberação da barreira; o comando de liberação levou de 52 a 140 ms (`barreira_liberada` em `eventos_host.csv`; máximo de 140 ms em N=64);
   - o IC bootstrap é percentil e é por rodada;
   - a diferença relativa usa o L-QEMU como referência.
 
-## 10. Reprodução
+## 10. Reprodução (análise primária)
 
 Com o repositório no commit `3120295` ou em um commit posterior que não mude `scripts/analise_sysbench.py`:
 
@@ -211,3 +213,140 @@ cd ~/docker-vmm && python3 scripts/analise_sysbench.py --saida /tmp/reproducao_s
 - É preciso ter os dados brutos em `dados/oficial/testes_basicos/`, que estão no pacote `~/arquivo_campanha_sysbench_20261207/`.
 - A saída é determinística: CSV e SVG saem idênticos byte a byte, exceto a data em `metadados.json` e `tabelas.md`.
 - Versões usadas: Python 3.14.4, numpy 2.3.5, scipy 1.16.3 e matplotlib 3.10.7 (em `metadados.json`).
+
+## 11. Análises exploratórias (não pré-registradas) [E]
+
+Esta seção foi pedida depois da revisão da análise primária. **Nada aqui faz parte do plano congelado.** As tabelas e figuras das seções 2 a 8 não mudaram. Todas as tabelas desta seção são **exploratórias (não pré-registradas)**. As versões completas, com IC, estão em `exploratoria/tabelas_exploratorias.md` e nos CSV da mesma pasta.
+
+### 11.1 Multiplicidade: IC de Bonferroni da diferença relativa do EPS agregado — exploratória (não pré-registrada) [E]
+
+| N | Dif. rel. (%) | IC 95% sem correção (= seção 3) | IC 98,75% (Bonferroni, 4 comparações) |
+|---|---|---|---|
+| 1 | 0,05 | [−0,06; 0,17] | [−0,08; 0,21] |
+| 4 | 0,66 | [0,08; 1,24] | [−0,08; 1,40] |
+| 16 | 0,84 | [0,18; 1,50] | [0,01; 1,66] |
+| 64 | 0,78 | [0,13; 1,45] | [−0,08; 1,63] |
+
+- Os dois IC saem das **mesmas** 10.000 reamostragens. O IC 95% bate com o primário nas 44 comparações (11 métricas × 4 N), e um teste automático confere essa propriedade em dados sintéticos.
+- Com a correção, o IC contém o zero em N=1, 4 e 64. Em N=16 ele quase toca o zero.
+
+### 11.2 Efeito de sessão — exploratória (não pré-registrada) [E]
+
+**Média por sessão** (15 rodadas por célula; o IC 95% de cada média está em `tabelas_exploratorias.md`, E2):
+
+| N | Métrica | S1 L-DVMM | S2 L-QEMU | S3 L-QEMU | S4 L-DVMM |
+|---|---|---|---|---|---|
+| 1 | EPS agregado | 3.250,0 | 3.251,4 | 3.247,4 | 3.252,0 |
+| 4 | EPS agregado | 11.601,3 | 11.491,0 | 11.772,0 | 11.814,8 |
+| 16 | EPS agregado | 11.320,1 | 11.215,8 | 11.506,6 | 11.592,8 |
+| 64 | EPS agregado | 10.908,8 | 10.819,3 | 11.071,3 | 11.152,4 |
+| 1 | CPU host (%) | 8,63 | 8,62 | 8,69 | 8,67 |
+| 4 | CPU host (%) | 33,52 | 33,61 | 33,69 | 33,65 |
+| 16 | CPU host (%) | 33,56 | 33,62 | 33,65 | 33,61 |
+| 64 | CPU host (%) | 33,57 | 33,64 | 33,69 | 33,66 |
+| 1 | RAM: delta da média (MiB) | 20,0 | −3,5 | −10,3 | 16,2 |
+| 4 | RAM: delta da média (MiB) | −30,0 | −4,8 | −14,2 | −8,7 |
+| 16 | RAM: delta da média (MiB) | −113,9 | −16,3 | −13,7 | −148,2 |
+| 64 | RAM: delta da média (MiB) | −719,6 | −98,8 | −90,7 | −719,2 |
+| 1 | RAM mínima (MiB) | 7.150,2 | 6.838,3 | 6.916,2 | 6.924,2 |
+| 4 | RAM mínima (MiB) | 7.199,5 | 6.850,9 | 6.898,5 | 6.860,9 |
+| 16 | RAM mínima (MiB) | 7.031,6 | 6.837,2 | 6.847,0 | 6.766,7 |
+| 64 | RAM mínima (MiB) | 6.554,1 | 6.819,8 | 6.830,3 | 6.261,7 |
+
+**Diferença entre as sessões do mesmo backend (2ª − 1ª)**, com IC 95% bootstrap (E3):
+- **EPS agregado, N ≥ 4:**
+  - L-DVMM (S4 − S1): +1,84 % [1,65; 2,08], +2,41 % [2,16; 2,66] e +2,23 % [1,82; 2,56];
+  - L-QEMU (S3 − S2): +2,45 % [2,09; 2,81], +2,59 % [2,38; 2,81] e +2,33 % [1,68; 2,83].
+  - Em N=1, a diferença fica entre −0,12 % e +0,06 %.
+- **CPU do host:** de 0,03 a 0,13 p.p. entre sessões.
+- **RAM, delta da média em N=64:** muda 0,4 MiB no L-DVMM (−719,6 e −719,2) e 8,2 MiB no L-QEMU.
+- **RAM mínima (valor absoluto):** no L-DVMM ela muda 226 a 339 MiB entre S1 e S4. O nível de partida da RAM varia por sessão, e por isso o **delta** é a medida de RAM mais estável.
+
+**L-DVMM − L-QEMU por estimativas que usam a sessão — EPS agregado — exploratória (não pré-registrada)** [E]
+
+| N | ABBA: média(S1,S4) − média(S2,S3), % [IC 95%] | Par S1 − S2, % [IC 95%] | Par S4 − S3, % [IC 95%] | Sessão como unidade (gl = 2), % [IC 95%] |
+|---|---|---|---|---|
+| 1 | 0,05 [−0,05; 0,17] | −0,04 [−0,18; 0,05] | 0,14 [0,02; 0,35] | 0,05 [−0,25; 0,35] |
+| 4 | 0,66 [0,46; 0,86] | 0,96 [0,77; 1,14] | 0,36 [0,01; 0,73] | 0,66 [−5,87; 7,19] |
+| 16 | 0,84 [0,67; 1,00] | 0,93 [0,78; 1,08] | 0,75 [0,46; 1,04] | 0,84 [−6,71; 8,39] |
+| 64 | 0,78 [0,43; 1,10] | 0,83 [0,18; 1,39] | 0,73 [0,42; 1,03] | 0,78 [−6,11; 7,67] |
+
+Como ler esta tabela:
+- **Mesma estimativa pontual da seção 3.** Cada sessão tem 15 rodadas por N, então a estimativa ABBA é idêntica à diferença primária. Ela cancela uma tendência linear no tempo e também um salto de nível entre a 1ª metade da campanha (S1, S2) e a 2ª (S3, S4), porque cada backend tem uma sessão em cada metade.
+- **O que muda é a incerteza.**
+  - O IC "ABBA" reamostra rodadas dentro de cada sessão. Ele ainda trata as sessões como fixas e não inclui a variação entre sessões.
+  - A coluna "sessão como unidade" usa as 4 médias de sessão como observações. O IC fica em cerca de ±6 a ±8 %, porque o desvio-padrão entre sessões do mesmo backend é de 175 a 199 eventos/s em N ≥ 4, contra uma diferença de 76 a 95. Com só 2 sessões por backend (gl = 2), essa variância é mal estimada e a inferência é fraca.
+- **Pares de posições vizinhas:** os dois pares dão o mesmo sinal em N ≥ 4 (L-DVMM maior), com 0,36 a 0,96 %. A consistência do sinal é compatível com uma diferença pequena a favor do L-DVMM. O tamanho dela, porém, é menor que o salto entre as metades da campanha (cerca de 2,5 %), e o desenho não separa os dois com segurança.
+- **CPU do host:** pela estimativa ABBA, o L-DVMM fica 0,05 a 0,06 p.p. abaixo em N ≥ 4. Com a sessão como unidade, o IC vai de cerca de −1 % a +1 %. A conclusão continua sendo de CPU equivalente.
+
+### 11.3 Tendência no tempo — exploratória (não pré-registrada) [E]
+
+Inclinação do EPS agregado contra as horas desde a 1ª rodada da sessão, com IC 95% t e gl = 13. Os valores estão em % da média da sessão por hora; cada sessão durou cerca de 2 h.
+
+| Sessão | N=4: %/h [IC 95%] | N=64: %/h [IC 95%] |
+|---|---|---|
+| S1 L-DVMM (17h58–20h06) | 0,06 [−0,08; 0,20] | −0,40 [−0,95; 0,16] |
+| S2 L-QEMU (20h42–22h53) | −0,27 [−0,53; 0,00] | −0,76 [−1,56; 0,04] |
+| S3 L-QEMU (23h11–01h22) | 0,08 [−0,47; 0,62] | 0,36 [−0,07; 0,79] |
+| S4 L-DVMM (01h49–03h58) | 0,29 [−0,06; 0,63] | −0,13 [−0,44; 0,19] |
+
+- **Dentro da sessão:** nenhuma das 16 inclinações (4 sessões × 4 N, em `tendencia_inclinacoes.csv`) tem IC que exclua o zero. A da S2 em N=4 encosta no zero (limite superior +0,00001 %/h). Os sinais também variam entre as sessões.
+- **Entre as sessões:** a mudança aparece entre a S2 (fim às 22h53) e a S3 (início às 23h11). As sessões S1 e S2 ficam num nível e S3 e S4 em outro, cerca de 2,5 % acima (figuras `fig_tendencia_horario` e `fig_tendencia_ordem`).
+- [HIPÓTESE] Cada sessão começa com um reboot (D18). Um nível diferente por boot, ou uma condição ambiente que mudou entre 23h e 4h (temperatura da sala, estado térmico ou de potência do notebook), é compatível com esse padrão. Frequência e temperatura não foram amostradas (D22), então isso **não é testável** com estes dados.
+
+Figuras: `exploratoria/fig_tendencia_ordem.png` / `.svg` e `exploratoria/fig_tendencia_horario.png` / `.svg`.
+
+### 11.4 Modelo com sessão — exploratória (não pré-registrada)
+
+- O `statsmodels` **não está instalado** neste notebook e não foi instalado. Por isso, o modelo misto (EPS ~ backend × N + efeito aleatório de sessão) **não foi ajustado**.
+- A coluna "sessão como unidade" da seção 11.2 é a alternativa simples. Ela trata a sessão como a unidade de variação, que é o papel do efeito aleatório de sessão no modelo misto. Ela não é igual ao modelo, porque analisa cada N separadamente.
+- Mesmo com o modelo, só haveria 2 sessões por backend. A variância entre sessões seria mal estimada, e a inferência sobre o backend continuaria fraca.
+
+### 11.5 RAM disponível do host (RQ3) — exploratória (não pré-registrada) [E]
+
+**A queda se repete nas duas sessões?** Sim.
+- No L-DVMM, o delta da média em N=64 foi −719,6 MiB (S1) e −719,2 MiB (S4).
+- No L-QEMU ele ficou pequeno nas duas sessões: −98,8 MiB (S2) e −90,7 MiB (S3).
+- Em N=16 o padrão já aparece: −113,9 e −148,2 MiB no L-DVMM, contra −16,3 e −13,7 MiB no L-QEMU.
+- Pela estimativa ABBA, a diferença em N=64 é de −624,7 MiB [−690,1; −538,6]. Com a sessão como unidade, ela é de −624,7 MiB [−642,3; −607,1], porque nesse caso as sessões quase não variam.
+
+**Curva típica numa rodada N=64** (`exploratoria/fig_ram_rodada_N64.png` / `.svg`, mediana por segundo das 15 rodadas de cada sessão; tempo contado do início da carga):
+
+| Fase | L-DVMM (S1 e S4) | L-QEMU (S2 e S3) |
+|---|---|---|
+| Baseline (−33 a −13 s) | 0 | 0 |
+| Criação dos containers (cerca de −10 a 0 s) | cai rápido até cerca de −700 MiB | cai cerca de 40–60 MiB |
+| Carga (0 a 75 s) | estável perto de −700 MiB | estável perto de −40 MiB |
+| Remoção dos containers (75 a 78 s) | sobe para cerca de −330 MiB | desce para cerca de −145 MiB |
+| Recuperação (78 a 108 s) | sobe devagar até cerca de −215 MiB | volta para cerca de −40 MiB |
+
+As faixas acima são lidas na figura. Os números exatos da recuperação estão em `ram_recuperacao.csv`:
+
+| Sessão | N | Delta na carga (média) | Delta nos últimos 5 s da recuperação: média [mín.; máx.] | Baseline da rodada seguinte − atual |
+|---|---|---|---|---|
+| S1 L-DVMM | 64 | −719,6 | −243,2 [−616,8; −153,7] | −216,6 |
+| S4 L-DVMM | 64 | −719,2 | −241,2 [−546,2; −121,1] | −216,2 |
+| S2 L-QEMU | 64 | −98,8 | −104,0 [−887,4; −23,2] | −101,3 |
+| S3 L-QEMU | 64 | −90,7 | −96,5 [−814,5; −13,4] | −89,2 |
+
+**A RAM volta ao nível do baseline na recuperação?**
+- **L-DVMM, N=64:** não, em 30 s ela não volta. Cerca de 1/3 da queda continua no fim da recuperação (cerca de −240 MiB), e o baseline da rodada seguinte começa cerca de 216 MiB mais baixo.
+  - Depois de rodadas com N ≤ 16, o baseline seguinte do L-DVMM sobe (de +14 a +80 MiB, E6).
+  - Isso indica que a memória volta aos poucos, ao longo das rodadas seguintes, e não fica presa de vez.
+- **L-QEMU, N=64:** a mediana volta para cerca de −40 MiB. A média no fim da recuperação (cerca de −100 MiB) é puxada por poucas rodadas com quedas grandes (mínimo de −887 MiB).
+- **Nos dois backends:** a RAM disponível do baseline cai ao longo de cada sessão (`rodadas.csv`, coluna `ram_disp_media_baseline_mib`). Isso não é exclusivo do L-DVMM.
+
+[HIPÓTESE] O padrão é compatível com o L-DVMM pedir memória ao host sob demanda quando os containers são criados e devolvê-la aos poucos depois da remoção, enquanto o L-QEMU manteria a memória da VM já ocupada desde o início. A RAM mínima do L-DVMM mais alta em N=1 e N=4 (seção 6.2) também é compatível com isso. Os dados não mostram o mecanismo, e isso não foi verificado na documentação dos backends.
+
+### 11.6 Rascunho da conclusão (para a Sarah e o revisor aprovarem)
+
+> No Sysbench CPU, a diferença de desempenho entre L-DVMM e L-QEMU foi pequena: 0,05 % com 1 container e 0,66 a 0,84 % a favor do L-DVMM com 4, 16 e 64 containers. Essa diferença é menor que a variação entre as duas sessões do mesmo backend (1,8 a 2,6 %), e nenhum teste de Welch ajustado ficou abaixo de 0,05. Não há evidência robusta de diferença de desempenho. A CPU do host foi equivalente nos dois backends (diferença de até 0,06 p.p., em torno de 33,6 % com 4 ou mais containers). A RAM disponível do host foi a única métrica com diferença grande e reprodutível. Com 64 containers, o L-DVMM reduziu a RAM disponível em cerca de 720 MiB em relação ao baseline da rodada nas duas sessões (−719,6 e −719,2 MiB), contra cerca de 95 MiB no L-QEMU (−98,8 e −90,7 MiB). A diferença já aparece com 16 containers (cerca de −130 contra −15 MiB). No L-DVMM, só parte dessa memória voltou nos 30 s de recuperação (cerca de −240 MiB no fim). Esses resultados valem para um único notebook, uma VM de 4 vCPU e uma carga só de CPU.
+
+## 12. Reprodução (análises exploratórias)
+
+```bash
+cd ~/docker-vmm && python3 scripts/analise_sysbench_exploratoria.py --saida /tmp/reproducao_exploratoria
+```
+
+- Usa os mesmos dados brutos e reaproveita as funções de `scripts/analise_sysbench.py`.
+- A saída é determinística: rodei duas vezes no commit `87e1eee`, e os CSV e SVG saíram idênticos byte a byte.
