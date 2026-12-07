@@ -65,7 +65,7 @@ def resumo_host(*_args):
 
 class TestSessaoRedis(unittest.TestCase):
     def executar(self, argumentos, fake=None, gate="nao_calibrado", saude=None, manifesto=None,
-                 meminfo_host=MEMINFO):
+                 meminfo_host=MEMINFO, ram_bytes_docker_info=4058000 * 1024):
         fake = fake or DockerSessao()
         identidade = {"commit": "abc", "worktree_limpo": True, "worktree_status_porcelain": [],
                       "arquivos_sha256": {}}
@@ -73,6 +73,7 @@ class TestSessaoRedis(unittest.TestCase):
         def pre_voo(rodada):
             rodada.configuracao["imagens"] = {"redis": {"id": IDS["redis"]},
                                               "memtier": {"id": IDS["memtier"]}}
+            rodada.configuracao["vm"] = {"ram_bytes": ram_bytes_docker_info}
 
         with tempfile.TemporaryDirectory() as raiz:
             raiz = Path(raiz)
@@ -250,6 +251,58 @@ class TestSessaoRedis(unittest.TestCase):
                 arquivo.write("MemTotal: 1 kB\n")
                 arquivo.flush()
                 sessao.conferir_memoria_host(Path(arquivo.name))
+
+    def test_skew_acima_de_250_ms_vira_alerta_e_get_em_voo_vai_ao_csv(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, _ = self.executar(
+                ["--niveis", "2", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao("skew_alerta"))
+        self.assertEqual(codigo, 0)
+        linha, = linhas
+        self.assertEqual(linha["valida"], "True")
+        self.assertEqual(linha["alerta_skew_inicio"], "True")
+        self.assertGreater(float(linha["dispersao_inicio_ms"]), 250)
+        with patch("sys.stdout"):
+            codigo, dados, linhas, _ = self.executar(
+                ["--niveis", "2", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao("em_voo"))
+        linha, = linhas
+        self.assertEqual(linha["valida"], "True", linha["motivo"])
+        self.assertEqual(linha["alerta_skew_inicio"], "False")
+        self.assertEqual(linha["get_em_voo_por_par"], "1:5;2:5")
+        self.assertEqual(linha["get_em_voo_max"], "5")
+        self.assertEqual(int(linha["vm_memavailable_kib_entre_fases"]), 3000000)
+        self.assertEqual(int(linha["vm_memavailable_kib_depois_medicao"]), 3000000)
+
+    def test_freio_entre_as_fases_para_antes_da_medicao(self):
+        leituras = []
+
+        def meminfo_vm():
+            leituras.append(1)
+            # 1ª: criação; 2ª: depois de criar; 3ª: entre as fases (VM cheia).
+            livre = 400000 if len(leituras) == 3 else 3000000
+            return f"MemTotal: 4058000 kB\nMemAvailable: {livre} kB\n"
+
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"],
+                fake=DockerSessao(meminfo_vm=meminfo_vm))
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
+        self.assertIn("entre as fases", linhas[0]["motivo"])
+        self.assertNotIn("janela_carga_inicio", dados["_eventos"])
+        self.assertFalse(any(fake.recursos.values()))
+
+    def test_memtotal_do_container_diferente_do_docker_info_cega_o_freio(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"],
+                ram_bytes_docker_info=8 * 1024**3)
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_cego")
+        self.assertIn("freio de memória cego", linhas[0]["motivo"])
+        self.assertIn("freio_memoria", linhas[0]["categorias_falha"])
+        self.assertAlmostEqual(sessao.conferir_memtotal_vm({"memtotal_kib": 4058000},
+                                                           4058000 * 1024 * 1.005), 0.005, 3)
 
     def test_freio_de_memoria_do_host_antes_de_criar_containers(self):
         pouca = "MemTotal: 16000000 kB\nMemAvailable: 1000000 kB\n"

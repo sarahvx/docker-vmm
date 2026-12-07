@@ -67,9 +67,11 @@ COLUNAS = (
     "categorias_falha", "motivo", "ops_s_memtier_agregado", "get_s_redis_agregado",
     "p50_ms_agregado", "p99_ms_agregado", "p99_ms_mediana_pares", "p99_ms_pior_par",
     "latencia_confiavel", "dispersao_inicio_ms", "dispersao_fim_ms", "sobreposicao_ms",
+    "alerta_skew_inicio", "get_em_voo_max", "get_em_voo_por_par",
     "cpu_total_media_pct_carga", "cpu_total_media_pct_baseline",
     "ram_disponivel_min_kib_carga", "pswpin_delta_carga", "pswpout_delta_carga",
-    "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "duracao_rodada_s", "interrupcao",
+    "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_entre_fases",
+    "vm_memavailable_kib_depois_medicao", "duracao_rodada_s", "interrupcao",
 )
 
 
@@ -100,11 +102,18 @@ def conferir_codigo_congelado(raiz=None):
 FREIO_HOST_DISPONIVEL_MIN_KIB = 2 * 1024 * 1024   # MemAvailable do host antes da rodada
 FREIO_VM_LIVRE_MIN = 0.15                          # MemAvailable/MemTotal da VM
 FREIO_CADA_PARES = 8                               # leitura da VM durante a criação
+# MemTotal do /proc/meminfo do container × MemTotal do `docker info`: acima disto o
+# container não enxerga a VM e o freio da VM está cego (a sessão para).
+FREIO_MEMTOTAL_DIFERENCA_MAX = 0.01
 MEMINFO_HOST = Path("/proc/meminfo")
 
 
 class FreioMemoria(RuntimeError):
     """Memória abaixo do limite: a rodada para antes da carga e a sessão é encerrada."""
+
+
+class FreioCego(FreioMemoria):
+    """O /proc/meminfo do container não é o da VM: o freio da VM não vale."""
 
 
 def salvar_json(caminho, dados):
@@ -211,6 +220,18 @@ def conferir_memoria_vm(memoria, momento):
                            f"(< {100 * FREIO_VM_LIVRE_MIN:.0f}%) {momento}")
 
 
+def conferir_memtotal_vm(memoria, ram_bytes_docker_info):
+    """Compara o MemTotal lido no container com o do `docker info` (mesma VM)."""
+    total = memoria.get("memtotal_kib")
+    if not ram_bytes_docker_info or not total:
+        raise FreioCego("freio de memória cego: sem MemTotal do docker info ou do container")
+    diferenca = abs(total * 1024 - ram_bytes_docker_info) / ram_bytes_docker_info
+    if diferenca > FREIO_MEMTOTAL_DIFERENCA_MAX:
+        raise FreioCego(f"freio de memória cego: MemTotal do container difere {100 * diferenca:.1f}% "
+                        f"do docker info (> {100 * FREIO_MEMTOTAL_DIFERENCA_MAX:.0f}%)")
+    return diferenca
+
+
 def diagnostico_janela(pasta, n):
     """Alinhamento das medições mesmo quando a auditoria falhou (para o piloto)."""
     inicios, fins, erros = [], [], []
@@ -231,6 +252,7 @@ def diagnostico_janela(pasta, n):
         "dispersao_inicio_ms": max(inicios) - min(inicios),
         "dispersao_fim_ms": max(fins) - min(fins),
         "sobreposicao_ms": min(fins) - max(inicios),
+        "alerta_skew_inicio": max(inicios) - min(inicios) > prototipo.LIMITE_DISPERSAO_MS,
     }
 
 
@@ -244,7 +266,8 @@ def metricas_rodada(rodada):
         ops_memtier += medicao["ops_s"]
         pares.append({"par": par.numero, "pasta": pasta, "p50_ms": medicao["p50_ms"],
                       "p99_ms": medicao["p99_ms"], "ops_get": medicao["ops_get"],
-                      "get_s": medicao["get_bem_sucedidos_s"]})
+                      "get_s": medicao["get_bem_sucedidos_s"],
+                      "get_em_voo": medicao.get("get_em_voo")})
     latencia = latencia_rodada(pares)
     return {
         "throughput": {
@@ -252,6 +275,8 @@ def metricas_rodada(rodada):
             "get_s_redis_agregado": sum(p["get_s"] for p in pares),
             "get_s_redis_por_par": {str(p["par"]): p["get_s"] for p in pares},
             "definicao": "soma entre os pares das taxas de GET da janela de 60 s",
+            # calls - ops_get por par (GETs em voo no fim da medição; critério 4).
+            "get_em_voo_por_par": {str(p["par"]): p["get_em_voo"] for p in pares},
         },
         "latencia": latencia,
     }
@@ -319,12 +344,24 @@ class Sessao:
                     leitura = {"servidores_iniciados": par.numero, **memoria_vm(rodada)}
                     leituras.append(leitura)
                     conferir_memoria_vm(leitura, f"com {par.numero} servidores iniciados")
+                    if len(leituras) == 1:
+                        resumo["memtotal_diferenca_docker_info"] = conferir_memtotal_vm(
+                            leitura, (rodada.configuracao.get("vm") or {}).get("ram_bytes"))
+
+            def frear_entre_fases():
+                resumo["memoria_vm_entre_fases"] = memoria_vm(rodada)
+                conferir_memoria_vm(resumo["memoria_vm_entre_fases"],
+                                    "entre as fases (clientes ativos, antes da medição)")
 
             rodada.ao_iniciar_servidor = frear
+            rodada.ao_entre_fases = frear_entre_fases
             rodada.preparar()
+            # A pré-carga (10 000 chaves por servidor) já aconteceu aqui.
             resumo["memoria_vm_pos_preparo"] = memoria_vm(rodada)
             conferir_memoria_vm(resumo["memoria_vm_pos_preparo"], "depois de criar os 2N containers")
             rodada.executar_fases()
+            # Só registro: a carga já terminou.
+            resumo["memoria_vm_depois_medicao"] = memoria_vm(rodada)
         except KeyboardInterrupt as erro:
             rodada.interrompida = True
             numero = getattr(erro, "sinal", signal.SIGINT)
@@ -333,6 +370,7 @@ class Sessao:
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as erro:
             resumo["erro_execucao"] = f"{type(erro).__name__}: {erro}"
             resumo["freio_memoria"] = isinstance(erro, FreioMemoria)
+            resumo["freio_cego"] = isinstance(erro, FreioCego)
             codigo = 1
         finally:
             # Limpeza com sinais bloqueados; um sinal pendente só é tratado depois.
@@ -393,6 +431,7 @@ def linha_csv(resumo):
               or "; ".join(resumo.get("erros_limpeza") or [])
               or ("falha de instrumentação" if resumo.get("falhas_instrumentacao") else ""))
     confiavel = _valor(metricas, "latencia", "confiavel") is True
+    em_voo = _valor(metricas, "throughput", "get_em_voo_por_par") or {}
     return {
         "rodada": resumo["rodada"], "bloco": resumo["bloco"], "posicao": resumo["posicao"],
         "n": resumo["n"], "containers": resumo["containers"], "valida": resumo["valida"],
@@ -408,6 +447,9 @@ def linha_csv(resumo):
         "dispersao_inicio_ms": janela.get("dispersao_inicio_ms"),
         "dispersao_fim_ms": janela.get("dispersao_fim_ms"),
         "sobreposicao_ms": janela.get("sobreposicao_ms"),
+        "alerta_skew_inicio": janela.get("alerta_skew_inicio"),
+        "get_em_voo_max": max((v for v in em_voo.values() if v is not None), default=None),
+        "get_em_voo_por_par": ";".join(f"{par}:{v}" for par, v in em_voo.items()),
         "cpu_total_media_pct_carga": _valor(host, "carga", "cpu_pct", "cpu_total_pct", "media"),
         "cpu_total_media_pct_baseline": _valor(
             host, "baseline_rodada", "cpu_pct", "cpu_total_pct", "media"),
@@ -416,6 +458,10 @@ def linha_csv(resumo):
         "pswpout_delta_carga": _valor(host, "carga", "pswpout_delta_paginas"),
         "vm_memtotal_kib": memoria.get("memtotal_kib"),
         "vm_memavailable_kib_pos_preparo": memoria.get("memavailable_kib"),
+        "vm_memavailable_kib_entre_fases": (resumo.get("memoria_vm_entre_fases") or {}).get(
+            "memavailable_kib"),
+        "vm_memavailable_kib_depois_medicao": (resumo.get("memoria_vm_depois_medicao") or {}).get(
+            "memavailable_kib"),
         "duracao_rodada_s": resumo.get("duracao_rodada_s"),
         "interrupcao": resumo.get("interrupcao", ""),
     }
@@ -608,7 +654,8 @@ def executar_sessao(args, estado_sinal):
                         raise EncerrarSessao
                     if resumo.get("freio_memoria"):
                         # Parar antes de derrubar o Docker: nenhuma rodada a mais nesta sessão.
-                        status_final, etapa_final = "freio_memoria", resumo["rodada"]
+                        status_final = "freio_cego" if resumo.get("freio_cego") else "freio_memoria"
+                        etapa_final = resumo["rodada"]
                         print("ERRO: freio de memória acionado; sessão encerrada.", flush=True)
                         raise EncerrarSessao
         except EncerrarSessao:
