@@ -1,6 +1,6 @@
 # Tabelas exploratórias da campanha Sysbench — Exploratória (não pré-registrada)
 
-Geradas por `scripts/analise_sysbench_exploratoria.py` no commit `1ae6963` (worktree limpa: True) em 2026-12-07T13:05:06+00:00. Nada aqui substitui a análise primária (`tabelas.md`). Bootstrap percentil, 10000 reamostragens, semente 20261206.
+Geradas por `scripts/analise_sysbench_exploratoria.py` no commit `e3c6cd5` (worktree limpa: True) em 2026-12-07T16:52:08+00:00. Nada aqui substitui a análise primária (`tabelas.md`). Bootstrap percentil, 10000 reamostragens, semente 20261206.
 
 ## E1. EPS agregado: diferença relativa com IC de Bonferroni — Exploratória (não pré-registrada)
 
