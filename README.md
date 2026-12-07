@@ -28,6 +28,7 @@ Comparar dois backends de virtualização do Docker Desktop no Linux, com uma ca
 | Protocolo e plano de análise (com as emendas 1–3) | [`protocolo/PROTOCOLO_SYSBENCH.md`](protocolo/PROTOCOLO_SYSBENCH.md) |
 | Sorteio da ordem das sessões | [`protocolo/planejamento_sorteio.md`](protocolo/planejamento_sorteio.md) |
 | Guia de execução da campanha | [`protocolo/roteiro_manual_campanha.md`](protocolo/roteiro_manual_campanha.md) |
+| Como reproduzir o estudo | [`REPRODUCAO.md`](REPRODUCAO.md) |
 | Relatório final do Sysbench | [`resultados/sysbench/RELATORIO_SYSBENCH.md`](resultados/sysbench/RELATORIO_SYSBENCH.md) |
 | Tabelas, CSV e figuras da análise primária | [`resultados/sysbench/`](resultados/sysbench/) |
 | Análises exploratórias (não pré-registradas) | [`resultados/sysbench/exploratoria/`](resultados/sysbench/exploratoria/) |
@@ -45,16 +46,9 @@ Comparar dois backends de virtualização do Docker Desktop no Linux, com uma ca
 
 Os dados brutos não estão no repositório. Eles ficam num pacote de arquivo fora do Git, com `SHA256SUMS` e manifesto, e a análise lê esses dados em `dados/oficial/testes_basicos/`.
 
-## Como reproduzir a análise
+## Como reproduzir
 
-Com os dados brutos extraídos em `dados/oficial/testes_basicos/`, rode:
-
-```bash
-python3 scripts/analise_sysbench.py --saida /tmp/reproducao_sysbench
-python3 scripts/analise_sysbench_exploratoria.py --saida /tmp/reproducao_exploratoria
-```
-
-Versões usadas: Python 3.14.4, numpy 2.3.5, scipy 1.16.3 e matplotlib 3.10.7. A saída é determinística. Os detalhes (sementes, conferência de hashes e o que muda entre execuções) estão na seção 11 do [relatório final](resultados/sysbench/RELATORIO_SYSBENCH.md#11-reprodutibilidade).
+O guia [`REPRODUCAO.md`](REPRODUCAO.md) descreve os requisitos, a obtenção do código pelas tags, a imagem da carga, o preflight, a calibração K=8, a execução das sessões, a verificação dos dados, a análise e o pacote de dados arquivados.
 
 ## Tags
 
