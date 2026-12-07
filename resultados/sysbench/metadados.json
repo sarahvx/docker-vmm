@@ -1,0 +1,64 @@
+{
+  "gerado_em_utc": "2026-12-07T10:03:59+00:00",
+  "commit": "3120295",
+  "worktree_limpa": true,
+  "dados": "/home/sarah/docker-vmm/dados/oficial/testes_basicos",
+  "sessoes": [
+    {
+      "sessao_id": "sessao-1",
+      "backend": "L-DVMM",
+      "pasta": "20261206_175637_5261d0",
+      "semente": 20261207
+    },
+    {
+      "sessao_id": "sessao-2",
+      "backend": "L-QEMU",
+      "pasta": "20261206_204048_c8a9d6",
+      "semente": 20261208
+    },
+    {
+      "sessao_id": "sessao-3",
+      "backend": "L-QEMU",
+      "pasta": "20261206_231013_2cafab",
+      "semente": 20261209
+    },
+    {
+      "sessao_id": "sessao-4",
+      "backend": "L-DVMM",
+      "pasta": "20261207_014812_42c058",
+      "semente": 20261210
+    }
+  ],
+  "semente_bootstrap": 20261206,
+  "reamostragens": 10000,
+  "nivel_ic": 0.95,
+  "janela_eps": [
+    11,
+    70
+  ],
+  "janela_host_s_apos_janela_carga_inicio": [
+    10,
+    70
+  ],
+  "diferenca": "L-DVMM − L-QEMU; relativa a L-QEMU",
+  "python": "3.14.4",
+  "numpy": "2.3.5",
+  "scipy": "1.16.3",
+  "matplotlib": "3.10.7+dfsg1",
+  "figuras": [
+    "fig_eps_agregado.png",
+    "fig_eps_agregado.svg",
+    "fig_eps_por_worker.png",
+    "fig_eps_por_worker.svg",
+    "fig_eficiencia_worker.png",
+    "fig_eficiencia_worker.svg",
+    "fig_diferenca_eps.png",
+    "fig_diferenca_eps.svg",
+    "fig_cpu_host.png",
+    "fig_cpu_host.svg",
+    "fig_ram_host.png",
+    "fig_ram_host.svg"
+  ],
+  "rodadas": 240,
+  "rodadas_validas": 240
+}
