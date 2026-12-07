@@ -100,7 +100,8 @@ class TestBlocosRedis(unittest.TestCase):
         for arquivo in binarios.iterdir():
             arquivo.chmod(0o755)
         ambiente = {k: v for k, v in os.environ.items()
-                    if k not in ("QEMU", "FAKE_N_INVALIDO", "FAKE_KIB_POR_PAR", "FAKE_FREIO_N")}
+                    if k not in ("QEMU", "FAKE_N_INVALIDO", "FAKE_KIB_POR_PAR", "FAKE_FREIO_N",
+                                 "FAKE_SEM_PICO_N")}
         ambiente.update(HOME=str(home), PATH=f"{binarios}:{os.environ['PATH']}",
                         REPO_FAKE=str(repo), DVMM_STUB_ESTADO=str(raiz / "docker_estado.json"),
                         FAKE_DURA="0")
@@ -163,6 +164,36 @@ class TestBlocosRedis(unittest.TestCase):
             self.assertEqual(json.loads((sessao / "configuracao_sessao.json").read_text())
                              ["sessao"]["sessao_id"], "redis-sessao-1")
 
+    def test_gate_reprovado_permite_uma_nova_tentativa_e_para_na_segunda(self):
+        # DR6 (06/12/2026): 1 reprovação do gate do baseline de sessão → uma nova tentativa;
+        # 2 reprovações seguidas → PARE (nova decisão com emenda).
+        with tempfile.TemporaryDirectory() as temporario:
+            home, _, ambiente = self.preparar(Path(temporario))
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_N_INVALIDO="2")
+            self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_GATE="1")
+            self.assertIn("REPROVOU (1ª vez)", saida, saida[-2000:])
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_GATE="1")
+            self.assertIn("2ª tentativa depois de 1 reprovação do gate", saida, saida[-2000:])
+            self.assertIn("REPROVOU de novo: PARE", saida)
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1")
+            self.assertIn("reprovou 2 vezes seguidas", saida, saida[-2000:])
+            self.assertNotIn("BLOCO RD CONCLUÍDO", saida)
+
+        with tempfile.TemporaryDirectory() as temporario:
+            home, _, ambiente = self.preparar(Path(temporario))
+            self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_N_INVALIDO="2")
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_GATE="1")
+            self.assertIn("REPROVOU (1ª vez)", saida, saida[-2000:])
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_DURA="1")
+            self.assertIn("BLOCO RD CONCLUÍDO", saida, saida[-2000:])
+            time.sleep(1.2)
+            # A tentativa bloqueada pelo gate não atrapalha o fim da sessão.
+            saida = self.rodar(home, ambiente, "bloco_RE.sh", "1")
+            self.assertIn("BLOCO RE CONCLUÍDO", saida, saida[-2000:])
+            saida = self.rodar(home, ambiente, "bloco_RD.sh", "1")
+            self.assertIn("já foi lançada antes", saida)
+
     def test_piloto_exige_mitigacao_de_tela(self):
         with tempfile.TemporaryDirectory() as temporario:
             home, _, ambiente = self.preparar(Path(temporario))
@@ -175,9 +206,10 @@ class TestBlocosRedis(unittest.TestCase):
     def test_freio_de_memoria_para_a_escalada_do_piloto(self):
         with tempfile.TemporaryDirectory() as temporario:
             home, _, ambiente = self.preparar(Path(temporario))
-            # 2,5 p.p. por par: N=16 deixa 60 % livre; N=32 ficaria em 20 % (< 25 %).
+            # Pico do host (host.csv na carga), 2,5 p.p. por par: N=16 deixa 60 % livre;
+            # N=32 ficaria em 20 % (< 25 %).
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_KIB_POR_PAR="100000")
-            self.assertIn("VM livre projetada para N=32: 20%", saida, saida[-2000:])
+            self.assertIn("host livre no pico projetado para N=32: 20%", saida, saida[-2000:])
             self.assertIn("FREIO DE MEMÓRIA (projeção) impede o N=32", saida)
             self.assertIn("N máximo aprovado em todos os backends: 16", saida)
             self.assertNotIn("Piloto N=32", saida)
@@ -189,6 +221,15 @@ class TestBlocosRedis(unittest.TestCase):
             self.assertIn("N=8: FREIO DE MEMÓRIA do driver", saida, saida[-2000:])
             self.assertIn("N=8 reprovado no piloto", saida)
             self.assertNotIn("Piloto N=16", saida)
+            self.assertIn("BLOCO RP CONCLUÍDO", saida)
+
+        with tempfile.TemporaryDirectory() as temporario:
+            # Sem o pico do host (host.csv na carga) não há projeção: não sobe de nível.
+            home, _, ambiente = self.preparar(Path(temporario))
+            saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM", FAKE_SEM_PICO_N="4")
+            self.assertIn("N=4: sem o pico de memória do host", saida, saida[-2000:])
+            self.assertIn("FREIO DE MEMÓRIA (projeção) impede o N=8", saida)
+            self.assertNotIn("Piloto N=8 ", saida)
             self.assertIn("BLOCO RP CONCLUÍDO", saida)
 
 

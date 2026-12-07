@@ -317,7 +317,8 @@ ler_sessao() {
 }
 
 pasta_da_sessao_redis() {
-  # Imprime a pasta oficial Redis cujo sessao_id é $1 (só se houver exatamente uma).
+  # Imprime a pasta oficial Redis cujo sessao_id é $1 (só se houver exatamente uma),
+  # ignorando tentativas bloqueadas pelo gate do baseline de sessão.
   python3 - "$REPO/dados/oficial/redis" "$1" <<'PY'
 import json, sys
 from pathlib import Path
@@ -328,11 +329,45 @@ for conf in sorted(base.glob("*/configuracao_sessao.json")) if base.is_dir() els
         d = json.loads(conf.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         continue
-    if (d.get("sessao") or {}).get("sessao_id") == alvo:
+    if (d.get("sessao") or {}).get("sessao_id") != alvo:
+        continue
+    try:
+        status = json.loads((conf.parent / "resultado_sessao.json").read_text(encoding="utf-8")).get("status")
+    except (OSError, ValueError):
+        status = None
+    # Tentativa bloqueada pelo gate (1ª reprovação, DR6) não tem rodadas: não conta.
+    if status != "bloqueado_por_gate_baseline":
         achadas.append(conf.parent)
 if len(achadas) == 1:
     print(achadas[0])
 sys.exit(0 if len(achadas) == 1 else 1)
+PY
+}
+
+tentativas_gate_redis() {
+  # Imprime "G O" para o sessao_id $1: G = tentativas bloqueadas pelo gate do baseline de
+  # sessão (60 s); O = outras pastas (sessão que passou do gate ou terminou de outro jeito).
+  python3 - "$REPO/dados/oficial/redis" "$1" <<'PY'
+import json, sys
+from pathlib import Path
+base, alvo = Path(sys.argv[1]), sys.argv[2]
+gate = outras = 0
+for conf in sorted(base.glob("*/configuracao_sessao.json")) if base.is_dir() else []:
+    try:
+        d = json.loads(conf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if (d.get("sessao") or {}).get("sessao_id") != alvo:
+        continue
+    try:
+        status = json.loads((conf.parent / "resultado_sessao.json").read_text(encoding="utf-8")).get("status")
+    except (OSError, ValueError):
+        status = None
+    if status == "bloqueado_por_gate_baseline":
+        gate += 1
+    else:
+        outras += 1
+print(gate, outras)
 PY
 }
 
@@ -374,8 +409,19 @@ preparar_modo() {
   case "$MODO" in
     sessao)
       if compgen -G "$LOGS/redis-sessao-${K}_*_lancamento.txt" >/dev/null; then
-        pare "a sessão Redis $K já foi lançada antes; não relance (só continuação ou extras)"
-        return 1
+        # DR6 (06/12/2026): 1 reprovação do gate permite UMA nova tentativa (depois de
+        # reboot); 2 reprovações seguidas = PARE, nova decisão com emenda.
+        local gate outras
+        read -r gate outras < <(tentativas_gate_redis "redis-sessao-$K")
+        if ((gate >= 2)); then
+          pare "o baseline de sessão de 60 s reprovou 2 vezes seguidas na sessão Redis $K: PARE; nova decisão com emenda (sem recalibração silenciosa)"
+          return 1
+        fi
+        if ((gate != 1 || outras != 0)); then
+          pare "a sessão Redis $K já foi lançada antes; não relance (só continuação ou extras)"
+          return 1
+        fi
+        nota "sessão Redis $K: 2ª tentativa depois de 1 reprovação do gate do baseline de sessão (DR6)"
       fi
       ROTULO="redis-sessao-$K"; SESSAO_ID="redis-sessao-$K"; REPETICOES=15; SEMENTE=$((R + K))
       ORIGEM="protocolo/sorteio_sessoes_redis.json SHA256=$SHA_SORTEIO"
@@ -478,6 +524,14 @@ principal() {
   etapa "Conferência dos primeiros 2 min (baseline de sessão e gate)"
   sleep 120
   tail -n 5 "$LOG_ATUAL"
+  if grep -q 'bloqueada pelo gate de baseline' "$LOG_ATUAL"; then
+    if [[ "$MODO" == sessao ]] && read -r gate_k _ < <(tentativas_gate_redis "$SESSAO_ID") && ((gate_k == 1)); then
+      pare "o gate do baseline de sessão REPROVOU (1ª vez) na sessão Redis $K. Depois do ok do revisor: reboot, checklist e rode de novo: bash ~/campanha_blocos_redis/bloco_RD.sh $K (uma única nova tentativa; na 2ª reprovação, PARE com emenda)"
+    else
+      pare "o gate do baseline de sessão REPROVOU de novo: PARE; nova decisão com emenda (sem recalibração silenciosa)"
+    fi
+    return 1
+  fi
   if ! kill -0 "$PID_ATUAL" 2>/dev/null || grep -qE 'bloqueada|bloqueado|recusado|^ERRO' "$LOG_ATUAL"; then
     pare "a sessão parou nos primeiros 2 min (gate, conferência ou erro); veja $LOG_ATUAL"
     return 1

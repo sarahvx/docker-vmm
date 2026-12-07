@@ -24,7 +24,7 @@ from pathlib import Path
 
 # [PROPOSTA] critérios do piloto de capacidade.
 RODADAS_POR_NIVEL = 2
-# Rodada 4 (07/12): teto oficial de 32 pares; 64 pares só exploratório.
+# Rodada 4 (06/12): teto oficial de 32 pares; 64 pares só exploratório.
 TETO_PARES_OFICIAL = 32
 MEMORIA_VM_LIVRE_MIN = 0.20      # MemAvailable/MemTotal depois de criar os 2N containers
 BLOCOS_POR_SESSAO = 15
@@ -70,6 +70,12 @@ def _fracao_livre(resumo):
     return livre / total if total and livre is not None else None
 
 
+def _pico_host(resumo):
+    """Mínimo do MemAvailable do host.csv na carga, em % do MemTotal do host (o pico)."""
+    livre = (resumo.get("memoria_host_carga") or {}).get("livre_min_pct_carga")
+    return livre / 100 if livre is not None else None
+
+
 def _janela(resumo):
     return resumo.get("janela_vm") or resumo.get("diagnostico_janela") or {}
 
@@ -82,6 +88,7 @@ def resumir(rodadas):
     tabela = []
     for (backend, n), itens in sorted(celulas.items()):
         livres = [f for f in map(_fracao_livre, itens) if f is not None]
+        picos = [f for f in map(_pico_host, itens) if f is not None]
         dispersoes = [max(_janela(r).get("dispersao_inicio_ms", 0) or 0,
                           _janela(r).get("dispersao_fim_ms", 0) or 0) for r in itens]
         skews = [_janela(r)["dispersao_inicio_ms"] for r in itens
@@ -103,6 +110,7 @@ def resumir(rodadas):
             "sobreposicao_min_ms": min(sobreposicoes) if sobreposicoes else None,
             "exploratorio": n > TETO_PARES_OFICIAL,
             "memoria_vm_livre_min": min(livres) if livres else None,
+            "host_livre_pico_min": min(picos) if picos else None,
             "get_s_mediana": statistics.median(
                 [r["metricas"]["throughput"]["get_s_redis_agregado"] for r in itens
                  if r.get("metricas")] or [float("nan")]),
@@ -207,12 +215,14 @@ def principal(argv=None):
     if not tabela:
         parser.error("nenhuma rodada encontrada nas pastas informadas")
     print("backend | N | containers | válidas | duração média (s) | skew início mediana/máx (ms) "
-          "| skew > 250 ms | sobreposição mín (ms) | VM livre mín | GET/s mediana | aprovado | motivos")
+          "| skew > 250 ms | sobreposição mín (ms) | VM livre mín | host livre no pico | GET/s mediana "
+          "| aprovado | motivos")
     for l in tabela:
         livre = "?" if l["memoria_vm_livre_min"] is None else f"{100 * l['memoria_vm_livre_min']:.0f}%"
+        pico = "?" if l["host_livre_pico_min"] is None else f"{100 * l['host_livre_pico_min']:.0f}%"
         print(f"{l['backend']} | {l['n']} | {l['containers']} | {l['validas']}/{l['tentadas']} "
               f"| {l['duracao_media_s']:.0f} | {l['skew_inicio_mediana_ms']}/{l['skew_inicio_max_ms']} "
-              f"| {l['skew_acima_250_ms']} | {l['sobreposicao_min_ms']} | {livre} "
+              f"| {l['skew_acima_250_ms']} | {l['sobreposicao_min_ms']} | {livre} | {pico} "
               f"| {'-' if l['get_s_mediana'] != l['get_s_mediana'] else round(l['get_s_mediana'])} "
               f"| {'EXPLORATÓRIO' if l['exploratorio'] else 'SIM' if l['aprovado'] else 'NÃO'} "
               f"| {'; '.join(l['motivos'])}")

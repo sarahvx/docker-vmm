@@ -317,7 +317,8 @@ ler_sessao() {
 }
 
 pasta_da_sessao_redis() {
-  # Imprime a pasta oficial Redis cujo sessao_id é $1 (só se houver exatamente uma).
+  # Imprime a pasta oficial Redis cujo sessao_id é $1 (só se houver exatamente uma),
+  # ignorando tentativas bloqueadas pelo gate do baseline de sessão.
   python3 - "$REPO/dados/oficial/redis" "$1" <<'PY'
 import json, sys
 from pathlib import Path
@@ -328,7 +329,14 @@ for conf in sorted(base.glob("*/configuracao_sessao.json")) if base.is_dir() els
         d = json.loads(conf.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         continue
-    if (d.get("sessao") or {}).get("sessao_id") == alvo:
+    if (d.get("sessao") or {}).get("sessao_id") != alvo:
+        continue
+    try:
+        status = json.loads((conf.parent / "resultado_sessao.json").read_text(encoding="utf-8")).get("status")
+    except (OSError, ValueError):
+        status = None
+    # Tentativa bloqueada pelo gate (1ª reprovação, DR6) não tem rodadas: não conta.
+    if status != "bloqueado_por_gate_baseline":
         achadas.append(conf.parent)
 if len(achadas) == 1:
     print(achadas[0])

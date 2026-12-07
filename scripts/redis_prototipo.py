@@ -51,7 +51,7 @@ TETO_PARES_OFICIAL = 32
 
 # Limites operacionais da validação funcional. Os pilotos definirão a metodologia.
 FOLGA_DURACAO_MS = 1_000
-# Rodada 4 (07/12): a dispersão (skew) de início acima deste valor é só ALERTA
+# Rodada 4 (06/12): a dispersão (skew) de início acima deste valor é só ALERTA
 # registrado, como no Sysbench; não invalida. Invalida: sobreposição < 59 s.
 LIMITE_DISPERSAO_MS = 250
 MIN_SOBREPOSICAO_MS = 59_000

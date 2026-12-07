@@ -124,7 +124,8 @@ class TestSessaoRedis(unittest.TestCase):
                 if (pasta / "resultados_redis.csv").exists():
                     with (pasta / "resultados_redis.csv").open(encoding="utf-8") as f:
                         linhas = list(csv.DictReader(f))
-                dados["_SHA256SUMS"] = (pasta / "SHA256SUMS").exists()
+                manifesto = pasta / "SHA256SUMS"
+                dados["_SHA256SUMS"] = manifesto.read_text() if manifesto.exists() else ""
                 eventos = pasta / "eventos_host.csv"
                 dados["_eventos"] = eventos.read_text() if eventos.exists() else ""
         return codigo, dados, linhas, fake
@@ -182,8 +183,21 @@ class TestSessaoRedis(unittest.TestCase):
         self.assertEqual(por_n[2]["containers"], "4")
         self.assertFalse(any(fake.recursos.values()))
         self.assertTrue(dados["_SHA256SUMS"])
+        # O JSON do memtier de cada par (com a série por segundo) fica na pasta da rodada
+        # e entra no SHA256SUMS da sessão.
+        arquivados = {linha.split("  ", 1)[1] for linha in dados["_SHA256SUMS"].splitlines()}
+        for par in (1, 2):
+            for fase in ("aquecimento", "medicao"):
+                self.assertTrue(any(c.startswith("rodada_") and c.endswith(f"_N2/par-{par}/{fase}.json")
+                                    for c in arquivados), (par, fase))
+        # Pico de memória: mínimo do MemAvailable do host.csv na janela de carga.
+        total = int(por_n[2]["host_memtotal_kib"])
+        self.assertEqual(int(por_n[2]["ram_disponivel_min_kib_carga"]), 123)
+        self.assertAlmostEqual(float(por_n[2]["host_livre_min_pct_carga"]),
+                               round(100 * 123 / total, 2))
         rodada = next(v for k, v in dados.items() if k.endswith("resultado_rodada.json"))
         self.assertTrue(rodada["valida"])
+        self.assertEqual(rodada["memoria_host_carga"]["memavailable_min_kib_carga"], 123)
         self.assertEqual(dados["configuracao_sessao.json"]["imagens_ids"], IDS)
 
     def test_hgrm_divergente_invalida_so_a_latencia(self):

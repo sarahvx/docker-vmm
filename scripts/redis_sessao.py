@@ -69,7 +69,8 @@ COLUNAS = (
     "latencia_confiavel", "dispersao_inicio_ms", "dispersao_fim_ms", "sobreposicao_ms",
     "alerta_skew_inicio", "get_em_voo_max", "get_em_voo_por_par",
     "cpu_total_media_pct_carga", "cpu_total_media_pct_baseline",
-    "ram_disponivel_min_kib_carga", "pswpin_delta_carga", "pswpout_delta_carga",
+    "ram_disponivel_min_kib_carga", "host_memtotal_kib", "host_livre_min_pct_carga",
+    "pswpin_delta_carga", "pswpout_delta_carga",
     "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_entre_fases",
     "vm_memavailable_kib_depois_medicao", "duracao_rodada_s", "interrupcao",
 )
@@ -206,6 +207,17 @@ def conferir_memoria_host(caminho=None):
         raise FreioMemoria(f"freio de memória: host com {livre // 1024} MiB disponíveis "
                            f"(< {FREIO_HOST_DISPONIVEL_MIN_KIB // 1024} MiB) antes da rodada")
     return memoria
+
+
+def pico_memoria_host(resumo):
+    """Pico de memória da rodada: mínimo do MemAvailable do host.csv na janela de carga
+    (janela_carga_inicio .. janela_carga_fim). Nenhuma leitura da VM pega o memtier da
+    medição vivo; este é o único valor que cobre a medição, e não usa docker exec."""
+    minimo = _valor(resumo.get("host") or {}, "carga", "ram_disponivel_kib", "minimo")
+    total = (resumo.get("memoria_host_pre_rodada") or {}).get("memtotal_kib")
+    livre = round(100 * minimo / total, 2) if minimo is not None and total else None
+    return {"memavailable_min_kib_carga": minimo, "memtotal_kib": total,
+            "livre_min_pct_carga": livre}
 
 
 def conferir_memoria_vm(memoria, momento):
@@ -395,6 +407,7 @@ class Sessao:
                 if "janela_vm" not in resumo:
                     resumo["diagnostico_janela"] = diagnostico_janela(pasta, n)
                 resumo["host"] = self.resumo_host(rodada)
+                resumo["memoria_host_carga"] = pico_memoria_host(resumo)
                 codigo = codigo or int(bool(resumo["erros_limpeza"] or rodada.falhas_instrumentacao))
                 resumo["codigo"] = codigo
                 resumo["valida"] = codigo == 0 and resumo["janela_validada_funcionalmente"] is True
@@ -454,6 +467,9 @@ def linha_csv(resumo):
         "cpu_total_media_pct_baseline": _valor(
             host, "baseline_rodada", "cpu_pct", "cpu_total_pct", "media"),
         "ram_disponivel_min_kib_carga": _valor(host, "carga", "ram_disponivel_kib", "minimo"),
+        "host_memtotal_kib": (resumo.get("memoria_host_carga") or {}).get("memtotal_kib"),
+        "host_livre_min_pct_carga": (resumo.get("memoria_host_carga") or {}).get(
+            "livre_min_pct_carga"),
         "pswpin_delta_carga": _valor(host, "carga", "pswpin_delta_paginas"),
         "pswpout_delta_carga": _valor(host, "carga", "pswpout_delta_paginas"),
         "vm_memtotal_kib": memoria.get("memtotal_kib"),
