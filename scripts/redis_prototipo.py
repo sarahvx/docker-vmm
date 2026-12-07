@@ -467,10 +467,13 @@ class RodadaRedis:
             # Leitura da VM no meio do aquecimento (pico com os memtier ativos). Fora da
             # janela de medição; durante o aquecimento só há estas consultas.
             time.sleep(ANTECEDENCIA_S + LEITURA_AQUECIMENTO_S)
+            inicio_consulta = time.monotonic()
             aquecendo = self.clientes_aquecendo(
                 liberado + ANTECEDENCIA_S + PRAZO_CONFIRMAR_AQUECIMENTO_S)
-            self.evento("aquecimento_confirmado" if aquecendo else "aquecimento_nao_confirmado")
-            self.ao_aquecimento(aquecendo, fim_aquecimento)
+            consulta_s = time.monotonic() - inicio_consulta
+            self.evento("aquecimento_confirmado" if aquecendo else "aquecimento_nao_confirmado",
+                        detalhe=f"consulta_s={consulta_s:.3f}")
+            self.ao_aquecimento(aquecendo, fim_aquecimento, consulta_s)
         restante = fim_aquecimento - time.monotonic()
         if restante > 0:
             time.sleep(restante)

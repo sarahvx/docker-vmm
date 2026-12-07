@@ -19,6 +19,8 @@ def gravar_sessao(raiz, nome, backend, rodadas, aquecimento=True, livre_aquecime
         resumo = {"n": n, "valida": valida, "duracao_rodada_s": duracao,
                   "memoria_vm_pos_preparo": {"memtotal_kib": 1000, "memavailable_kib": livre},
                   "janela_vm": {"dispersao_inicio_ms": 10 * n, "dispersao_fim_ms": 5}}
+        resumo["tempos_leitura_aquecimento"] = {"consulta_clientes_s": 0.1 * n,
+                                                "leitura_vm_s": 0.05 * n, "margem_s": 3 - 0.1 * n}
         if aquecimento:
             # Leitura no meio do aquecimento (rodada 8); por padrão igual à do pós-preparo.
             resumo["memoria_vm_aquecimento"] = {
@@ -48,6 +50,9 @@ class TestCapacidade(unittest.TestCase):
             self.assertFalse(por[("L-QEMU", 32)]["aprovado"])   # 1/2 válida
             self.assertIn("alinhadas", por[("L-QEMU", 32)]["motivos"][0])
             self.assertEqual(cap.n_maximo(tabela), 8)
+            self.assertAlmostEqual(por[("L-DVMM", 32)]["aquecimento_consulta_max_s"], 3.2)
+            self.assertAlmostEqual(por[("L-DVMM", 32)]["aquecimento_leitura_vm_max_s"], 1.6)
+            self.assertAlmostEqual(por[("L-DVMM", 32)]["aquecimento_margem_min_s"], -0.2)
 
             # Aquecimento mais cheio que o pós-preparo: é ele que reprova (N=8 com 15 %).
             outra = gravar_sessao(raiz, "c", "L-DVMM", [(8, True, 180, 600), (8, True, 180, 600)],
@@ -56,6 +61,10 @@ class TestCapacidade(unittest.TestCase):
             self.assertAlmostEqual(linha["memoria_vm_livre_min"], 0.15)
             self.assertAlmostEqual(linha["memoria_vm_aquecimento_min"], 0.15)
             self.assertFalse(linha["aprovado"])
+            # Sem rodadas: não aprovado (sem min([])).
+            self.assertFalse(cap.memoria_aprovada([], []))
+            self.assertFalse(cap.memoria_aprovada([0.5], [{}, {}]))
+            self.assertTrue(cap.memoria_aprovada([0.5, 0.2], [{}, {}]))
             # Sem a leitura do aquecimento (fail-closed): não aprovado.
             sem = gravar_sessao(raiz, "d", "L-DVMM", [(8, True, 180, 600), (8, True, 180, 600)],
                                 aquecimento=False)

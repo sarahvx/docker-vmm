@@ -321,6 +321,16 @@ class TestSessaoRedis(unittest.TestCase):
                 fake=DockerSessao(meminfo_vm=meminfo_vm))
         self.assertEqual(codigo, 0)
         self.assertEqual(int(linhas[0]["vm_memavailable_kib_aquecimento"]), 2000000)
+        # Margem da leitura: consulta dos clientes, leitura da VM e fim do aquecimento − fim da leitura.
+        tempos = next(v for k, v in dados.items()
+                      if k.endswith("resultado_rodada.json"))["tempos_leitura_aquecimento"]
+        self.assertGreaterEqual(tempos["consulta_clientes_s"], 0)
+        self.assertGreaterEqual(tempos["leitura_vm_s"], 0)
+        self.assertGreater(tempos["margem_s"], 0)
+        self.assertEqual(float(linhas[0]["aquecimento_margem_s"]), tempos["margem_s"])
+        self.assertEqual(float(linhas[0]["aquecimento_leitura_vm_s"]), tempos["leitura_vm_s"])
+        self.assertEqual(float(linhas[0]["aquecimento_consulta_clientes_s"]),
+                         tempos["consulta_clientes_s"])
         self.assertEqual(int(linhas[0]["vm_memavailable_kib_entre_fases"]), 3000000)
         # Ordem: libera o aquecimento → confirma que todos começaram → lê a VM → libera a medição.
         chamadas = fake.chamadas
@@ -368,6 +378,7 @@ class TestSessaoRedis(unittest.TestCase):
                 ["--niveis", "1", "--repeticoes", "1", "--semente", "1"])
         self.assertEqual(dados["resultado_sessao.json"]["status"], "freio_memoria")
         self.assertIn("depois do fim previsto do aquecimento", linhas[0]["motivo"])
+        self.assertLess(float(linhas[0]["aquecimento_margem_s"]), 0)
         self.assertFalse(any(fake.recursos.values()))
 
     def test_memtotal_do_container_diferente_do_docker_info_cega_o_freio(self):

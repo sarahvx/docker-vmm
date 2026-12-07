@@ -366,6 +366,8 @@ validas = sum(bool(r.get("valida")) for r in rodadas)
 livres = [v for v in map(livre_rodada, rodadas) if v is not None]
 host = [(r.get("memoria_host_carga") or {}).get("livre_min_pct_carga") for r in rodadas]
 host = [v for v in host if v is not None]
+margens = [(r.get("tempos_leitura_aquecimento") or {}).get("margem_s") for r in rodadas]
+margens = [v for v in margens if v is not None]
 duracoes = [r.get("duracao_rodada_s") or 0 for r in rodadas]
 motivos = sorted({(r.get("erro_validacao") or r.get("erro_execucao") or "")[:90] for r in rodadas if not r.get("valida")} - {""})
 print(f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)} "
@@ -373,6 +375,7 @@ print(f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)
       end="")
 print(f"duração média={sum(duracoes) / max(len(duracoes), 1):.0f} s"
       + (f" host livre mín na carga (registro)={min(host):.0f}%" if host else "")
+      + (f" margem mín da leitura no aquecimento={min(margens):.2f} s" if margens else "")
       + (f" motivos: {'; '.join(motivos)}" if motivos else ""))
 if len(livres) != len(rodadas):
     print(f"N={n}: sem a leitura da VM no meio do aquecimento em alguma rodada: nível NÃO aprovado")

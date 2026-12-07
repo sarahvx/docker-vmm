@@ -72,7 +72,8 @@ COLUNAS = (
     "ram_disponivel_min_kib_carga", "host_memtotal_kib", "host_livre_min_pct_carga",
     "pswpin_delta_carga", "pswpout_delta_carga",
     "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_aquecimento",
-    "vm_memavailable_kib_entre_fases",
+    "vm_memavailable_kib_entre_fases", "aquecimento_consulta_clientes_s",
+    "aquecimento_leitura_vm_s", "aquecimento_margem_s",
     "vm_memavailable_kib_depois_medicao", "duracao_rodada_s", "interrupcao",
 )
 
@@ -361,15 +362,23 @@ class Sessao:
                         resumo["memtotal_diferenca_docker_info"] = conferir_memtotal_vm(
                             leitura, (rodada.configuracao.get("vm") or {}).get("ram_bytes"))
 
-            def frear_aquecimento(aquecendo, fim_previsto):
+            def frear_aquecimento(aquecendo, fim_previsto, consulta_s):
                 # Pico: memtier do aquecimento ativos. Fail-closed: sem confirmação de
                 # todos os clientes, ou leitura terminada depois do fim previsto do
                 # aquecimento, a leitura não vale e o freio age.
+                tempos = resumo["tempos_leitura_aquecimento"] = {
+                    "consulta_clientes_s": round(consulta_s, 3), "leitura_vm_s": None,
+                    "margem_s": None}
                 if not aquecendo:
                     leitura = {"erro": "nem todos os clientes confirmaram o aquecimento a tempo"}
                 else:
+                    inicio_leitura = time.monotonic()
                     leitura = memoria_vm(rodada)
-                    if time.monotonic() > fim_previsto:
+                    fim_leitura = time.monotonic()
+                    # margem = fim previsto do aquecimento − fim da leitura (s); < 0 = atrasada.
+                    tempos["leitura_vm_s"] = round(fim_leitura - inicio_leitura, 3)
+                    tempos["margem_s"] = round(fim_previsto - fim_leitura, 3)
+                    if fim_leitura > fim_previsto:
                         leitura["memavailable_kib_atrasada"] = leitura.pop("memavailable_kib", None)
                         leitura["erro"] = "leitura terminou depois do fim previsto do aquecimento"
                 resumo["memoria_vm_aquecimento"] = leitura
@@ -494,6 +503,10 @@ def linha_csv(resumo):
             "memavailable_kib"),
         "vm_memavailable_kib_entre_fases": (resumo.get("memoria_vm_entre_fases") or {}).get(
             "memavailable_kib"),
+        **{coluna: (resumo.get("tempos_leitura_aquecimento") or {}).get(chave)
+           for coluna, chave in (("aquecimento_consulta_clientes_s", "consulta_clientes_s"),
+                                 ("aquecimento_leitura_vm_s", "leitura_vm_s"),
+                                 ("aquecimento_margem_s", "margem_s"))},
         "vm_memavailable_kib_depois_medicao": (resumo.get("memoria_vm_depois_medicao") or {}).get(
             "memavailable_kib"),
         "duracao_rodada_s": resumo.get("duracao_rodada_s"),

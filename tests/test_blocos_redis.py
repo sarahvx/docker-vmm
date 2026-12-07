@@ -205,6 +205,29 @@ class TestBlocosRedis(unittest.TestCase):
             saida = self.rodar(home, ambiente, "bloco_RD.sh", "1")
             self.assertIn("já foi lançada antes", saida)
 
+    def test_reboot_sem_lancamento_bloqueado_da_pare_claro(self):
+        # LANCAMENTO_BLOQUEADO vazio ou inexistente: PARE com mensagem clara, sem erro de bash.
+        with tempfile.TemporaryDirectory() as temporario:
+            home = Path(temporario)
+            (home / "campanha_logs").mkdir()
+            bloco = (BLOCOS / "bloco_RD.sh").read_text()
+            self.assertTrue(bloco.rstrip().endswith('principal "$@"'))
+            funcoes = home / "funcoes.sh"
+            funcoes.write_text(bloco.rstrip()[:-len('principal "$@"')])
+            for argumento in ("", str(home / "nao_existe_lancamento.txt")):
+                with self.subTest(argumento=argumento):
+                    processo = subprocess.run(
+                        ["bash", "-c", f'source "{funcoes}"; '
+                         'conferir_reboot_depois_da_tentativa_bloqueada "$1"; echo "codigo=$?"',
+                         "_", argumento],
+                        env={**os.environ, "HOME": str(home)}, capture_output=True, text=True,
+                        timeout=30)
+                    self.assertIn("não achei o arquivo de lançamento da tentativa bloqueada",
+                                  processo.stdout, processo.stdout + processo.stderr)
+                    self.assertIn("codigo=1", processo.stdout)
+                    self.assertNotIn("syntax error", processo.stderr)
+                    self.assertNotIn("unbound variable", processo.stderr)
+
     def test_piloto_exige_mitigacao_de_tela(self):
         with tempfile.TemporaryDirectory() as temporario:
             home, _, ambiente = self.preparar(Path(temporario))

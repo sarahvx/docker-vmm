@@ -374,6 +374,10 @@ PY
 conferir_reboot_depois_da_tentativa_bloqueada() {
   # D18 na nova tentativa (DR6): o boot atual tem de ser POSTERIOR ao lançamento bloqueado.
   local boot bloqueada
+  if [[ -z "${1:-}" || ! -f "$1" ]]; then
+    pare "não achei o arquivo de lançamento da tentativa bloqueada pelo gate (${1:-vazio}); sem ele não dá para conferir o reboot (D18): avise o revisor"
+    return 1
+  fi
   boot="$(date -d "$(uptime -s)" +%s 2>/dev/null)" || boot=""
   bloqueada="$(stat -c %Y "$1" 2>/dev/null)" || bloqueada=""
   if [[ ! "$boot" =~ ^[0-9]+$ || ! "$bloqueada" =~ ^[0-9]+$ ]]; then

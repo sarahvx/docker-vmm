@@ -92,6 +92,15 @@ def _pico_host(resumo):
     return livre / 100 if livre is not None else None
 
 
+def memoria_aprovada(livres, itens):
+    """Fail-closed: sem rodadas, ou alguma sem a leitura do aquecimento, não aprova."""
+    return bool(itens) and len(livres) == len(itens) and min(livres) >= MEMORIA_VM_LIVRE_MIN
+
+
+def _tempos_aquecimento(resumo):
+    return resumo.get("tempos_leitura_aquecimento") or {}
+
+
 def _janela(resumo):
     return resumo.get("janela_vm") or resumo.get("diagnostico_janela") or {}
 
@@ -115,7 +124,13 @@ def resumir(rodadas):
         validas = sum(bool(r.get("valida")) for r in itens)
         motivos = sorted({(r.get("erro_validacao") or r.get("erro_execucao") or "")[:80]
                           for r in itens if not r.get("valida")} - {""})
-        memoria_ok = len(livres) == len(itens) and min(livres) >= MEMORIA_VM_LIVRE_MIN
+        memoria_ok = memoria_aprovada(livres, itens)
+        consultas = [v for v in (_tempos_aquecimento(r).get("consulta_clientes_s") for r in itens)
+                     if v is not None]
+        leituras_vm = [v for v in (_tempos_aquecimento(r).get("leitura_vm_s") for r in itens)
+                       if v is not None]
+        margens = [v for v in (_tempos_aquecimento(r).get("margem_s") for r in itens)
+                   if v is not None]
         tabela.append({
             "backend": backend, "n": n, "containers": 2 * n, "tentadas": len(itens),
             "validas": validas,
@@ -129,6 +144,9 @@ def resumir(rodadas):
             "memoria_vm_livre_min": min(livres) if livres else None,
             "memoria_vm_aquecimento_min": min(aquecimentos) if aquecimentos else None,
             "host_livre_pico_min": min(picos) if picos else None,   # só registro
+            "aquecimento_consulta_max_s": max(consultas) if consultas else None,
+            "aquecimento_leitura_vm_max_s": max(leituras_vm) if leituras_vm else None,
+            "aquecimento_margem_min_s": min(margens) if margens else None,
             "get_s_mediana": statistics.median(
                 [r["metricas"]["throughput"]["get_s_redis_agregado"] for r in itens
                  if r.get("metricas")] or [float("nan")]),
@@ -234,16 +252,21 @@ def principal(argv=None):
         parser.error("nenhuma rodada encontrada nas pastas informadas")
     print("backend | N | containers | válidas | duração média (s) | skew início mediana/máx (ms) "
           "| skew > 250 ms | sobreposição mín (ms) | VM livre mín | VM no aquecimento "
-          "| host livre na carga (registro) | GET/s mediana "
+          "| host livre na carga (registro) | aquec. consulta/leitura máx, margem mín (s) "
+          "| GET/s mediana "
           "| aprovado | motivos")
     for l in tabela:
         livre = "?" if l["memoria_vm_livre_min"] is None else f"{100 * l['memoria_vm_livre_min']:.0f}%"
         pico = "?" if l["host_livre_pico_min"] is None else f"{100 * l['host_livre_pico_min']:.0f}%"
         aquec = ("?" if l["memoria_vm_aquecimento_min"] is None
                  else f"{100 * l['memoria_vm_aquecimento_min']:.0f}%")
+        tempos = "/".join("?" if l[c] is None else f"{l[c]:.2f}" for c in (
+            "aquecimento_consulta_max_s", "aquecimento_leitura_vm_max_s"))
+        margem = "?" if l["aquecimento_margem_min_s"] is None else f"{l['aquecimento_margem_min_s']:.2f}"
         print(f"{l['backend']} | {l['n']} | {l['containers']} | {l['validas']}/{l['tentadas']} "
               f"| {l['duracao_media_s']:.0f} | {l['skew_inicio_mediana_ms']}/{l['skew_inicio_max_ms']} "
               f"| {l['skew_acima_250_ms']} | {l['sobreposicao_min_ms']} | {livre} | {aquec} | {pico} "
+              f"| {tempos}, {margem} "
               f"| {'-' if l['get_s_mediana'] != l['get_s_mediana'] else round(l['get_s_mediana'])} "
               f"| {'EXPLORATÓRIO' if l['exploratorio'] else 'SIM' if l['aprovado'] else 'NÃO'} "
               f"| {'; '.join(l['motivos'])}")
