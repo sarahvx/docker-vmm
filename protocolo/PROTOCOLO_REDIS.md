@@ -1,8 +1,9 @@
 # Protocolo Redis (Linux) — RASCUNHO
 
 **Estado:** RASCUNHO de 06/12/2026, preparado no branch `redis`, a partir de
-`v0.6-baseline` (commit `1bdb21c`). **Nada aqui está aprovado.** Tudo é
-**[PROPOSTA]**, salvo quando outro rótulo aparece. As decisões são da Sarah
+`v0.6-baseline` (commit `1bdb21c`; merge de `1935767` em 06/12). Decisões da
+Sarah de 07/12 registradas na seção 10 (DR1, DR3, DR5, DR8, DR9, DR10). O
+resto é **[PROPOSTA]**, salvo quando outro rótulo aparece. As decisões são da Sarah
 (operadora e responsável) e do revisor. Este arquivo não muda o
 [PROTOCOLO_SYSBENCH.md](PROTOCOLO_SYSBENCH.md), que continua congelado. A
 operação está em [roteiro_redis.md](roteiro_redis.md).
@@ -93,13 +94,39 @@ previsto, não medido.
 
 | Opção | O que é | Prós | Contras |
 |---|---|---|---|
-| **M1** | GET/s **agregado** = soma entre os pares dos GET bem-sucedidos na janela de 60 s, contados pelo **Redis** (delta de `keyspace_hits`) ÷ duração real de cada par | Contado no servidor; conferido contra o memtier (tem que bater exatamente); análogo ao "EPS agregado" do Sysbench | Ignora latência |
+| **M1** | GET/s **agregado** = soma entre os pares dos GET bem-sucedidos na janela de 60 s, contados pelo **Redis** (delta de `keyspace_hits`) ÷ duração real de cada par | Contado no servidor; conferido contra o memtier (critério 4: 0 a 16 GETs em voo); análogo ao "EPS agregado" do Sysbench | Ignora latência |
 | M2 | Soma do `Ops/sec` do JSON do memtier | Direto do cliente | Taxa arredondada pelo memtier; é o que M1 confere |
 | M3 | p99 agregado (seção 4.2) | Mostra a degradação que o throughput esconde em N alto | Mais variável; depende de histogramas corretos |
 
-**Recomendação:** M1 como primária; M2 só como conferência; latência (M3) como
-secundária principal. Secundária adicional: GET/s por par (M1 ÷ N), análogo ao
-"EPS por worker".
+**Decisão da Sarah (07/12/2026): M1** como primária; M2 só como conferência;
+latência (M3) como secundária principal. Secundária adicional: GET/s por par
+(M1 ÷ N), análogo ao "EPS por worker".
+
+### 4.1.1 Agregação no tempo e efeito do skew
+
+- **[VERIFICADO no código]** M1 é a **soma das taxas de cada par, cada uma na
+  sua própria janela**, não GETs totais numa janela comum de relógio:
+  - `redis_prototipo.py:778`: `get_bem_sucedidos_s = keyspace_hits × 1000 / duracao_real_ms`
+    (delta do Redis entre "entre-fases" e "depois-medicao", dividido pela
+    `Total duration` do JSON do memtier daquele par, `redis_metricas.py:85-110`);
+  - `redis_sessao.py:275`: `get_s_redis_agregado = sum(p["get_s"] for p in pares)`.
+- **[VERIFICADO no código-fonte do memtier 2.5.1]** O JSON tem série por
+  segundo: `"Time-Serie"` dentro de `"Gets"`, com `Count` por segundo desde o
+  início do teste (run_stats.cpp:1269-1279; o índice é `m_second`, "from start
+  of test", run_stats_types.h:136), mais `"Start time"`/`"Finish time"` em ms
+  (run_stats.cpp:1857-1861). O `medicao.json` de cada par é guardado. Logo, dá
+  para recalcular o agregado **só nos segundos inteiros dentro da
+  sobreposição** como análise de sensibilidade (resolução de 1 s; não
+  implementado). **[HIPÓTESE]** o segundo k do memtier cobre
+  [Start time + k s, Start time + (k+1) s).
+- **Cota do erro [HIPÓTESE]:** com durações iguais D e skew de início S, cada
+  par passa exatamente S fora da janela comum (no começo ou no fim). Se a taxa
+  de um par nesses trechos for no máximo ρ vezes a taxa em regime (menos pares
+  ativos → menos disputa), o erro relativo do agregado fica em
+  **|erro| ≤ (S/D)·(ρ − 1)**. Com S = 0,45 s e D = 60 s, S/D = 0,75 %: ρ = 2 dá
+  ≤ 0,75 %; ρ = 4 dá ≤ 2,25 %. Na prática a fração de pares ativos varia
+  dentro dos S segundos, então o erro esperado fica abaixo da cota. O piloto
+  (5 rodadas nos 2 maiores N) e a sensibilidade pela `Time-Serie` medem isso.
 
 ### 4.2 Latência — sem média de percentis
 
@@ -110,6 +137,15 @@ secundária principal. Secundária adicional: GET/s por par (M1 ÷ N), análogo 
 - Descritivos por par: **mediana dos p99 dos pares** e **p99 do pior par**
   (máximo). Servem para mostrar desigualdade entre pares, não substituem o
   agregado.
+- **Latência de loop fechado** (pipeline 1: cada conexão espera a resposta antes
+  do próximo GET), **sem correção de omissão coordenada**: quando o serviço
+  atrasa, as requisições que sairiam nesse intervalo não existem e não são
+  medidas, então o p99 tende a ser **subestimado** em relação a uma carga de
+  taxa fixa. Vale igual para os dois backends; é declarado como limitação.
+- Além da faixa de resolução, o total de operações do `.hgrm` tem de ser igual
+  ao `ops_get` do JSON do mesmo par; p50/p99 ausente ou NaN também deixa a
+  latência não confiável (sem exceção). As posições dos percentis usam
+  aritmética inteira (`Fraction`). **[VERIFICADO em teste]**
 - O histograma cobre **só a medição de 60 s**: aquecimento e medição são duas
   execuções do memtier, cada uma com o seu prefixo (`aquecimento-latencia`,
   `medicao-latencia`), e só o `medicao-latencia*` é lido. Entra a execução
@@ -154,17 +190,48 @@ Nunca se invalida pelo valor medido.
 2. Pré-carga com 10 000 respostas, 0 erros e `DBSIZE` = 10 000 em cada servidor.
 3. memtier: JSON válido, não interrompido, duração de 60 s ± 1 s, 0 erros de
    conexão, 0 misses, CSV de falhas vazio.
-4. Redis: 0 misses, 0 respostas de erro, e GETs contados pelo Redis =
-   GETs do memtier em cada par.
-5. Alinhamento: dispersão de início e de fim das medições ≤ 250 ms e
-   sobreposição ≥ 59 s; oscilação do offset do relógio da VM ≤ 50 ms.
-   **[PROPOSTA a revisar depois do piloto]**: em N alto a dispersão pode passar
-   de 250 ms; o piloto mostra o valor medido mesmo quando reprova.
+4. Redis: 0 misses, 0 respostas de erro, `calls == keyspace_hits` e
+   **0 ≤ calls − ops_get ≤ 16** em cada par (requisições em voo no fim: 16
+   conexões com pipeline 1). **[HIPÓTESE; o piloto confirma]** O valor de
+   `calls − ops_get` de cada par vai para o CSV (`get_em_voo_por_par`,
+   `get_em_voo_max`). (Antes de 07/12: igualdade exata.)
+5. Alinhamento: **sobreposição ≥ 59 s** e oscilação do offset do relógio da VM
+   ≤ 50 ms. **O skew de início > 250 ms não invalida**: vira ALERTA registrado
+   (`alerta_skew_inicio` no CSV), relatado por N, como no Sysbench. (Rodada
+   4, 07/12, antes de qualquer sessão oficial Redis; ver seção 5.1.)
 6. Coletor do host: amostragem suficiente no baseline da rodada, na carga e na
    recuperação; coletor encerrado com código 0.
 7. Limpeza confirmada (nenhum container, volume ou rede da rodada sobrando).
 8. Nenhum sinal recebido durante a rodada.
 9. **[PROPOSTA, novo]** Freio de memória não acionado (seção 6.2).
+
+### 5.1 Critérios de validade e emendas
+
+- **Regra de congelamento:** os critérios desta seção ficam **congelados antes
+  da 1ª sessão oficial Redis**. Qualquer mudança que venha do piloto entra como
+  **emenda datada** neste arquivo (o que mudou, por quê, com que dado, antes de
+  qual sessão), como as emendas do Sysbench. Nenhuma mudança depois de uma
+  sessão oficial ter começado, salvo como emenda declarada e relatada.
+- **Emendas já registradas (antes de qualquer dado Redis):**
+  - 07/12 (rodada 4): critério 5 só por sobreposição; skew vira alerta.
+    Motivo [RELATADO pelo chat do Sysbench]: na sessão 1 do Sysbench (L-DVMM,
+    60/60 válidas) o skew com 64 containers teve mínimo 129, mediana 210 e
+    máximo 452 ms (16 containers: mediana 17,8, máximo 29; 4: 1,7 e 5,7); o
+    piloto de 1 rodada tinha dado 121 ms e subestimou a variação. Com 250 ms,
+    32 pares (64 containers) teria muitas rodadas inválidas e a regra dos 10 %
+    pararia a campanha.
+  - 07/12 (rodada 5): critério 4 com 0–16 GETs em voo.
+- **Opções que foram consideradas para o skew** (DR7):
+
+| Opção | Prós | Contras |
+|---|---|---|
+| (a) N mais baixo (parar onde o skew fica < 250 ms, ~8–16 pares) | Mantém o limite antigo; janelas bem alinhadas | Não chega a N alto (64 containers), que o professor pediu; perde a comparação com o Sysbench no mesmo número de containers |
+| (b) **Só sobreposição ≥ 59 s** (skew vira alerta) — **adotada na rodada 4** | Mesmo tratamento do Sysbench (skew só registrado); garante ≥ 59 s de carga simultânea em todos os pares; invalida só o que é desalinhado de verdade (≥ ~1 s) | O agregado soma taxas de janelas deslocadas em até S (seção 4.1.1); precisa declarar o skew por N como limitação |
+| (c) Limite tirado do piloto (ex.: máximo do piloto + margem) | Limite ajustado ao ambiente real | 5 rodadas por N ainda subestimam a cauda (o Sysbench mostrou 121 → 452 ms); limite escolhido depois de olhar dados, risco de parecer ajuste conveniente |
+
+- **Limitação a declarar:** o skew de início cresce com N (no Sysbench, de
+  poucos ms em 4 containers a centenas de ms em 64). Ele é relatado por N
+  (mediana, máximo, número de rodadas com alerta) e entra na seção 11.
 
 Categorias: `falha_workload` (3, 4, 5 e erro de execução), `falha_instrumentacao`
 (6 e interrupção), `falha_infraestrutura` (7 e Docker sem resposta),
@@ -192,6 +259,10 @@ cada medição vem do relógio da VM (`duracao_real_ms`).
 | N-C | 1, 2, 4, 8, 16 (2–32) | Dobra a cada nível, como o Sysbench | 5 níveis = sessões mais longas; não chega ao teto | 12,2–12,8 h |
 | N-D | potências de 2 até o N máximo do piloto | Usa toda a capacidade medida | Duração só se sabe depois do piloto | 9,8–20,2 h |
 
+**Teto (rodada 4, 07/12):** 32 pares (64 containers), o mesmo teto do
+Sysbench oficial; 64 pares só como exploratório. As opções com 64 pares
+(N-B, N-D até 64) ficam fora do desenho oficial.
+
 **Recomendação:** decidir **depois do piloto**, com uma regra fixada antes
 dele: 4 níveis, de 1 até o maior N aprovado nos **dois** backends, espaçados
 geometricamente (por exemplo 1, 4, 16, 64 se 64 passar; 1, 2, 4, 8 se só 8
@@ -200,24 +271,48 @@ da sessão 1.
 
 ### 6.2 Piloto de capacidade (BLOCO RP)
 
-Em cada backend, depois do reboot, checklist, 300 s e preflight: N = 1, 2, 4,
-8, 16, 32, 64, em ordem crescente, **2 rodadas por N** (sessão piloto com
-`--ordem-fixa`). Para no primeiro N **reprovado**:
+Em cada backend, depois do reboot, checklist (com a mitigação de tela,
+obrigatória no RP), 300 s e preflight:
 
-- alguma das 2 rodadas inválida; ou
+1. **Escalada:** N = 1, 2, 4, 8, 16, 32 (teto: 32 pares = 64 containers, o teto
+   do Sysbench oficial), em ordem crescente, **2 rodadas por N** (sessão piloto
+   com `--ordem-fixa`).
+2. **Extras:** nos **2 maiores N aprovados**, +3 rodadas (5 no total), para medir a
+   dispersão do skew e da sobreposição. O N só fica aprovado com as 5 válidas.
+3. **Exploratório:** 64 pares (128 containers), **1 rodada, por último**, só se
+   N = 32 foi aprovado com as 5 rodadas e sem freio por projeção. **Fora do
+   desenho oficial**; aparece na tabela como EXPLORATÓRIO e não conta para o N
+   máximo.
+
+N aprovado = todas as rodadas válidas (sobreposição ≥ 59 s e os demais
+critérios da seção 5) e VM com ≥ 20 % livre. A escalada para no primeiro N
+**reprovado**:
+
+- alguma rodada inválida; ou
 - memória livre da VM depois de criar os containers < 20 %; ou
 - Docker sem resposta, limpeza não confirmada ou interrupção (PARE);
 - **freio de memória** (abaixo).
 
-Saída: tabela por backend e N (válidas, duração, dispersão, memória livre,
-GET/s) e o maior N aprovado nos dois backends (`scripts/redis_capacidade.py`).
-[ESTIMATIVA] ~50 min por backend se todos os N passarem (seção 6.3).
+Saída: tabela por backend e N (válidas, duração, skew de início mediana/máximo,
+rodadas com skew > 250 ms, sobreposição mínima, memória livre, GET/s) e o maior
+N aprovado nos dois backends (`scripts/redis_capacidade.py`).
 
-**O que acontece se N = 64 falhar no L-DVMM** (como o Sysbench com 128
-containers): rodada inválida → o N = 64 é **reprovado**, o bloco escreve
-"N=64 reprovado no piloto", **não** dá PARE, imprime a tabela e o N máximo
-aprovado passa a ser 32. Se a falha for o Docker parar de responder, a
-sessão termina como `docker_nao_responsivo` e o bloco dá **PARE**.
+**Custo [ESTIMATIVA]** por backend, com os tempos de referência do Sysbench
+(seção 6.3), 9 lançamentos × ~90 s (baseline de sessão de 60 s + início e fim)
+e ~10 min de preparo (checklist, imagens, captura, 300 s, preflight):
+
+| Backend | Escalada (12 rodadas) | Extras (6) | Exploratório (1) | Lançamentos | Total | Antes (2 × 1…64) |
+|---|---|---|---|---|---|---|
+| L-DVMM | 27 min | 14 min | 3 min | 13,5 min | **~67 min** (pessimista 74) | ~53 min |
+| L-QEMU | 28 min | 15 min | 3 min | 13,5 min | **~69 min** (pessimista 76) | ~55 min |
+
+Ou seja, **+~15 min por backend** em relação ao piloto anterior.
+
+**O que acontece se a rodada exploratória (64 pares) falhar no L-DVMM** (como o
+Sysbench com 128 containers): fica registrada como inválida, sem PARE e sem
+mudar o N máximo. Se a falha for o Docker parar de responder, a sessão termina
+como `docker_nao_responsivo` e o bloco dá **PARE**. Se uma rodada extra falhar,
+aquele N deixa de ser aprovado (o N máximo baixa) e o bloco segue.
 **[VERIFICADO em teste com stubs]**
 
 **Freio de memória [PROPOSTA]** — para a escalada **antes** de derrubar o Docker:
@@ -226,9 +321,19 @@ sessão termina como `docker_nao_responsivo` e o bloco dá **PARE**.
 |---|---|---|---|
 | Driver, antes de criar recursos | `MemAvailable` do host (`/proc/meminfo`) | ≥ 2 GiB | rodada inválida (`freio_memoria`) sem criar containers; sessão encerrada |
 | Driver, durante a criação | `MemAvailable/MemTotal` da VM a cada 8 servidores iniciados e no último | ≥ 15 % | para antes da carga, limpa, rodada inválida, sessão encerrada |
-| Driver, depois de criar os 2N | idem | ≥ 15 % | idem |
+| Driver, depois de criar os 2N (a **pré-carga já aconteceu**) | idem | ≥ 15 % | idem |
+| Driver, **entre as fases** (clientes ativos, antes de liberar a medição) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada |
+| Driver, depois da medição | idem | — | **só registro** |
+| Driver, na 1ª leitura de cada rodada | `MemTotal` do container × `MemTotal` do `docker info` | diferença ≤ 1 % | acima: **freio cego** (`freio_cego`): o RP e o RE dão **PARE** |
 | Bloco RP, entre níveis | VM livre projetada para o próximo N (reta pelo consumo por par entre o nível anterior e o atual) | ≥ 25 % | o próximo N **não roda**; o nível atual continua aprovado |
 | Bloco RP, por nível | VM livre mínima depois de criar os 2N | ≥ 20 % | nível reprovado (critério já existente) |
+
+Ordem dentro da preparação [VERIFICADO no código]: os N servidores são
+criados e iniciados primeiro (leituras a cada 8, **sem dados**); depois, par a
+par, a pré-carga (10 000 chaves de 256 B) e a criação do cliente; depois o
+início dos clientes; e só então a leitura "depois de criar os 2N". Então as
+leituras durante a criação não incluem a pré-carga (~2,5 MB de valores por
+servidor), mas a leitura "depois de criar" e a "entre as fases" incluem.
 
 **Leitura que falha também aciona o freio** (host sem `MemAvailable`, ou
 `docker exec … cat /proc/meminfo` com erro ou sem os campos): nunca segue sem
@@ -326,22 +431,22 @@ para o número de níveis). Efeito de N dentro de cada backend. Sessão como
 bloco (sessões 1 e 4 × 2 e 3). Latência: mesmas estatísticas sobre o p99
 agregado das rodadas com `latencia_confiavel`.
 
-## 10. Decisões em aberto (para a Sarah)
+## 10. Decisões (registro de 07/12/2026) e pendências
 
-| # | Decisão | Opções | Recomendação |
+| # | Decisão | Opções | Situação |
 |---|---|---|---|
-| DR1 | Métrica primária | M1, M2, M3 (seção 4.1) | M1 (só faz sentido com P1; ver DR9) |
-| DR2 | Níveis de N | N-A a N-D (seção 6.1) | regra "4 níveis até o N máximo do piloto" |
-| DR3 | Critérios do piloto | 2 rodadas por N; memória da VM ≥ 20 % | como está |
-| DR4 | Semente mestra Redis R | qualquer inteiro ≠ 20261206, registrado antes do sorteio | escolha da Sarah |
-| DR5 | Imagens | I1 a I4 (seção 7) | I1 agora, I2 depois |
-| DR6 | Reaproveitar a calibração do Sysbench | sim / refazer K=8 | sim (mesmo código de medição) |
-| DR7 | Limite de dispersão em N alto | manter 250 ms / ajustar pelo piloto, antes da sessão 1 | decidir com a tabela do piloto |
-| DR8 | Latência não confiável | só a latência fica fora / invalida a rodada | só a latência fica fora (implementado) |
-| DR9 | Modelo de carga | P1, P2, P3 (seção 10.1) | **sem recomendação: decisão da Sarah** |
-| DR10 | Limites do freio de memória | host ≥ 2 GiB; VM ≥ 15 % (driver); projeção ≥ 25 % (RP) | decidir antes do piloto |
+| DR1 | Métrica primária | M1, M2, M3 (seção 4.1) | **Decidido (Sarah, 07/12/2026): M1** |
+| DR2 | Níveis de N | seção 6.1, com teto de 32 pares | **PENDENTE** (depois do piloto) |
+| DR3 | Critérios do piloto | 2 rodadas por N (5 nos 2 maiores aprovados); VM ≥ 20 % | **Decidido (07/12/2026): como está** |
+| DR4 | Semente mestra Redis R | qualquer inteiro ≠ 20261206, registrado antes do sorteio | **PENDENTE** |
+| DR5 | Imagens | I1 a I4 (seção 7) | **Decidido (07/12/2026): I1** |
+| DR6 | Reaproveitar a calibração do Sysbench | sim / refazer K=8 | **PENDENTE** |
+| DR7 | Skew de início em N alto | (a), (b), (c) da seção 5.1 | **PENDENTE** (o código já segue (b), pedido da rodada 4) |
+| DR8 | Latência não confiável | só a latência fica fora / invalida a rodada | **Decidido (07/12/2026): só a latência fica fora** |
+| DR9 | Modelo de carga | P1, P2, P3 (seção 10.1) | **Decidido (07/12/2026): P1.** P2 só exploratório, depois do oficial, se sobrar tempo |
+| DR10 | Limites do freio de memória | host ≥ 2 GiB; VM ≥ 15 % (driver); projeção ≥ 25 % (RP) | **Decidido (07/12/2026): 2 GiB / 15 % / 25 %** |
 
-### 10.1 DR9 — modelo de carga (opções, sem decisão)
+### 10.1 DR9 — modelo de carga (opções; decidido P1 em 07/12/2026)
 
 **[VERIFICADO no código-fonte do memtier 2.5.1]** `--rate-limiting=NUMBER` é
 "The max number of requests to make per second from an individual connection"
@@ -373,8 +478,21 @@ As mesmas do Sysbench (um notebook, 2 sessões por backend, janela do host não
 alinhada ao segundo, frequência e temperatura não amostradas) e mais: em N
 alto os 2N containers disputam 4 vCPUs, então o efeito de N mistura
 contenção de CPU e de rede virtual; a criação sequencial dos pares deixa os
-primeiros servidores ociosos por mais tempo; a memória da VM só é lida uma vez
-por rodada.
+primeiros servidores ociosos por mais tempo; a memória da VM é lida em poucos
+pontos (criação, depois de criar, entre as fases, depois da medição), não
+continuamente. **Skew de início por N** (seção 5.1): cresce com N e é só
+alerta; o agregado soma taxas de janelas deslocadas (cota na seção 4.1.1).
+**Latência de loop fechado** sem correção de omissão coordenada (seção 4.2).
+
+### 11.1 Falhas herdadas da suíte de testes
+
+**[VERIFICADO]** 3 testes do Sysbench falham no `redis` e também no
+`v0.6-baseline` (`1935767`), porque esperam `nao_calibrado` e agora há
+calibração comitada em `config/`:
+`test_orchestrator_basico.TesteSessao.test_agregado_n1`,
+`test_agregado_n2` e `test_agregado_n4_e_ordem_da_barreira`.
+**Falhas herdadas; correção no `v0.6-baseline` depois do Sysbench.** Não são
+corrigidas no `redis`.
 
 ## 12. O que só pode ser validado no notebook
 
@@ -385,13 +503,20 @@ envolve Docker foi testado com simulação. **[PENDENTE]** no notebook:
 1. Rodada real em cada backend com N = 1 (o primeiro passo do BLOCO RP).
 2. N alto: memória da VM, tempo de criação por par (o b da seção 6.3) e
    dispersão do início das medições com 2N containers em 4 vCPUs.
-3. Um `.hgrm` real do memtier 2.5.1 (nomes e unidade já conferidos no
+3. Prazo do cliente esperando a liberação, `espera_liberacao_s(N) = 90 + N` s
+   (`redis_cliente.py`). Conta [HIPÓTESE, ~0,3 s por `docker start` e ~0,2 s
+   por `docker exec`, em série]: com 64 pares, do 1º cliente pronto até a
+   liberação do aquecimento ≈ 63 × 0,3 (iniciar os outros) + espera dos
+   `pronto.json` + 64 × 0,2 (INFO) + 2 s ≈ 35 s; entre as fases ≈ 64 × 0,2
+   (estados) + 64 × 0,2 (INFO) + leitura de memória ≈ 26 s. Com 90 s fixos a
+   folga seria ~55 s; com 154 s fica ~120 s. O piloto mede o tempo real.
+4. Um `.hgrm` real do memtier 2.5.1 (nomes e unidade já conferidos no
    código-fonte) e a conferência `.hgrm` × JSON
    (unidade em ms).
-4. `/proc/meminfo` dentro do container mostrando a memória da VM.
-5. `docker save`/`docker load` entre os backends com o **mesmo ID**
+5. `/proc/meminfo` dentro do container mostrando a memória da VM.
+6. `docker save`/`docker load` entre os backends com o **mesmo ID**
    (containerd image store) e se os backends compartilham imagens.
-6. Um Ctrl+C real (e o `kill -INT -- -<PID>` do launcher) com containers
+7. Um Ctrl+C real (e o `kill -INT -- -<PID>` do launcher) com containers
    reais: limpeza completa e `sinal_recebido` no `eventos_host.csv`.
-7. Duração real da rodada e da sessão (refazer a tabela da seção 6.3).
-8. O SHA-256 do `.deb` baixado da fonte oficial (para a opção I2).
+8. Duração real da rodada e da sessão (refazer a tabela da seção 6.3).
+9. O SHA-256 do `.deb` baixado da fonte oficial (para a opção I2).

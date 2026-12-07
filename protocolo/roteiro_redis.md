@@ -78,8 +78,8 @@ imagens faltarem, o bloco confere o SHA-256 do tar e faz o `docker load`.
 | Quando | O que fazer | Tempo |
 |---|---|---|
 | Fim do Sysbench | Seção 0 e 1; trocar para **Docker VMM**; fechar tudo; reboot | 15 min |
-| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` → mandar a tabela | ~50 min |
-| Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU` → mandar a tabela (agora com os dois backends) | ~50 min |
+| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` → mandar a tabela | ~70 min |
+| Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU` → mandar a tabela (agora com os dois backends) | ~70 min |
 | Com o revisor | Seção 4: níveis, semente R e sorteio; commit | 15 min |
 | Trocar para o backend da sessão 1; reboot | `bloco_RD.sh 1`; no fim `bloco_RE.sh 1` | 2,5–3,2 h |
 | Reboot (trocar se o RE mandar) | `bloco_RD.sh 2` … `bloco_RE.sh 2` | 2,5–3,2 h |
@@ -87,7 +87,7 @@ imagens faltarem, o bloco confere o SHA-256 do tar e faz o `docker load`.
 | Reboot (trocar se o RE mandar) | `bloco_RD.sh 4` … `bloco_RE.sh 4` | 2,5–3,2 h |
 
 Tempos pela seção 6.3 do protocolo (tempos medidos do Sysbench; níveis 1, 4,
-16, 32 ou 1, 4, 16, 64): campanha de 10,3–12,4 h de sessões. O BLOCO RE sempre
+16, 32, teto de 32 pares): campanha de 10,3–11,4 h de sessões. O BLOCO RE sempre
 imprime o próximo passo (sessão seguinte, continuação ou extras).
 
 ## 4. Decisões depois do piloto (antes da sessão 1)
@@ -97,7 +97,7 @@ Com a tabela dos dois backends e o ok do revisor:
 ```bash
 cd ~/docker-vmm
 # Níveis escolhidos pela Sarah (exemplo; use os da decisão DR2):
-python3 -B -m scripts.redis_registrar_niveis --niveis 1 4 16 64 \
+python3 -B -m scripts.redis_registrar_niveis --niveis 1 4 16 32 \
   --origem "piloto de capacidade de DD/MM; resumo ~/campanha_logs/piloto_redis_resumo_L-QEMU.txt"
 # Semente mestra Redis R escolhida pela Sarah (diferente de 20261206):
 python3 -B scripts/sortear_sessoes.py --semente R --saida protocolo/sorteio_sessoes_redis.json
@@ -116,7 +116,8 @@ O sorteio é feito **uma vez**. Não sorteie de novo.
 - **BLOCO RP** — `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` (ou `L-QEMU`):
   checklist do Sysbench, imagens (cria ou confere o manifesto; carrega o tar se
   faltar), captura só de leitura, 300 s, preflight oficial e piloto N = 1, 2, 4,
-  8, 16, 32, 64 (2 rodadas cada) até o primeiro N reprovado ou até o **freio
+  8, 16, 32 (2 rodadas cada; +3 nos 2 maiores aprovados; depois 64 pares com 1
+  rodada, só exploratória) até o primeiro N reprovado ou até o **freio
   de memória** (VM livre projetada para o próximo N < 25 %, ou freio do
   driver). Imprime a tabela e as estimativas de duração. Recusa repetir o
   piloto do mesmo backend.
