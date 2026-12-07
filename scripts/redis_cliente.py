@@ -18,6 +18,16 @@ ESPERA_LIBERACAO_S = 90
 PAR_MAXIMO = 64  # igual ao maior N de redis_prototipo.NIVEIS_N
 
 
+def espera_liberacao_s(pares):
+    """Prazo do cliente esperando a liberação de uma fase: 90 s + 1 s por par.
+
+    Do 1º cliente pronto até a liberação do aquecimento, o driver ainda inicia os
+    outros N-1 clientes, espera todos os pronto.json e lê o INFO de N servidores,
+    tudo em série. Entre as fases: espera N estados, N INFO e a leitura de memória.
+    """
+    return ESPERA_LIBERACAO_S + pares
+
+
 class FalhaCliente(RuntimeError):
     def __init__(self, mensagem, codigo=1):
         super().__init__(mensagem)
@@ -62,8 +72,9 @@ def conferir_cliente(servidor):
     }
 
 
-def aguardar_liberacao(caminho):
-    limite = time.monotonic_ns() + ESPERA_LIBERACAO_S * 10**9
+def aguardar_liberacao(caminho, espera_s=None):
+    espera_s = ESPERA_LIBERACAO_S if espera_s is None else espera_s
+    limite = time.monotonic_ns() + espera_s * 10**9
     while (restante := limite - time.monotonic_ns()) > 0:
         try:
             liberacao = json.loads(caminho.read_text(encoding="utf-8"))
@@ -148,7 +159,7 @@ def executar_fase(servidor, fase, duracao, alvo, sinais, resultados, hdr_suporta
         raise falha
 
 
-def executar_cliente(par, servidor, dados, resultados):
+def executar_cliente(par, servidor, dados, resultados, pares=1):
     sinais = dados / f"par-{par}"
     etapa = "preparo"
     try:
@@ -166,7 +177,7 @@ def executar_cliente(par, servidor, dados, resultados):
         })
         for fase, duracao in FASES:
             etapa = fase
-            alvo = aguardar_liberacao(dados / f"liberar-{fase}.json")
+            alvo = aguardar_liberacao(dados / f"liberar-{fase}.json", espera_liberacao_s(pares))
             executar_fase(servidor, fase, duracao, alvo, sinais, resultados, info_cliente["hdr_suportado"])
         return 0
     except (FalhaCliente, OSError) as erro:
@@ -190,11 +201,12 @@ def interromper(numero, _):
 def main():
     argumentos = argparse.ArgumentParser(description=__doc__)
     argumentos.add_argument("--par", type=int, choices=range(1, PAR_MAXIMO + 1), required=True)
+    argumentos.add_argument("--pares", type=int, choices=range(1, PAR_MAXIMO + 1), default=1)
     argumentos.add_argument("--servidor", required=True)
     args = argumentos.parse_args()
     for sinal in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sinal, interromper)
-    return executar_cliente(args.par, args.servidor, DADOS, RESULTADOS)
+    return executar_cliente(args.par, args.servidor, DADOS, RESULTADOS, args.pares)
 
 
 if __name__ == "__main__":

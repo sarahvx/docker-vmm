@@ -35,9 +35,10 @@ class TestNiveisRedis(unittest.TestCase):
         self.assertEqual(redis_prototipo.prazo_clientes_s(1), 25)
         self.assertEqual(redis_prototipo.prazo_clientes_s(64), 57)
 
-    def test_mensagem_de_desalinhamento_traz_os_valores(self):
+    @staticmethod
+    def fases_com_atraso(atrasos):
         fases = []
-        for atraso in (0, 400):
+        for atraso in atrasos:
             inicio = 1_000_000 + atraso
             fases.append({
                 "aquecimento": {"duracao_real_ms": 10_000, "inicio_epoch_ms": 980_000,
@@ -45,9 +46,41 @@ class TestNiveisRedis(unittest.TestCase):
                 "medicao": {"duracao_real_ms": 60_000, "inicio_epoch_ms": inicio,
                             "fim_epoch_ms": inicio + 60_000},
             })
-        with self.assertRaisesRegex(ValueError, "dispersão início 400 ms"):
-            redis_prototipo.validar_janelas(fases)
+        return fases
 
+    def test_skew_acima_de_250_ms_e_so_alerta(self):
+        janela = redis_prototipo.validar_janelas(self.fases_com_atraso((0, 452)))
+        self.assertTrue(janela["alerta_skew_inicio"])
+        self.assertEqual(janela["dispersao_inicio_ms"], 452)
+        self.assertEqual(janela["sobreposicao_ms"], 59_548)
+        janela = redis_prototipo.validar_janelas(self.fases_com_atraso((0, 30)))
+        self.assertFalse(janela["alerta_skew_inicio"])
+
+    def test_sobreposicao_abaixo_de_59_s_invalida_e_traz_os_valores(self):
+        with self.assertRaisesRegex(ValueError, "sobreposição 58800 ms < 59000 ms; "
+                                                "dispersão início 1200 ms"):
+            redis_prototipo.validar_janelas(self.fases_com_atraso((0, 1_200)))
+
+    def test_cliente_espera_liberacao_conforme_n(self):
+        from scripts import redis_cliente
+        self.assertEqual(redis_cliente.espera_liberacao_s(1), 91)
+        self.assertEqual(redis_cliente.espera_liberacao_s(64), 154)
+
+    def test_criterio_4_aceita_ate_16_get_em_voo(self):
+        antes = {"keyspace_hits": 0, "keyspace_misses": 0, "total_error_replies": 0,
+                 "calls": 0, "rejected_calls": 0, "failed_calls": 0}
+        for em_voo, valido in ((0, True), (16, True), (17, False), (-1, False)):
+            depois = dict(antes, calls=1000, keyspace_hits=1000)
+            with self.subTest(em_voo=em_voo):
+                if valido:
+                    delta = redis_prototipo.validar_get(antes, depois, {"ops_get": 1000 - em_voo})
+                    self.assertEqual(delta["get_em_voo"], em_voo)
+                else:
+                    with self.assertRaisesRegex(ValueError, "em voo"):
+                        redis_prototipo.validar_get(antes, depois, {"ops_get": 1000 - em_voo})
+        with self.assertRaisesRegex(ValueError, "calls e keyspace_hits"):
+            redis_prototipo.validar_get(antes, dict(antes, calls=1000, keyspace_hits=999),
+                                        {"ops_get": 999})
 
 if __name__ == "__main__":
     unittest.main()

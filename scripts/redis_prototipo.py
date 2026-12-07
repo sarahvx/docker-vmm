@@ -42,14 +42,22 @@ TAMANHO_VALOR = 256
 PREFIXO = "piloto:"
 FASES = dict(FASES_CLIENTE)
 ANTECEDENCIA_S = 2
-# N = pares cliente/servidor; cada N cria 2N containers. 64 pares = 128
-# containers, o mesmo teto de containers do Sysbench (N até 128).
+# N = pares cliente/servidor; cada N cria 2N containers. O Sysbench oficial vai
+# até 64 containers (N = 1, 4, 16, 64; emenda 3); 128 foi só exploratório.
+# Aqui 32 pares = 64 containers é o teto do desenho; 64 pares (128 containers)
+# só entra como nível EXPLORATÓRIO do piloto, fora do desenho oficial.
 NIVEIS_N = (1, 2, 4, 8, 16, 32, 64)
+TETO_PARES_OFICIAL = 32
 
 # Limites operacionais da validação funcional. Os pilotos definirão a metodologia.
 FOLGA_DURACAO_MS = 1_000
+# Rodada 4 (07/12): a dispersão (skew) de início acima deste valor é só ALERTA
+# registrado, como no Sysbench; não invalida. Invalida: sobreposição < 59 s.
 LIMITE_DISPERSAO_MS = 250
 MIN_SOBREPOSICAO_MS = 59_000
+# [HIPÓTESE] Critério 4: com pipeline 1 e 16 conexões, até 16 GETs podem estar
+# em voo no fim da medição (o Redis respondeu, o memtier não contou).
+GET_EM_VOO_MAX = 16
 LIMITE_OSCILACAO_RELOGIO_MS = 50
 # Prazo operacional (não é critério de validade) para os clientes publicarem
 # estados e encerrarem. Cresce com N porque as chamadas Docker são sequenciais.
@@ -127,8 +135,13 @@ def validar_get(antes, depois, cliente):
         raise ValueError("Contadores Redis regrediram.")
     if any(delta[nome] for nome in ("keyspace_misses", "total_error_replies", "rejected_calls", "failed_calls")):
         raise ValueError(f"Redis registrou erros ou misses: {delta}")
-    if not (delta["calls"] == delta["keyspace_hits"] == cliente["ops_get"] > 0):
-        raise ValueError(f"GETs do memtier divergem dos contadores Redis: {delta}")
+    if not delta["calls"] == delta["keyspace_hits"] > 0:
+        raise ValueError(f"GETs do Redis divergem entre calls e keyspace_hits: {delta}")
+    em_voo = delta["calls"] - cliente["ops_get"]
+    if not 0 <= em_voo <= GET_EM_VOO_MAX:
+        raise ValueError(f"GETs do memtier divergem dos contadores Redis além de "
+                         f"0..{GET_EM_VOO_MAX} em voo (calls - ops_get = {em_voo}): {delta}")
+    delta["get_em_voo"] = em_voo
     return delta
 
 
@@ -147,15 +160,16 @@ def validar_janelas(pares):
     dispersao_inicio = max(inicios) - min(inicios)
     dispersao_fim = max(fins) - min(fins)
     sobreposicao = min(fins) - max(inicios)
-    if max(dispersao_inicio, dispersao_fim) > LIMITE_DISPERSAO_MS or sobreposicao < MIN_SOBREPOSICAO_MS:
+    if sobreposicao < MIN_SOBREPOSICAO_MS:
         raise ValueError(
             "Janelas de medição insuficientemente alinhadas "
-            f"(dispersão início {dispersao_inicio} ms, fim {dispersao_fim} ms, "
-            f"sobreposição {sobreposicao} ms)."
+            f"(sobreposição {sobreposicao} ms < {MIN_SOBREPOSICAO_MS} ms; dispersão início "
+            f"{dispersao_inicio} ms, fim {dispersao_fim} ms)."
         )
     intervalos = [f["medicao"]["inicio_epoch_ms"] - f["aquecimento"]["fim_epoch_ms"] for f in pares]
     return {"dispersao_inicio_ms": dispersao_inicio, "dispersao_fim_ms": dispersao_fim,
-            "sobreposicao_ms": sobreposicao, "intervalos_entre_fases_ms": intervalos}
+            "sobreposicao_ms": sobreposicao, "intervalos_entre_fases_ms": intervalos,
+            "alerta_skew_inicio": dispersao_inicio > LIMITE_DISPERSAO_MS}
 
 
 def auditar_cliente(arquivo, fase, alvo_ns):
@@ -211,8 +225,10 @@ class RodadaRedis:
         )
         self.interrompida = False
         self.interrupcao_recuperacao = None
-        # Opcional: chamado depois de iniciar cada servidor (freio de memória da sessão).
+        # Opcionais (freio de memória da sessão): depois de iniciar cada servidor e
+        # entre as fases (clientes ativos, antes de liberar a medição).
         self.ao_iniciar_servidor = None
+        self.ao_entre_fases = None
         self.carga_iniciada = False
         self.falhas_instrumentacao = []
         self.referencias = {"redis": imagem_redis, "memtier": imagem_cliente}
@@ -249,7 +265,7 @@ class RodadaRedis:
                         "percentis": [50, 95, 99], "segundos_por_fase": FASES},
             "pre_rodada_s": PRE_RODADA_S, "antecedencia_barreira_s": ANTECEDENCIA_S,
             "criterios_funcionais_ms": {
-                "folga_duracao": FOLGA_DURACAO_MS, "maxima_dispersao": LIMITE_DISPERSAO_MS,
+                "folga_duracao": FOLGA_DURACAO_MS, "alerta_dispersao": LIMITE_DISPERSAO_MS,
                 "minima_sobreposicao": MIN_SOBREPOSICAO_MS,
                 "maxima_variacao_offset_vm": LIMITE_OSCILACAO_RELOGIO_MS,
             },
@@ -356,7 +372,7 @@ class RodadaRedis:
                 "--label", self.rotulo, "--label", f"dvmm.redis.par={par.numero}",
                 "--label", "dvmm.redis.papel=cliente", "--entrypoint", "python3",
                 imagens["memtier"]["id"], "-B", "-u", "/tmp/redis_cliente.py",
-                "--par", str(par.numero), "--servidor", par.nome_servidor,
+                "--par", str(par.numero), "--pares", str(self.n), "--servidor", par.nome_servidor,
             ).stdout.strip()
             self.salvar_configuracao()
             docker("container", "cp", str(RAIZ / "scripts/redis_cliente.py"),
@@ -428,6 +444,8 @@ class RodadaRedis:
         self.esperar_arquivos("aquecimento-estado.json")
         self.evento("fim_aquecimento_observado")
         self.registrar_contadores("entre-fases")
+        if self.ao_entre_fases:
+            self.ao_entre_fases()
         self.evento("janela_carga_inicio")
         self.carga_iniciada = True
         self.liberar("medicao")
@@ -756,6 +774,7 @@ class RodadaRedis:
                 metricas["get_bem_sucedidos"] = delta["keyspace_hits"]
                 metricas["erros_redis"] = delta["total_error_replies"]
                 metricas["misses_redis"] = delta["keyspace_misses"]
+                metricas["get_em_voo"] = delta["get_em_voo"]
                 metricas["get_bem_sucedidos_s"] = delta["keyspace_hits"] * 1_000 / metricas["duracao_real_ms"]
                 fases[fase] = metricas
             pares.append(fases)

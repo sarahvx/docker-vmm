@@ -86,7 +86,8 @@ class DockerSimulado:
                 passo = self.contadores.get(servidor, 0)
                 idx = int(self.recursos["container"][servidor]["nome"].split("-")[-1])
                 self.contadores[servidor] = passo + 1
-                stdout = info_redis((0, 100 * idx, 700 * idx)[passo],
+                em_voo = 5 if self.problema == "em_voo" and passo == 2 else 0
+                stdout = info_redis((0, 100 * idx, 700 * idx)[passo] + em_voo,
                                     misses=int(self.problema == "miss" and passo == 2))
             elif redis.PUBLICAR_LIBERACAO in parametros:
                 stdout = str(self.alvos[parametros[-2]])
@@ -144,6 +145,8 @@ class DockerSimulado:
             inicio = alvo + idx * 10**7
             if self.problema == "desalinhado" and idx == 2 and fase == "medicao":
                 inicio += 10**9
+            if self.problema == "skew_alerta" and idx == 2 and fase == "medicao":
+                inicio += 4 * 10**8
             fim = inicio + (duracao * 1000 + 10) * 10**6
             redis.salvar_json(pasta / f"{fase}-estado.json", {
                 "codigo": 0, "alvo_monotonic_ns": alvo,
