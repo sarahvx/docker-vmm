@@ -35,7 +35,7 @@ git merge-base --is-ancestor calibracoes-aprovadas HEAD && echo ANCESTRAL
 python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
 ```
 
-OK se aparecer: `ANCESTRAL` e, no fim da suíte, `OK` (279 testes em
+OK se aparecer: `ANCESTRAL` e, no fim da suíte, `OK` (281 testes em
 07/12/2026). **Qualquer falha: PARE.** **[VERIFICADO]** O `redis` já contém o
 `main` (`0f2f815`, merge `57edd55`); as antigas "3 falhas conhecidas" foram
 resolvidas no `main` (`f9252f8`). A suíte precisa de `numpy`, `scipy` e

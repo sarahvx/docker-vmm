@@ -596,5 +596,32 @@ class TestErroDocker(unittest.TestCase):
         self.assertNotIsInstance(contexto.exception, redis.ErroDocker)
 
 
+class TestConsultaDoAquecimento(unittest.TestCase):
+    def consultar(self, agora, prazo):
+        rodada = object.__new__(redis.RodadaRedis)
+        rodada.pares = [redis.Par(1, "srv", "cli", servidor="srv", cliente="cli")]
+        limites = []
+
+        def falso_docker(*argumentos, limite=20, **_):
+            limites.append(limite)
+            return subprocess.CompletedProcess(["docker"], 0, '[{"codigo": 0}]', "")
+
+        with patch.object(redis, "docker", side_effect=falso_docker), \
+                patch.object(redis.time, "monotonic", return_value=agora):
+            self.assertTrue(rodada.clientes_aquecendo(prazo))
+        return limites
+
+    def test_prazo_do_exec_vai_ate_o_prazo_de_confirmacao(self):
+        self.assertEqual(self.consultar(agora=100.0, prazo=106.0), [6.0])
+        self.assertEqual(self.consultar(agora=100.0, prazo=100.2), [1.0])
+
+    def test_janela_da_consulta_e_da_leitura_cabe_no_aquecimento(self):
+        # A consulta começa em alvo + 2 s; o prazo de confirmação (alvo + 8 s) e o fim do
+        # aquecimento (alvo + 10 s) deixam 6 s para a consulta e 8 s para consulta + leitura.
+        inicio = redis.LEITURA_AQUECIMENTO_S
+        self.assertEqual(redis.PRAZO_CONFIRMAR_AQUECIMENTO_S - inicio, 6)
+        self.assertEqual(redis.FASES["aquecimento"] - inicio, 8)
+
+
 if __name__ == "__main__":
     unittest.main()

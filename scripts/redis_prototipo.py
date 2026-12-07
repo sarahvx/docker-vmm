@@ -59,10 +59,12 @@ MIN_SOBREPOSICAO_MS = 59_000
 # em voo no fim da medição (o Redis respondeu, o memtier não contou).
 GET_EM_VOO_MAX = 16
 LIMITE_OSCILACAO_RELOGIO_MS = 50
-# Rodada 8: leitura da memória da VM no MEIO do aquecimento (alvo + 5 s), com os N
-# memtier do aquecimento ativos; só vale se todos os clientes publicarem que começaram
-# até alvo + 8 s (o aquecimento acaba em alvo + 10 s). Fora da janela de medição.
-LEITURA_AQUECIMENTO_S = 5
+# Rodada 8: leitura da memória da VM durante o aquecimento, com os N memtier do
+# aquecimento ativos; só vale se todos os clientes publicarem que começaram até
+# alvo + 8 s (o aquecimento acaba em alvo + 10 s). Fora da janela de medição.
+# 07/12/2026: a consulta começa em alvo + 2 s (antes, + 5 s) e o seu prazo vai até
+# alvo + 8 s; no L-QEMU com a VM saturada um docker exec passou de 5 s (piloto N=4).
+LEITURA_AQUECIMENTO_S = 2
 PRAZO_CONFIRMAR_AQUECIMENTO_S = 8
 # Prazo operacional (não é critério de validade) para os clientes publicarem
 # estados e encerrarem. Cresce com N porque as chamadas Docker são sequenciais.
@@ -287,6 +289,8 @@ class RodadaRedis:
                         "threads": 1, "conexoes_por_thread": 16, "pipeline": 1,
                         "percentis": [50, 95, 99], "segundos_por_fase": FASES},
             "pre_rodada_s": PRE_RODADA_S, "antecedencia_barreira_s": ANTECEDENCIA_S,
+            "leitura_aquecimento_s": LEITURA_AQUECIMENTO_S,
+            "prazo_confirmar_aquecimento_s": PRAZO_CONFIRMAR_AQUECIMENTO_S,
             "recuperacao_s": duracao_recuperacao_s,
             "criterios_funcionais_ms": {
                 "folga_duracao": FOLGA_DURACAO_MS, "alerta_dispersao": LIMITE_DISPERSAO_MS,
@@ -464,8 +468,10 @@ class RodadaRedis:
         """True só se todos os clientes publicaram '<aquecimento>-iniciado.json' até o prazo."""
         caminhos = [f"/dados/par-{par.numero}/aquecimento-iniciado.json" for par in self.pares]
         while True:
+            # O exec nunca passa do prazo de confirmação (mínimo de 1 s por tentativa).
+            limite = max(1.0, prazo - time.monotonic())
             resposta = docker("container", "exec", self.pares[0].cliente, "python3", "-B",
-                              "-c", CONSULTAR_ESTADOS, *caminhos, limite=5, verificar=False)
+                              "-c", CONSULTAR_ESTADOS, *caminhos, limite=limite, verificar=False)
             if resposta.returncode == 0 and resposta.stdout.strip():
                 try:
                     estados = json.loads(resposta.stdout)

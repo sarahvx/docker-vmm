@@ -428,7 +428,7 @@ aquele N deixa de ser aprovado (o N máximo baixa) e o bloco segue.
 | Driver, antes de criar recursos | `MemAvailable` do host (`/proc/meminfo`) | ≥ 2 GiB | rodada inválida (`freio_memoria`) sem criar containers; sessão encerrada |
 | Driver, durante a criação | `MemAvailable/MemTotal` da VM a cada 8 servidores iniciados e no último | ≥ 15 % | para antes da carga, limpa, rodada inválida, sessão encerrada |
 | Driver, depois de criar os 2N (a **pré-carga já aconteceu**) | idem | ≥ 15 % | idem |
-| Driver, **no meio do aquecimento** (rodada 8: alvo + ~5 s, os N memtier do aquecimento ativos e confirmados) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada. Sem a confirmação de todos os clientes até alvo + 8 s, ou leitura terminada depois do fim do aquecimento: freio (fail-closed) |
+| Driver, **no meio do aquecimento** (rodada 8: consulta a partir de alvo + ~2 s — até 07/12/2026, + ~5 s —, os N memtier do aquecimento ativos e confirmados) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada. Sem a confirmação de todos os clientes até alvo + 8 s, ou leitura terminada depois do fim do aquecimento: freio (fail-closed) |
 | Driver, **entre as fases** (clientes ativos, antes de liberar a medição) | idem | ≥ 15 % | para **antes da medição**, limpa, rodada inválida, sessão encerrada |
 | Driver, depois da medição | idem | — | **só registro** |
 | Driver, na 1ª leitura de cada rodada | `MemTotal` do container × `MemTotal` do `docker info` | diferença ≤ 1 % | acima: **freio cego** (`freio_cego`): o RP e o RE dão **PARE** |
@@ -460,13 +460,13 @@ haver `docker exec` dentro da janela de medição. Por isso o **pico** é lido n
 **meio do aquecimento**, que tem a mesma carga por par (mesmo comando do
 memtier, 16 conexões, pipeline 1) e fica **fora** da janela de medição. Como é
 feito [VERIFICADO no código e em teste com Docker simulado]: depois de liberar
-o aquecimento, o driver espera 2 s + 5 s (alvo + ~5 s), confere com uma
+o aquecimento, o driver espera 2 s + 2 s (alvo + ~2 s; até 07/12/2026, 2 s + 5 s), confere com uma
 consulta ao volume compartilhado que **todos** os clientes publicaram
 `aquecimento-iniciado.json` (prazo: alvo + 8 s) e lê `/proc/meminfo` com a
 mesma `memoria_vm`. A leitura é gravada em `memoria_vm_aquecimento` e na
 coluna `vm_memavailable_kib_aquecimento`. **[HIPÓTESE]** o relógio do driver
 (host) e o alvo (relógio da VM) diferem só pela latência do `docker exec` de
-liberação, então "alvo + 5 s" é aproximado; por isso o driver também confere
+liberação, então "alvo + 2 s" é aproximado; por isso o driver também confere
 que a leitura terminou antes do fim previsto do aquecimento. Se não terminou, a
 leitura não vale e o freio age. **[HIPÓTESE]** a memória de 10 s de
 aquecimento representa a de 60 s de medição (mesma carga; o memtier não acumula
@@ -486,13 +486,28 @@ compartilhado de uma vez; repete a cada 0,15 s só se algum ainda faltar. A
 leitura da VM é outra chamada. Então o custo é de **2 `docker exec`** (mais
 repetições se algum cliente atrasar), **não N**. **[HIPÓTESE, não medido]**
 cada `docker exec` leva décimos de segundo com a VM folgada, e pode levar
-vários segundos com 32 ou 64 pares saturando as 4 vCPUs. A janela útil é de
+vários segundos com 32 ou 64 pares saturando as 4 vCPUs. Até 07/12/2026 a janela útil era de
 alvo + 5 s a alvo + 10 s (a confirmação vai até alvo + 8 s): com 2 chamadas de
 até ~2 s cabe; acima de ~2,5 s cada, a leitura falha e o freio age (fail-closed;
 o nível não passa, sem viés no resultado). O piloto mede esses tempos por N.
-**[PROPOSTA, não implementada]** se a margem ficar pequena no piloto: juntar
-as duas chamadas numa só (o mesmo `docker exec` confere os N arquivos e lê
-`/proc/meminfo`), ou adiantar a leitura para alvo + 3 s.
+
+**Mudança de 07/12/2026 (depois do piloto L-DVMM e da 1ª parte do piloto
+L-QEMU)** [VERIFICADO no código e em teste]: no L-QEMU, N=4, a consulta levou
+2,51 s numa rodada e passou do prazo fixo de 5 s na outra (VM com as 4 vCPUs
+saturadas); no L-DVMM a consulta máxima foi 1,53 s até N=32. Com o desenho
+anterior, uma consulta de 5 s que desse certo já deixaria a leitura atrasada
+(começava em alvo + 5 s). Agora a consulta começa em alvo + 2 s
+(`LEITURA_AQUECIMENTO_S` = 2) e o prazo de cada `docker exec` da consulta vai
+até o prazo de confirmação (alvo + 8 s; mínimo de 1 s), em vez de 5 s fixos.
+A janela para consulta + leitura passa de ~5 s para ~8 s. Prazo esgotado
+continua sendo `falha_infraestrutura`. Os dois valores ficam gravados nos
+parâmetros da rodada (`leitura_aquecimento_s`, `prazo_confirmar_aquecimento_s`).
+**Consequência declarada:** o piloto L-DVMM inteiro e a 1ª parte do
+piloto L-QEMU (N = 1, 2 e as 2 rodadas de N = 4) leram a VM em alvo + ~5 s; a
+continuação do L-QEMU e as sessões oficiais, em alvo + ~2 s. **[HIPÓTESE]** o
+momento importa pouco: nos pilotos, a VM livre no aquecimento e entre as fases
+diferiram de −87 a +69 MiB, sem crescimento sistemático. A leitura entre as fases e as
+métricas da janela de medição não mudam.
 
 **Por que não o host (rodada 8):** % livre do host não serve para o freio de
 25 %. Em repouso o host tem ~7,7–7,9 GiB livres (K=8: 8.241.512 KiB no
