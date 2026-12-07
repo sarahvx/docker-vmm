@@ -1,6 +1,6 @@
 # Tabelas da análise Sysbench
 
-Geradas por `scripts/analise_sysbench.py` no commit `3120295` (worktree limpa: True) em 2026-12-07T10:03:59+00:00.
+Geradas por `scripts/analise_sysbench.py` no commit `7a5e18e` (worktree limpa: True) em 2026-12-07T16:51:44+00:00.
 Bootstrap percentil, 10000 reamostragens por rodada, semente 20261206. Diferença = L-DVMM − L-QEMU; relativa a L-QEMU. Holm sobre os 4 N de cada métrica.
 
 ## Contagem de rodadas
