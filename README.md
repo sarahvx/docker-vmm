@@ -11,7 +11,6 @@ Avaliação experimental do desempenho, consumo de recursos e escalabilidade do 
 | Protocolo e plano de análise congelados (com as emendas 1–3) | [`protocolo/PROTOCOLO_SYSBENCH.md`](protocolo/PROTOCOLO_SYSBENCH.md) |
 | Relatório preliminar (análise primária + exploratórias) | [`resultados/sysbench/RELATORIO_PRELIMINAR.md`](resultados/sysbench/RELATORIO_PRELIMINAR.md) |
 | Tabelas e figuras | [`resultados/sysbench/`](resultados/sysbench/) e [`resultados/sysbench/exploratoria/`](resultados/sysbench/exploratoria/) |
-| Como reproduzir | [`REPRODUCAO.md`](REPRODUCAO.md) |
 
 Tags de referência:
 
