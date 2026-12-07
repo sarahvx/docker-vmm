@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Campanha Redis — BLOCO RP: piloto de capacidade num backend. N cresce 1, 2, 4, ... 64 pares
-# (2N containers), 2 rodadas por N, e para no primeiro N reprovado. [PROPOSTA]
+# Campanha Redis — BLOCO RP: piloto de capacidade num backend. N cresce 1, 2, 4, ... 32 pares
+# (2N containers), 2 rodadas por N, e para no primeiro N reprovado ou no freio; depois +3
+# rodadas nos 2 maiores N aprovados e 64 pares como nível exploratório (1 rodada). [PROPOSTA]
 # Uso: bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM   (ou L-QEMU)
 # Rode num terminal comum, com bash (não cole no terminal). Não edite:
 # o SHA256SUMS de ~/campanha_blocos_redis confere este arquivo, que é idêntico
@@ -277,10 +278,37 @@ sem_recursos_redis() {
   fi
 }
 
-NIVEIS_PILOTO=(1 2 4 8 16 32 64)
+# Rodada 4 (07/12): teto de 32 pares (64 containers, o teto do Sysbench oficial).
+NIVEIS_PILOTO=(1 2 4 8 16 32)
 RODADAS_POR_NIVEL=2
+RODADAS_EXTRAS=3      # nos 2 maiores N aprovados: 2 + 3 = 5 rodadas (dispersão do skew)
+N_EXPLORATORIO=64     # 128 containers: 1 rodada, por último, fora do desenho oficial
 VM_LIVRE_MIN_PCT=20   # [PROPOSTA] MemAvailable da VM depois de criar os 2N containers
 VM_LIVRE_PROJETADA_MIN_PCT=25   # [PROPOSTA] freio: projeção da VM livre no próximo N
+
+rodar_nivel() {
+  # Uso: rodar_nivel N RODADAS ROTULO. Lança, espera e deixa a pasta em PASTA_NIVEL.
+  local n="$1" rodadas="$2" rotulo="$3" limite
+  etapa "Piloto N=$n ($((2 * n)) containers), $rodadas rodada(s) [$rotulo]. Não toque no notebook."
+  sem_recursos_redis || return 1
+  if ! worktree_limpa; then pare "worktree suja antes do N=$n"; return 1; fi
+  lancar_redis "$rotulo" --backend "$BACKEND" --categoria piloto \
+    --resource-saver inativo --niveis "$n" --repeticoes "$rodadas" --ordem-fixa \
+    --manifesto-imagens "$MANIFESTO" || return 1
+  limite=$((1800 + 60 * n))
+  if ! esperar_fim "$PID_ATUAL" "$limite"; then
+    pare "o piloto N=$n ainda roda depois de $((limite / 60)) min; NÃO mande sinal; avise o revisor"
+    return 1
+  fi
+  tail -n 6 "$LOG_ATUAL"
+  PASTA_NIVEL="$(sed -n 's/^Arquivos em: //p' "$LOG_ATUAL" | tail -n 1)"
+  if [[ -z "$PASTA_NIVEL" || ! -d "$PASTA_NIVEL" ]]; then
+    pare "não achei a pasta da sessão do N=$n no log $LOG_ATUAL"
+    return 1
+  fi
+  printf '%s\n' "$PASTA_NIVEL" >>"$LOGS/piloto_redis_${BACKEND}_pastas.txt"
+  sem_recursos_redis || return 1
+}
 
 ler_backend() {
   case "${1:-}" in
@@ -292,9 +320,10 @@ ler_backend() {
 
 avaliar_nivel() {
   # Lê o resultado da sessão do nível $1 e imprime uma linha; retorna 0 só se aprovado.
-  # Códigos: 0 aprovado; 1 reprovado (ou freio de memória do driver); 3 sessão anormal;
-  # 4 aprovado, mas o freio por projeção impede o próximo N.
-  python3 -B - "$PASTA_NIVEL" "$1" "$RODADAS_POR_NIVEL" "$VM_LIVRE_MIN_PCT" \
+  # Uso: avaliar_nivel N PROXIMO_N RODADAS_ESPERADAS
+  # Códigos: 0 aprovado; 1 reprovado (ou freio de memória do driver); 3 sessão anormal
+  # (inclui freio cego); 4 aprovado, mas o freio por projeção impede o próximo N.
+  python3 -B - "$PASTA_NIVEL" "$1" "${3:-$RODADAS_POR_NIVEL}" "$VM_LIVRE_MIN_PCT" \
     "${PASTA_ANTERIOR:-}" "${2:-0}" "$VM_LIVRE_PROJETADA_MIN_PCT" <<'PY'
 import json, sys
 from pathlib import Path
@@ -324,6 +353,9 @@ print(f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)
       f"VM livre mín={min(livres):.0f}% " if livres else f"N={n}: status={resultado.get('status')} válidas={validas}/{len(rodadas)} VM livre mín=? ",
       end="")
 print(f"duração média={sum(duracoes) / max(len(duracoes), 1):.0f} s" + (f" motivos: {'; '.join(motivos)}" if motivos else ""))
+if resultado.get("status") == "freio_cego":
+    print(f"N={n}: FREIO CEGO: o /proc/meminfo do container não bate com o docker info")
+    sys.exit(3)
 if resultado.get("status") == "freio_memoria":
     print(f"N={n}: FREIO DE MEMÓRIA do driver ({resultado.get('etapa')}): a escalada para aqui")
     sys.exit(1)
@@ -375,35 +407,17 @@ principal() {
   espera_assentamento || return 1
   preflight || return 1
 
-  local n codigo limite pastas=() aprovado_max=0 indice proximo
+  local n codigo indice proximo aprovado_max=0 aprovados=() codigo_32=1
   PASTA_ANTERIOR=""
+  # Fase 1: escalada, 2 rodadas por N, até o primeiro reprovado ou o freio.
   for indice in "${!NIVEIS_PILOTO[@]}"; do
     n="${NIVEIS_PILOTO[$indice]}"
-    proximo="${NIVEIS_PILOTO[$((indice + 1))]:-0}"
-    etapa "Piloto N=$n ($((2 * n)) containers), $RODADAS_POR_NIVEL rodadas. Não toque no notebook."
-    sem_recursos_redis || return 1
-    if ! worktree_limpa; then pare "worktree suja antes do N=$n"; return 1; fi
-    lancar_redis "piloto_redis_${BACKEND}_N${n}" --backend "$BACKEND" --categoria piloto \
-      --resource-saver inativo --niveis "$n" --repeticoes "$RODADAS_POR_NIVEL" --ordem-fixa \
-      --manifesto-imagens "$MANIFESTO" || return 1
-    limite=$((1800 + 60 * n))
-    if ! esperar_fim "$PID_ATUAL" "$limite"; then
-      pare "o piloto N=$n ainda roda depois de $((limite / 60)) min; NÃO mande sinal; avise o revisor"
-      return 1
-    fi
-    tail -n 6 "$LOG_ATUAL"
-    PASTA_NIVEL="$(sed -n 's/^Arquivos em: //p' "$LOG_ATUAL" | tail -n 1)"
-    if [[ -z "$PASTA_NIVEL" || ! -d "$PASTA_NIVEL" ]]; then
-      pare "não achei a pasta da sessão do N=$n no log $LOG_ATUAL"
-      return 1
-    fi
-    pastas+=("$PASTA_NIVEL")
-    printf '%s\n' "$PASTA_NIVEL" >>"$LOGS/piloto_redis_${BACKEND}_pastas.txt"
-    sem_recursos_redis || return 1
-    avaliar_nivel "$n" "$proximo"
+    proximo="${NIVEIS_PILOTO[$((indice + 1))]:-$N_EXPLORATORIO}"
+    rodar_nivel "$n" "$RODADAS_POR_NIVEL" "piloto_redis_${BACKEND}_N${n}" || return 1
+    avaliar_nivel "$n" "$proximo" "$RODADAS_POR_NIVEL"
     codigo=$?
     if ((codigo == 3)); then
-      pare "a sessão do N=$n não terminou normalmente (Docker sem resposta, limpeza ou interrupção); veja $PASTA_NIVEL"
+      pare "a sessão do N=$n não terminou normalmente (Docker sem resposta, limpeza, interrupção ou freio cego); veja $PASTA_NIVEL"
       return 1
     fi
     if ((codigo != 0 && codigo != 4)); then
@@ -411,6 +425,8 @@ principal() {
       break
     fi
     aprovado_max="$n"
+    aprovados+=("$n")
+    if ((n == 32)); then codigo_32="$codigo"; fi
     if ((codigo == 4)); then
       nota "N=$n aprovado, mas o FREIO DE MEMÓRIA (projeção) impede o N=$proximo: a escalada para aqui"
       break
@@ -419,13 +435,45 @@ principal() {
     PASTA_ANTERIOR="$PASTA_NIVEL"
   done
 
+  # Fase 2: +3 rodadas nos 2 maiores N aprovados (5 no total), do menor para o maior.
+  local extras=("${aprovados[@]: -2}")
+  for n in "${extras[@]}"; do
+    rodar_nivel "$n" "$RODADAS_EXTRAS" "piloto_redis_${BACKEND}_N${n}_extras" || return 1
+    avaliar_nivel "$n" 0 "$RODADAS_EXTRAS"
+    codigo=$?
+    if ((codigo == 3)); then
+      pare "a sessão extra do N=$n não terminou normalmente; veja $PASTA_NIVEL"
+      return 1
+    fi
+    if ((codigo != 0)); then
+      nota "N=$n REPROVADO nas rodadas extras (o N só é aprovado com as 5 rodadas válidas)"
+      if ((n == 32)); then codigo_32=1; fi
+    else
+      nota "N=$n: rodadas extras válidas ($((RODADAS_POR_NIVEL + RODADAS_EXTRAS)) no total)"
+    fi
+  done
+
+  # Fase 3: 64 pares, EXPLORATÓRIO (fora do desenho oficial), 1 rodada, por último.
+  if ((aprovado_max == 32 && codigo_32 == 0)); then
+    rodar_nivel "$N_EXPLORATORIO" 1 "piloto_redis_${BACKEND}_N${N_EXPLORATORIO}_exploratorio" || return 1
+    avaliar_nivel "$N_EXPLORATORIO" 0 1
+    codigo=$?
+    if ((codigo == 3)); then
+      pare "a sessão EXPLORATÓRIA de N=$N_EXPLORATORIO não terminou normalmente; veja $PASTA_NIVEL"
+      return 1
+    fi
+    nota "N=$N_EXPLORATORIO EXPLORATÓRIO (fora do desenho oficial): $([[ $codigo == 0 ]] && echo válida || echo inválida)"
+  else
+    nota "N=$N_EXPLORATORIO exploratório NÃO rodado (exige N=32 aprovado com as 5 rodadas e sem freio por projeção)"
+  fi
+
   etapa "Resumo do piloto de capacidade"
   local todas=() outro
   mapfile -t todas < "$LOGS/piloto_redis_${BACKEND}_pastas.txt"
   outro="$LOGS/piloto_redis_$([[ "$BACKEND" == L-DVMM ]] && echo L-QEMU || echo L-DVMM)_pastas.txt"
   if [[ -f "$outro" ]]; then mapfile -t -O "${#todas[@]}" todas < "$outro"; fi
   (cd "$REPO" && python3 -B -m scripts.redis_capacidade "${todas[@]}" \
-    --conjuntos 1,2,4,8 1,4,16 1,4,16,64 1,2,4,8,16 1,2,4,8,16,32 \
+    --conjuntos 1,2,4,8 1,4,16 1,4,16,32 1,2,4,8,16 1,2,4,8,16,32 \
     --json "$LOGS/piloto_redis_capacidade_$(date +%Y%m%d_%H%M%S).json") \
     | tee "$LOGS/piloto_redis_resumo_${BACKEND}.txt"
   nota "maior N aprovado em $BACKEND: $aprovado_max (tabela em $LOGS/piloto_redis_resumo_${BACKEND}.txt)"

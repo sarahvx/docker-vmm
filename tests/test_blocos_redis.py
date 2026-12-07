@@ -122,6 +122,9 @@ class TestBlocosRedis(unittest.TestCase):
             self.assertIn("BLOCO RP CONCLUÍDO", saida, saida[-2000:])
             self.assertIn("N=8 reprovado no piloto", saida)
             self.assertIn("N máximo aprovado em todos os backends: 4", saida)
+            # No L-DVMM (N=8 reprovado) os extras vão para N=2 e N=4; sem exploratório.
+            self.assertIn("[piloto_redis_L-DVMM_N4_extras]", saida)
+            self.assertIn("N=64 exploratório NÃO rodado", saida)
             manifesto = home / "campanha_redis_imagens" / "manifesto_imagens_redis.json"
             self.assertTrue(manifesto.exists())
 
@@ -131,7 +134,11 @@ class TestBlocosRedis(unittest.TestCase):
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-QEMU", QEMU="1")
             self.assertIn("carregando o tar conferido", saida, saida[-2000:])
             self.assertIn("BLOCO RP CONCLUÍDO", saida)
-            self.assertIn("L-QEMU | 64 | 128 | 2/2", saida)
+            self.assertIn("L-QEMU | 32 | 64 | 5/5", saida)       # 2 + 3 extras
+            self.assertIn("L-QEMU | 16 | 32 | 5/5", saida)
+            self.assertIn("L-QEMU | 8 | 16 | 2/2", saida)
+            self.assertIn("EXPLORATÓRIO (fora do desenho oficial): válida", saida)
+            self.assertRegex(saida, r"L-QEMU \| 64 \| 128 \| 1/1 .*\| EXPLORATÓRIO \|")
 
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM")
             self.assertIn("já foi lançado antes", saida)

@@ -414,7 +414,7 @@ principal() {
 
   case "${status%% *}" in
     concluida|concluida_com_invalidas) ;;
-    freio_memoria)
+    freio_memoria|freio_cego)
       pare "o FREIO DE MEMÓRIA encerrou a sessão (memória do host ou da VM abaixo do limite); não continue sem o revisor"
       return 1 ;;
     *)

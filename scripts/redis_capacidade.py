@@ -24,6 +24,8 @@ from pathlib import Path
 
 # [PROPOSTA] critérios do piloto de capacidade.
 RODADAS_POR_NIVEL = 2
+# Rodada 4 (07/12): teto oficial de 32 pares; 64 pares só exploratório.
+TETO_PARES_OFICIAL = 32
 MEMORIA_VM_LIVRE_MIN = 0.20      # MemAvailable/MemTotal depois de criar os 2N containers
 BLOCOS_POR_SESSAO = 15
 SESSOES = 4                      # ABBA: 2 sessões × 15 blocos = 30 por condição
@@ -82,6 +84,10 @@ def resumir(rodadas):
         livres = [f for f in map(_fracao_livre, itens) if f is not None]
         dispersoes = [max(_janela(r).get("dispersao_inicio_ms", 0) or 0,
                           _janela(r).get("dispersao_fim_ms", 0) or 0) for r in itens]
+        skews = [_janela(r)["dispersao_inicio_ms"] for r in itens
+                 if _janela(r).get("dispersao_inicio_ms") is not None]
+        sobreposicoes = [_janela(r)["sobreposicao_ms"] for r in itens
+                         if _janela(r).get("sobreposicao_ms") is not None]
         validas = sum(bool(r.get("valida")) for r in itens)
         motivos = sorted({(r.get("erro_validacao") or r.get("erro_execucao") or "")[:80]
                           for r in itens if not r.get("valida")} - {""})
@@ -91,6 +97,11 @@ def resumir(rodadas):
             "validas": validas,
             "duracao_media_s": statistics.fmean(r["duracao_rodada_s"] for r in itens),
             "dispersao_max_ms": max(dispersoes) if dispersoes else None,
+            "skew_inicio_mediana_ms": statistics.median(skews) if skews else None,
+            "skew_inicio_max_ms": max(skews) if skews else None,
+            "skew_acima_250_ms": sum(v > 250 for v in skews),
+            "sobreposicao_min_ms": min(sobreposicoes) if sobreposicoes else None,
+            "exploratorio": n > TETO_PARES_OFICIAL,
             "memoria_vm_livre_min": min(livres) if livres else None,
             "get_s_mediana": statistics.median(
                 [r["metricas"]["throughput"]["get_s_redis_agregado"] for r in itens
@@ -102,10 +113,10 @@ def resumir(rodadas):
 
 
 def n_maximo(tabela):
-    """Maior N aprovado em todos os backends, sem nenhum N menor reprovado."""
+    """Maior N aprovado em todos os backends, sem nenhum N menor reprovado (até o teto)."""
     backends = sorted({linha["backend"] for linha in tabela})
     maximo = None
-    niveis = sorted({linha["n"] for linha in tabela})
+    niveis = sorted({linha["n"] for linha in tabela if not linha["exploratorio"]})
     for n in niveis:
         linhas = [l for l in tabela if l["n"] == n]
         if len(linhas) != len(backends) or not all(l["aprovado"] for l in linhas):
@@ -195,14 +206,15 @@ def principal(argv=None):
     tabela = resumir(ler_rodadas(args.pastas))
     if not tabela:
         parser.error("nenhuma rodada encontrada nas pastas informadas")
-    print("backend | N | containers | válidas | duração média (s) | dispersão máx (ms) "
-          "| VM livre mín | GET/s mediana | aprovado | motivos")
+    print("backend | N | containers | válidas | duração média (s) | skew início mediana/máx (ms) "
+          "| skew > 250 ms | sobreposição mín (ms) | VM livre mín | GET/s mediana | aprovado | motivos")
     for l in tabela:
         livre = "?" if l["memoria_vm_livre_min"] is None else f"{100 * l['memoria_vm_livre_min']:.0f}%"
         print(f"{l['backend']} | {l['n']} | {l['containers']} | {l['validas']}/{l['tentadas']} "
-              f"| {l['duracao_media_s']:.0f} | {l['dispersao_max_ms']} | {livre} "
+              f"| {l['duracao_media_s']:.0f} | {l['skew_inicio_mediana_ms']}/{l['skew_inicio_max_ms']} "
+              f"| {l['skew_acima_250_ms']} | {l['sobreposicao_min_ms']} | {livre} "
               f"| {'-' if l['get_s_mediana'] != l['get_s_mediana'] else round(l['get_s_mediana'])} "
-              f"| {'SIM' if l['aprovado'] else 'NÃO'} "
+              f"| {'EXPLORATÓRIO' if l['exploratorio'] else 'SIM' if l['aprovado'] else 'NÃO'} "
               f"| {'; '.join(l['motivos'])}")
     maximo = n_maximo(tabela)
     print(f"N máximo aprovado em todos os backends: {maximo}")
