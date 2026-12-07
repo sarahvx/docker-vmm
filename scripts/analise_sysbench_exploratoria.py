@@ -13,7 +13,10 @@ resultados/sysbench/exploratoria/:
 3. tendência no tempo: EPS agregado pela ordem da rodada e pelo horário;
 4. sessão como unidade (2 por backend; substitui o modelo misto quando o
    statsmodels não está instalado);
-5. RAM disponível ao longo da rodada (baseline → carga → recuperação).
+5. RAM disponível ao longo da rodada (baseline → carga → recuperação),
+   efeito da rodada anterior (carryover) e sensibilidade com o baseline de
+   SESSÃO (60 s) no lugar do baseline da rodada;
+6. RQ4: variação do EPS agregado de N = 4 para 16 e 64 em cada backend.
 
 Só lê dados/oficial/; não altera nada em dados/ nem em config/.
 
@@ -57,6 +60,10 @@ METRICAS_SESSAO = (
     ("ram_disp_min_mib", "RAM disponível mínima na janela", "MiB", 1, True),
 )
 N_TENDENCIA = (4, 64)
+# degrau_2a_metade = média(S3, S4) − média(S1, S2): mudança de nível entre as metades
+# da campanha; cada backend tem uma sessão em cada metade (ABBA).
+CHAVES_ABBA = ("abba", "par_S1_S2", "par_S4_S3", "degrau_2a_metade")
+N_REFERENCIA_RQ4 = 4
 JANELA_FINAL_RECUPERACAO_S = 5
 LINHA = {"sessao-1": "-", "sessao-4": "--", "sessao-2": "-", "sessao-3": "--"}
 NOME_CURTO = {"sessao-1": "S1", "sessao-2": "S2", "sessao-3": "S3", "sessao-4": "S4"}
@@ -110,11 +117,29 @@ def recuperacao_ram(pasta):
             "rec_delta_final_mib": statistics.fmean(final)}
 
 
+def ram_baseline_sessao(pasta_sessao):
+    """RAM disponível (MiB) média e mínima do baseline de sessão de 60 s, ou None."""
+    arquivo = Path(pasta_sessao) / "baseline_sessao.json"
+    if not arquivo.exists():
+        return None
+    ram = primaria._ler_json(arquivo)["resumo"]["ram_disponivel_kib"]
+    return ram["media"] / 1024, ram["minimo"] / 1024
+
+
 def complementar(linhas, raiz_dados):
-    """Acrescenta horário de início da carga, ordem na sessão e recuperação da RAM."""
+    """Acrescenta horário de início da carga, ordem na sessão, recuperação da RAM,
+    N da rodada anterior e deltas de RAM em relação ao baseline de sessão."""
+    bases_sessao = {}
     for linha in linhas:
         if not linha["valida"]:
             continue
+        if linha["pasta_sessao"] not in bases_sessao:
+            bases_sessao[linha["pasta_sessao"]] = ram_baseline_sessao(
+                Path(raiz_dados) / linha["pasta_sessao"])
+        base_sessao = bases_sessao[linha["pasta_sessao"]]
+        if base_sessao is not None:
+            linha["ram_disp_media_delta_sessao_mib"] = linha["ram_disp_media_mib"] - base_sessao[0]
+            linha["ram_disp_min_delta_sessao_mib"] = linha["ram_disp_min_mib"] - base_sessao[1]
         pasta = _pasta_rodada(raiz_dados, linha)
         epoch = _eventos(pasta)["janela_carga_inicio"][0]
         linha["inicio_carga_epoch_ns"] = epoch
@@ -131,6 +156,7 @@ def complementar(linhas, raiz_dados):
         for atual, seguinte in zip(rodadas, rodadas[1:]):
             atual["ram_base_seguinte_menos_atual_mib"] = (
                 seguinte["ram_disp_media_baseline_mib"] - atual["ram_disp_media_baseline_mib"])
+            seguinte["N_anterior"] = atual["N"]
     return linhas
 
 
@@ -175,7 +201,10 @@ def estimativas_abba(m):
     abba = (m["sessao-1"] + m["sessao-4"]) / 2 - (m["sessao-2"] + m["sessao-3"]) / 2
     par_12 = m["sessao-1"] - m["sessao-2"]
     par_43 = m["sessao-4"] - m["sessao-3"]
+    degrau = (m["sessao-3"] + m["sessao-4"]) / 2 - (m["sessao-1"] + m["sessao-2"]) / 2
     return {"abba": abba, "par_S1_S2": par_12, "par_S4_S3": par_43,
+            "degrau_2a_metade": degrau,
+            "ref_degrau_2a_metade": (m["sessao-1"] + m["sessao-2"]) / 2,
             "deriva_linear_por_posicao": (par_43 - par_12) / 2,
             "ref_abba": (m["sessao-2"] + m["sessao-3"]) / 2,
             "ref_par_S1_S2": m["sessao-2"], "ref_par_S4_S3": m["sessao-3"]}
@@ -187,7 +216,7 @@ def ic_abba(por_sessao, rotulo):
     medias = {s: _reamostrar(por_sessao[s], rng) for s in ORDEM_SESSOES}
     est = estimativas_abba(medias)
     saida = {}
-    for chave in ("abba", "par_S1_S2", "par_S4_S3"):
+    for chave in CHAVES_ABBA:
         saida[chave] = _quantis(est[chave], primaria.NIVEL_IC)
         saida[chave + "_rel"] = _quantis(est[chave] / est["ref_" + chave] * 100,
                                          primaria.NIVEL_IC)
@@ -289,7 +318,7 @@ def tabela_abba(linhas):
             unidade = sessao_como_unidade(m)
             linha = {"metrica": metrica, "N": n,
                      **{f"media_{NOME_CURTO[s]}": m[s] for s in ORDEM_SESSOES}}
-            for chave in ("abba", "par_S1_S2", "par_S4_S3"):
+            for chave in CHAVES_ABBA:
                 linha[chave] = est[chave]
                 linha[chave + "_ic_inf"], linha[chave + "_ic_sup"] = ic[chave]
                 if relativa:
@@ -350,6 +379,106 @@ def tabela_recuperacao(linhas):
     return saida
 
 
+def tabela_carryover(linhas):
+    """Delta de RAM (vs. baseline da rodada) agrupado pelo N da rodada anterior."""
+    saida = []
+    for backend in primaria.BACKENDS:
+        for n in primaria.niveis(linhas):
+            for anterior in primaria.niveis(linhas):
+                v = [l for l in _validas(linhas, backend=backend, N=n)
+                     if l.get("N_anterior") == anterior]
+                if v:
+                    saida.append({
+                        "backend": backend, "N": n, "N_anterior": anterior, "n": len(v),
+                        "ram_delta_media_mib": statistics.fmean(
+                            l["ram_disp_media_delta_mib"] for l in v),
+                        "ram_baseline_rodada_media_mib": statistics.fmean(
+                            l["ram_disp_media_baseline_mib"] for l in v)})
+    return saida
+
+
+METRICAS_RAM_SESSAO = (
+    ("ram_disp_media_delta_sessao_mib", "RAM disponível média: janela − baseline de sessão"),
+    ("ram_disp_min_delta_sessao_mib", "RAM disponível mínima: janela − mínima do baseline de sessão"),
+)
+
+
+def tabela_ram_sessao(linhas):
+    """L-DVMM vs L-QEMU com o delta em relação ao baseline de SESSÃO (Holm nos 4 N)."""
+    saida = []
+    for metrica, rotulo in METRICAS_RAM_SESSAO:
+        familia = []
+        for n in primaria.niveis(linhas):
+            a = [l[metrica] for l in _validas(linhas, backend="L-DVMM", N=n) if metrica in l]
+            b = [l[metrica] for l in _validas(linhas, backend="L-QEMU", N=n) if metrica in l]
+            if a and b:
+                c = primaria.comparar(a, b, f"exploratoria|ram_sessao|{metrica}|{n}")
+                for chave in ("dif_rel_pct", "rel_ic_inf", "rel_ic_sup"):
+                    c.pop(chave)                 # referência perto de zero
+                familia.append({"metrica": metrica, "descricao": rotulo, "N": n, **c})
+        for linha, p in zip(familia, primaria.holm([f["welch_p"] for f in familia])):
+            linha["welch_p_holm"] = p
+        saida.extend(familia)
+    return saida
+
+
+METRICAS_RAM_N = (
+    ("ram_disp_min_mib", "RAM disponível mínima absoluta (primária)"),
+    ("ram_disp_media_delta_mib", "Delta da média vs. baseline da rodada (primária)"),
+    ("ram_disp_media_delta_sessao_mib", "Delta da média vs. baseline de sessão"),
+    ("ram_disp_min_delta_sessao_mib", "Delta da mínima vs. mínima do baseline de sessão"),
+)
+
+
+def tabela_ram_n1_n64(linhas, de=1, para=64):
+    """Mudança da RAM de N = 1 para N = 64 dentro de cada backend, nas 4 medidas."""
+    saida = []
+    for metrica, rotulo in METRICAS_RAM_N:
+        for backend in primaria.BACKENDS:
+            a = [l[metrica] for l in _validas(linhas, backend=backend, N=para) if metrica in l]
+            b = [l[metrica] for l in _validas(linhas, backend=backend, N=de) if metrica in l]
+            if not a or not b:
+                continue
+            rng = primaria._rng(f"exploratoria|ram_n1_n64|{metrica}|{backend}")
+            inf, sup = _quantis(_reamostrar(a, rng) - _reamostrar(b, rng), primaria.NIVEL_IC)
+            saida.append({"metrica": metrica, "descricao": rotulo, "backend": backend,
+                          "de_N": de, "para_N": para, "media_de": statistics.fmean(b),
+                          "media_para": statistics.fmean(a),
+                          "mudanca_mib": statistics.fmean(a) - statistics.fmean(b),
+                          "ic_inf": inf, "ic_sup": sup})
+    return saida
+
+
+def tabela_rq4_variacao(linhas):
+    """Razão EPS(N)/EPS(N=4) por backend, com IC bootstrap, e a diferença entre backends."""
+    saida = []
+    for n in primaria.niveis(linhas):
+        if n <= N_REFERENCIA_RQ4:
+            continue
+        razoes = {}
+        for backend in primaria.BACKENDS:
+            num = np.asarray([l["eps_agregado"] for l in _validas(linhas, backend=backend, N=n)])
+            den = np.asarray([l["eps_agregado"] for l in _validas(linhas, backend=backend,
+                                                               N=N_REFERENCIA_RQ4)])
+            if not len(num) or not len(den):
+                continue
+            rng = primaria._rng(f"exploratoria|rq4_variacao|{backend}|{n}")
+            razoes[backend] = _reamostrar(num, rng) / _reamostrar(den, rng)
+            r = float(num.mean() / den.mean())
+            inf, sup = _quantis(razoes[backend], primaria.NIVEL_IC)
+            saida.append({"backend": backend, "de_N": N_REFERENCIA_RQ4, "para_N": n,
+                          "razao": r, "razao_ic_inf": inf, "razao_ic_sup": sup,
+                          "variacao_pct": (r - 1) * 100, "variacao_ic_inf": (inf - 1) * 100,
+                          "variacao_ic_sup": (sup - 1) * 100})
+        if len(razoes) == 2:
+            pontos = [s["variacao_pct"] for s in saida if s["para_N"] == n]
+            inf, sup = _quantis((razoes["L-DVMM"] - razoes["L-QEMU"]) * 100, primaria.NIVEL_IC)
+            saida.append({"backend": "L-DVMM − L-QEMU (p.p.)", "de_N": N_REFERENCIA_RQ4,
+                          "para_N": n, "variacao_pct": pontos[0] - pontos[1],
+                          "variacao_ic_inf": inf, "variacao_ic_sup": sup})
+    return saida
+
+
 def curvas_ram(linhas, raiz_dados, n=64):
     """Mediana, por sessão, do delta de RAM em cada segundo relativo à carga."""
     saida = []
@@ -383,7 +512,8 @@ def _ic(a, b, casas):
     return f"[{_n(a, casas)}; {_n(b, casas)}]"
 
 
-def escrever_markdown(caminho, meta, bonf, sess, mesmo, abba, tend, rec):
+def escrever_markdown(caminho, meta, bonf, sess, mesmo, abba, tend, rec, carry, ram_sessao,
+                      rq4, ram_n):
     tab = primaria._tabela_md
     partes = [
         f"# Tabelas exploratórias da campanha Sysbench — {ROTULO}",
@@ -460,6 +590,45 @@ def escrever_markdown(caminho, meta, bonf, sess, mesmo, abba, tend, rec):
                      f"{_ic(r['rec_delta_final_min_mib'], r['rec_delta_final_max_mib'], 1)}",
                      _n(r["base_seguinte_menos_atual_mib"])]
                     for r in rec])]
+    partes += ["", f"## E4b. Degrau entre as metades da campanha: média(S3, S4) − média(S1, S2) — {ROTULO}", "",
+               "Cada backend tem uma sessão em cada metade (ABBA), então o degrau não entra "
+               "na diferença entre backends. IC 95% bootstrap reamostrando dentro de cada sessão.", "",
+               tab(["Métrica", "N", "Degrau [IC]", "Degrau % [IC]"],
+                   [[a["metrica"], a["N"],
+                     f"{_n(a['degrau_2a_metade'], 2)} "
+                     f"{_ic(a['degrau_2a_metade_ic_inf'], a['degrau_2a_metade_ic_sup'], 2)}",
+                     f"{_n(a['degrau_2a_metade_rel_pct'], 2)} "
+                     f"{_ic(a['degrau_2a_metade_rel_ic_inf'], a['degrau_2a_metade_rel_ic_sup'], 2)}"
+                     if a.get("degrau_2a_metade_rel_pct") is not None else "n/a"]
+                    for a in abba if a["metrica"] in ("eps_agregado", "cpu_total_media_pct")])]
+    partes += ["", f"## E6b. Carryover: delta de RAM (vs. baseline da rodada) pelo N da rodada anterior — {ROTULO}", "",
+               "A 1ª rodada de cada sessão não tem anterior.", "",
+               tab(["Backend", "N", "N anterior", "n", "Delta da média (MiB)",
+                    "Baseline da rodada (MiB)"],
+                   [[c["backend"], c["N"], c["N_anterior"], c["n"],
+                     _n(c["ram_delta_media_mib"]), _n(c["ram_baseline_rodada_media_mib"])]
+                    for c in carry])]
+    partes += ["", f"## E6c. RAM com o baseline de SESSÃO (60 s) — L-DVMM − L-QEMU — {ROTULO}", "",
+               "Holm sobre os 4 N de cada métrica. Sem diferença relativa (referência perto de zero).", "",
+               tab(["Métrica", "N", "L-DVMM", "L-QEMU", "Diferença [IC 95%]", "Welch p (Holm)"],
+                   [[r["metrica"], r["N"], _n(r["media_L-DVMM"]), _n(r["media_L-QEMU"]),
+                     f"{_n(r['diferenca'])} {_ic(r['dif_ic_inf'], r['dif_ic_sup'], 1)}",
+                     primaria._p(r["welch_p_holm"])] for r in ram_sessao])]
+    partes += ["", f"## E6d. RAM: mudança de N = 1 para N = 64 dentro de cada backend (MiB) — {ROTULO}", "",
+               "IC 95% bootstrap (reamostra rodadas em cada N).", "",
+               tab(["Medida", "Backend", "N = 1", "N = 64", "Mudança [IC 95%]"],
+                   [[r["descricao"], r["backend"], _n(r["media_de"]), _n(r["media_para"]),
+                     f"{_n(r['mudanca_mib'])} {_ic(r['ic_inf'], r['ic_sup'], 1)}"]
+                    for r in ram_n])]
+    partes += ["", f"## E8. RQ4: variação do EPS agregado a partir de N = {N_REFERENCIA_RQ4} — {ROTULO}", "",
+               "Razão de médias com IC 95% bootstrap (reamostra rodadas em cada N). "
+               "A razão e a eficiência em relação ao N = 1 são primárias (`rq4_tendencia_N.csv`).", "",
+               tab(["Backend", "De N", "Para N", "Razão [IC]", "Variação % [IC]"],
+                   [[r["backend"], r["de_N"], r["para_N"],
+                     f"{_n(r['razao'], 4)} {_ic(r['razao_ic_inf'], r['razao_ic_sup'], 4)}"
+                     if r.get("razao") is not None else "—",
+                     f"{_n(r['variacao_pct'], 2)} {_ic(r['variacao_ic_inf'], r['variacao_ic_sup'], 2)}"]
+                    for r in rq4])]
     partes += ["", f"## E7. Modelo misto — {ROTULO}", "",
                ("statsmodels instalado: ver modelo_misto.txt." if meta["statsmodels"]
                 else "statsmodels NÃO está instalado; o modelo misto não foi ajustado "
@@ -602,7 +771,12 @@ def analisar(raiz_dados, saida, gerar_figuras=True):
     tend = tabela_tendencia(linhas)
     rec = tabela_recuperacao(linhas)
     curvas = curvas_ram(linhas, raiz_dados)
-    escritas = {"bonferroni_diferencas.csv": bonf, "sessoes_resumo.csv": sess,
+    carry = tabela_carryover(linhas)
+    ram_sessao = tabela_ram_sessao(linhas)
+    rq4 = tabela_rq4_variacao(linhas)
+    ram_n = tabela_ram_n1_n64(linhas)
+    escritas = {"ram_carryover.csv": carry, "ram_baseline_sessao.csv": ram_sessao,
+                "rq4_variacao_desde_N4.csv": rq4, "ram_variacao_N1_N64.csv": ram_n,"bonferroni_diferencas.csv": bonf, "sessoes_resumo.csv": sess,
                 "sessoes_mesmo_backend.csv": mesmo, "abba_backend.csv": abba,
                 "tendencia_inclinacoes.csv": tend, "ram_recuperacao.csv": rec,
                 "ram_curva_N64.csv": curvas,
@@ -611,12 +785,14 @@ def analisar(raiz_dados, saida, gerar_figuras=True):
                                            "inicio_carga_local", "horas_desde_inicio_sessao",
                                            "eps_agregado", "ram_disp_media_delta_mib",
                                            "rec_delta_media_mib", "rec_delta_final_mib",
-                                           "ram_base_seguinte_menos_atual_mib")}
+                                           "ram_base_seguinte_menos_atual_mib", "N_anterior",
+                                           "ram_disp_media_delta_sessao_mib",
+                                           "ram_disp_min_delta_sessao_mib")}
                     for l in linhas if l["valida"]]}
     for nome, tabela in escritas.items():
         primaria.escrever_csv(saida / nome, tabela)
     escrever_markdown(saida / "tabelas_exploratorias.md", meta, bonf, sess, mesmo, abba,
-                      tend, rec)
+                      tend, rec, carry, ram_sessao, rq4, ram_n)
     meta["figuras"] = figuras(saida, linhas, curvas) if gerar_figuras else []
     meta["rodadas_validas"] = sum(l["valida"] for l in linhas)
     (saida / "metadados.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False)
