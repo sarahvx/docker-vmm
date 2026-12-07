@@ -441,6 +441,27 @@ aquecimento representa a de 60 s de medição (mesma carga; o memtier não acumu
 estado que cresça com o tempo além dos buffers das conexões); o piloto
 compara com o registro do host.
 
+**Tempos e margem da leitura no aquecimento (rodada 9, 07/12/2026 00h40 -03:00)**
+[VERIFICADO no código e em teste]: cada rodada grava em
+`tempos_leitura_aquecimento` e no CSV (`aquecimento_consulta_clientes_s`,
+`aquecimento_leitura_vm_s`, `aquecimento_margem_s`): (a) a duração de
+`clientes_aquecendo()`; (b) a duração da leitura `memoria_vm`; (c) a margem =
+fim previsto do aquecimento − fim da leitura, em s (negativa = leitura atrasada,
+que não vale). A tabela do RP mostra, por nível, a consulta e a leitura máximas e
+a margem mínima. `clientes_aquecendo()` faz **uma** chamada `docker exec` (no
+cliente do par 1) que lê os N arquivos `aquecimento-iniciado.json` do volume
+compartilhado de uma vez; repete a cada 0,15 s só se algum ainda faltar. A
+leitura da VM é outra chamada. Então o custo é de **2 `docker exec`** (mais
+repetições se algum cliente atrasar), **não N**. **[HIPÓTESE, não medido]**
+cada `docker exec` leva décimos de segundo com a VM folgada, e pode levar
+vários segundos com 32 ou 64 pares saturando as 4 vCPUs. A janela útil é de
+alvo + 5 s a alvo + 10 s (a confirmação vai até alvo + 8 s): com 2 chamadas de
+até ~2 s cabe; acima de ~2,5 s cada, a leitura falha e o freio age (fail-closed;
+o nível não passa, sem viés no resultado). O piloto mede esses tempos por N.
+**[PROPOSTA, não implementada]** se a margem ficar pequena no piloto: juntar
+as duas chamadas numa só (o mesmo `docker exec` confere os N arquivos e lê
+`/proc/meminfo`), ou adiantar a leitura para alvo + 3 s.
+
 **Por que não o host (rodada 8):** % livre do host não serve para o freio de
 25 %. Em repouso o host tem ~7,7–7,9 GiB livres (K=8: 8.241.512 KiB no
 L-DVMM, 8.089.800 KiB no L-QEMU) de ~11 GiB, e a VM ocupa no máximo ~4 GiB;
