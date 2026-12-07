@@ -60,14 +60,10 @@ previsto, não medido.
 
 ## 3. Calibração, gate e preflight
 
-- **[PROPOSTA]** Reaproveitar as calibrações K=8 do Sysbench
-  (`config/limiares_<backend>.json`). Motivo: o gate mede o host **antes** de
-  qualquer carga e só depende do `host_monitor.py` e do `baseline.py`, que
-  são idênticos no branch `redis`. O driver Redis recusa o modo oficial se os
-  SHA-256 desses dois arquivos divergirem da calibração (mesma função do
-  Sysbench). **[VERIFICADO no código]** As calibrações aprovadas estão
-  comitadas em `origin/v0.6-baseline` (`1935767`) e chegaram ao `redis` pelo
-  merge. **[VERIFICADO]**
+- A calibração da campanha Redis é a decisão **DR6** (seção 3.2, opções R e
+  N; **PENDENTE**). O driver Redis recusa o modo oficial se os SHA-256 de
+  `host_monitor.py` e `baseline.py` divergirem da identidade de coleta da
+  calibração (mesma função do Sysbench). **[VERIFICADO no código]**
 - Além disso, em **toda** sessão (piloto ou oficial) o driver compara o
   SHA-256 de `host_monitor.py` e `baseline.py` com os valores da tag
   `pre-k8-codigo-congelado-3` (`77a385d`) e bloqueia antes do baseline de
@@ -87,6 +83,77 @@ previsto, não medido.
 - O preflight oficial é rodado pelo bloco, como no Sysbench, depois do reboot,
   do checklist e da espera de 300 s (Emenda 1a). O driver também grava a
   avaliação do preflight na configuração da sessão (só registro).
+
+### 3.1 `config/` é rastreado: regras
+
+**[VERIFICADO]** Desde `1935767` (tag `calibracoes-aprovadas`, objeto
+`dc8fcd6`, aponta para `1935767`), `config/limiares_L-DVMM.json`,
+`config/limiares_L-QEMU.json` e as propostas em `config/propostas/` são
+**rastreados no Git**. A regra antiga "limiares nunca vão para o Git" **não vale
+mais**. Regras para a campanha Redis:
+
+- **(a) O Redis nunca escreve em `config/`.** Os scripts Redis só **leem**
+  `config/limiares_<backend>.json` (`scripts/redis_sessao.py:501-502`;
+  `scripts/redis_prototipo.py` pelo `carregar_calibracao_baseline`). Nenhum
+  script nem bloco Redis cria, move ou altera arquivo em `config/`.
+  **[VERIFICADO no código]**
+- **(b) Nunca usar `aprovar_calibracao.py --substituir` com arquivo
+  rastreado.** O `--substituir` **move** o arquivo ativo para
+  `config/historico/` (`shutil.move`, `scripts/aprovar_calibracao.py:143-145`)
+  e grava um novo no lugar. Com o arquivo rastreado, isso deixa a worktree
+  suja (arquivo rastreado alterado + arquivos novos não rastreados), e o modo
+  oficial exige worktree limpa. **[VERIFICADO no código]**
+- **(c) A tag `calibracoes-aprovadas` tem que ser ancestral do HEAD do
+  `redis`.** Conferência: `git fetch origin --tags` e depois
+  `git merge-base --is-ancestor calibracoes-aprovadas HEAD && echo ANCESTRAL`.
+  **[VERIFICADO em 07/12/2026]**: `ANCESTRAL` (o `redis` contém `1935767` pelo
+  merge `1326a70`).
+
+### 3.2 DR6 — calibração do gate na campanha Redis (opções; não decidido)
+
+**Como o gate carrega os limiares** (só leitura de `scripts/baseline.py`, sem
+alterá-lo) **[VERIFICADO no código]**:
+
+- `carregar_calibracao_baseline(backend, caminho=None)` (`baseline.py:453`)
+  aceita **o caminho como parâmetro**. Sem caminho, usa o caminho fixo
+  `config/limiares_<backend>.json` (`caminho_calibracao_baseline`,
+  `baseline.py:443-450`, que só aceita `L-DVMM` ou `L-QEMU`).
+- O arquivo só vale como `calibrado` se tiver: aprovação explícita
+  (`status` = `aprovada`, `k` = 8, `loo_reprovacoes` = 0, `worktree_limpa`),
+  proposta original com SHA-256 que confere, `tipo` = `proposta_nao_oficial`,
+  `backend` igual ao pedido, regra v1, 8 resultados leave-one-out sem
+  reprovação e identidade de código válida (`baseline.py:489-604`). O nome do
+  arquivo **não** é conferido.
+- `avaliar_gate_sessao` recebe a calibração já carregada (`baseline.py:606`);
+  não lê arquivo.
+- O driver Redis passa o caminho explicitamente:
+  `caminho_calibracao = Path("config") / f"limiares_{args.backend}.json"`
+  (`redis_sessao.py:501`). O mesmo caminho entra na identidade de código da
+  sessão (`redis_sessao.py:503`).
+
+**Arquivo próprio do Redis** (`config/limiares_redis_<backend>.json`):
+
+- **Ler** é possível sem tocar em arquivo congelado: bastaria trocar a linha
+  `redis_sessao.py:501` (arquivo do Redis, não congelado), e o
+  `redis_prototipo.py` passaria o mesmo caminho. **[VERIFICADO no código]**
+- **Criar** esse arquivo com as ferramentas atuais não dá direto:
+  `aprovar_calibracao.py` grava sempre em `config/limiares_<backend>.json`
+  (nome fixo, `aprovar_calibracao.py:183`), e com o arquivo do Sysbench já
+  lá ele exige `--substituir`, proibido pela regra (b). O
+  `calibrar_baseline.py` grava a proposta em `config/propostas/` (fixo). Para
+  ter o arquivo próprio seria preciso um passo novo (por exemplo, aprovar
+  numa cópia separada do repositório e comitar o arquivo com o novo nome) ou
+  uma mudança em `aprovar_calibracao.py` (não está na lista de congelados,
+  mas é ferramenta do Sysbench). **[HIPÓTESE]** sobre o melhor caminho; nada
+  disso foi feito.
+
+| Opção | O que é | Prós | Contras |
+|---|---|---|---|
+| **(R)** Reaproveitar | Usar `config/limiares_<backend>.json` do Sysbench (aprovados em 06/12, coleta no commit `6ef3ffd`) | Já aprovados e comitados (tag); nenhum arquivo novo em `config/`; o gate mede o host **antes** da carga, com `host_monitor.py` e `baseline.py` idênticos (SHA-256 conferido); economiza 8 baselines por backend; o código Redis atual já faz isso | A calibração foi feita semanas antes (estado do notebook, Docker Desktop e Windows podem ter mudado); a identidade de coleta lista `orchestrator.py` e `calibrar_baseline.py` do Sysbench, não o código Redis (o gate só confere `host_monitor.py` e `baseline.py`); se o ambiente mudou, mais sessões podem ser bloqueadas pelo gate |
+| **(N)** Novo K=8 | Coletar 8 baselines novos por backend e aprovar limiares só do Redis | Limiares do estado atual do notebook; independência entre campanhas (um problema na calibração de uma não contamina a outra) | Custo de tempo: 8 baselines por backend [ESTIMATIVA: mesma duração da calibração do Sysbench]; precisa de arquivo próprio (`limiares_redis_<backend>.json`) e de um passo de aprovação que hoje não existe sem violar a regra (b); mais um arquivo rastreado em `config/` (escrito pela ferramenta de calibração, não pelo Redis); mais mudanças antes da sessão 1 |
+
+Decisão da Sarah. O código Redis atual segue a opção (R) só porque é o que
+existe; a opção (N) exigiria as mudanças descritas acima.
 
 ## 4. Métricas (pré-definidas)
 
@@ -440,7 +507,7 @@ agregado das rodadas com `latencia_confiavel`.
 | DR3 | Critérios do piloto | 2 rodadas por N (5 nos 2 maiores aprovados); VM ≥ 20 % | **Decidido (07/12/2026): como está** |
 | DR4 | Semente mestra Redis R | qualquer inteiro ≠ 20261206, registrado antes do sorteio | **PENDENTE** |
 | DR5 | Imagens | I1 a I4 (seção 7) | **Decidido (07/12/2026): I1** |
-| DR6 | Reaproveitar a calibração do Sysbench | sim / refazer K=8 | **PENDENTE** |
+| DR6 | Calibração do gate | (R) reaproveitar a do Sysbench / (N) novo K=8 (seção 3.2) | **PENDENTE** |
 | DR7 | Skew de início em N alto | (a), (b), (c) da seção 5.1 | **PENDENTE** (o código já segue (b), pedido da rodada 4) |
 | DR8 | Latência não confiável | só a latência fica fora / invalida a rodada | **Decidido (07/12/2026): só a latência fica fora** |
 | DR9 | Modelo de carga | P1, P2, P3 (seção 10.1) | **Decidido (07/12/2026): P1.** P2 só exploratório, depois do oficial, se sobrar tempo |
@@ -486,13 +553,14 @@ alerta; o agregado soma taxas de janelas deslocadas (cota na seção 4.1.1).
 
 ### 11.1 Falhas herdadas da suíte de testes
 
-**[VERIFICADO]** 3 testes do Sysbench falham no `redis` e também no
-`v0.6-baseline` (`1935767`), porque esperam `nao_calibrado` e agora há
-calibração comitada em `config/`:
-`test_orchestrator_basico.TesteSessao.test_agregado_n1`,
-`test_agregado_n2` e `test_agregado_n4_e_ordem_da_barreira`.
-**Falhas herdadas; correção no `v0.6-baseline` depois do Sysbench.** Não são
-corrigidas no `redis`.
+**[VERIFICADO]** No HEAD de `origin/v0.6-baseline` (`1935767`) falham 4
+testes que leem o `config/` real (agora comitado). A lista exata, o motivo e
+o que mudou no 4º (o do Redis, já corrigido no `redis` pelo commit
+`2c2a2e1`) estão em
+[pendencias_testes_herdados.md](pendencias_testes_herdados.md). No `redis`
+falham só os 3 do Sysbench, que **não** são corrigidos aqui.
+Suíte reportada como "X OK + 3 falhas conhecidas (lista no arquivo)"; falha
+fora da lista é problema real.
 
 ## 12. O que só pode ser validado no notebook
 

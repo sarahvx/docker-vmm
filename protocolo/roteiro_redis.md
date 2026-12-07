@@ -23,17 +23,22 @@ Como usar (igual aos blocos do Sysbench):
 cd ~/docker-vmm
 git status --short            # tem que estar vazio
 git fetch origin redis
+git fetch origin --tags
 git switch redis              # cria o branch local a partir de origin/redis
 git log --oneline -1
+git merge-base --is-ancestor calibracoes-aprovadas HEAD && echo ANCESTRAL
 python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
 ```
 
-OK se aparecer: no fim, `FAILED (failures=3)` **só** com
-`test_agregado_n1`, `test_agregado_n2` e `test_agregado_n4_e_ordem_da_barreira`
-(`test_orchestrator_basico`). **[VERIFICADO]** Essas 3 falhas já existem no
-`v0.6-baseline` desde `1935767`: os testes esperam `nao_calibrado` e agora há
-calibração comitada em `config/`. Qualquer outra falha: PARE. **Não faça merge** com
+OK se aparecer: `ANCESTRAL` e, no fim da suíte, `FAILED (failures=3)` **só** com
+os 3 testes do Sysbench listados em
+[pendencias_testes_herdados.md](pendencias_testes_herdados.md)
+(`test_agregado_n1`, `test_agregado_n2`, `test_agregado_n4_e_ordem_da_barreira`).
+**[VERIFICADO]** Eles leem o `config/` real, e `config/limiares_*.json` está
+comitado desde `1935767`. Qualquer outra falha: PARE. **Não faça merge** com
 `v0.6-baseline`. Para voltar ao Sysbench: `git switch v0.6-baseline`.
+`config/` é rastreado: o Redis nunca escreve lá, e **nunca** use
+`aprovar_calibracao.py --substituir` (protocolo, seção 3.1).
 
 Se o `git fetch` não achar o branch (o push não foi feito), use o bundle
 `redis.bundle` (confira o SHA-256 que veio junto antes de usar):
