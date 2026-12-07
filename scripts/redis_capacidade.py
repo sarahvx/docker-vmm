@@ -30,6 +30,10 @@ TETO_PARES_OFICIAL = 32
 # entre-fases (rodada 8); sem a leitura do aquecimento a rodada não conta (fail-closed).
 MEMORIA_VM_LIVRE_MIN = 0.20
 BLOCOS_POR_SESSAO = 15
+# Recuperação das sessões oficiais (= DURACAO_RECUPERACAO_S de scripts/baseline.py).
+# Rodadas do piloto com recuperação mais longa (curva de retorno da RAM) entram na
+# duração média descontando o excesso, para a projeção continuar com 30 s.
+RECUPERACAO_OFICIAL_S = 30
 SESSOES = 4                      # ABBA: 2 sessões × 15 blocos = 30 por condição
 # [ESTIMATIVA] reboot + checklist + 300 s de assentamento + preflight + conferências.
 PREPARO_SESSAO_S = 15 * 60
@@ -105,6 +109,12 @@ def _janela(resumo):
     return resumo.get("janela_vm") or resumo.get("diagnostico_janela") or {}
 
 
+def duracao_com_recuperacao_oficial(resumo):
+    """Duração da rodada como se a recuperação fosse a oficial (30 s)."""
+    recuperacao = resumo.get("recuperacao_s") or RECUPERACAO_OFICIAL_S
+    return resumo["duracao_rodada_s"] - (recuperacao - RECUPERACAO_OFICIAL_S)
+
+
 def resumir(rodadas):
     celulas = {}
     for resumo in rodadas:
@@ -134,7 +144,9 @@ def resumir(rodadas):
         tabela.append({
             "backend": backend, "n": n, "containers": 2 * n, "tentadas": len(itens),
             "validas": validas,
-            "duracao_media_s": statistics.fmean(r["duracao_rodada_s"] for r in itens),
+            "duracao_media_s": statistics.fmean(map(duracao_com_recuperacao_oficial, itens)),
+            "recuperacao_max_s": max(r.get("recuperacao_s") or RECUPERACAO_OFICIAL_S
+                                     for r in itens),
             "dispersao_max_ms": max(dispersoes) if dispersoes else None,
             "skew_inicio_mediana_ms": statistics.median(skews) if skews else None,
             "skew_inicio_max_ms": max(skews) if skews else None,
@@ -250,7 +262,7 @@ def principal(argv=None):
     tabela = resumir(ler_rodadas(args.pastas))
     if not tabela:
         parser.error("nenhuma rodada encontrada nas pastas informadas")
-    print("backend | N | containers | válidas | duração média (s) | skew início mediana/máx (ms) "
+    print("backend | N | containers | válidas | duração média com recuperação de 30 s (s) | skew início mediana/máx (ms) "
           "| skew > 250 ms | sobreposição mín (ms) | VM livre mín | VM no aquecimento "
           "| host livre na carga (registro) | aquec. consulta/leitura máx, margem mín (s) "
           "| GET/s mediana "

@@ -79,7 +79,10 @@ previsto, não medido.
   **[VERIFICADO em teste]**
 - Recuperação: `DURACAO_RECUPERACAO_S` importada de `baseline.py` (30 s,
   mantida pela emenda 3 / D25). Nenhum 30 s fixo no código Redis.
-  **[VERIFICADO no código]**
+  **[VERIFICADO no código]** A duração é um parâmetro (`--recuperacao-s`,
+  padrão 30 s). O modo oficial recusa qualquer valor diferente de 30 s; o
+  piloto aceita de 30 a 300 s. O BLOCO RP usa 120 s nas rodadas de 16 e 32
+  pares, para medir a curva de retorno da RAM do host.
 - Mitigação de tela (emenda 2): o checklist dos blocos Redis é o mesmo do
   BLOCO B atual (exige a mitigação quando `~/campanha_logs/mitigacao_tela.txt`
   existe); o BLOCO RP a exige sempre, como o BLOCO P. **[VERIFICADO em teste]**

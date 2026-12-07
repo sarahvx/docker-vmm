@@ -35,6 +35,15 @@ def gravar_sessao(raiz, nome, backend, rodadas, aquecimento=True, livre_aquecime
 
 
 class TestCapacidade(unittest.TestCase):
+    def test_duracao_desconta_recuperacao_longa_do_piloto(self):
+        from scripts.baseline import DURACAO_RECUPERACAO_S
+        self.assertEqual(cap.RECUPERACAO_OFICIAL_S, DURACAO_RECUPERACAO_S)
+        self.assertEqual(cap.duracao_com_recuperacao_oficial(
+            {"duracao_rodada_s": 250.0, "recuperacao_s": 120}), 160.0)
+        self.assertEqual(cap.duracao_com_recuperacao_oficial({"duracao_rodada_s": 150.0}), 150.0)
+        self.assertEqual(cap.duracao_com_recuperacao_oficial(
+            {"duracao_rodada_s": 150.0, "recuperacao_s": 30}), 150.0)
+
     def test_tabela_n_maximo_e_estimativa(self):
         with tempfile.TemporaryDirectory() as raiz:
             dvmm = gravar_sessao(raiz, "a", "L-DVMM", [

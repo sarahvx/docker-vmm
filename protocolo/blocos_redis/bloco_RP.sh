@@ -289,17 +289,30 @@ N_EXPLORATORIO=64     # 128 containers: 1 rodada, por último, fora do desenho o
 # alguma rodada: nível não aprovado e não sobe. O host (host.csv) fica só como registro.
 VM_LIVRE_MIN_PCT=20
 VM_LIVRE_PROJETADA_MIN_PCT=25
+# Curva de retorno da RAM do host: recuperação de 120 s (em vez de 30 s) nas rodadas
+# de 16 e 32 pares, inclusive as extras. As sessões oficiais continuam com 30 s.
+RECUPERACAO_CURVA_S=120
+NIVEIS_CURVA=(16 32)
+
+recuperacao_do_nivel() {
+  local n="$1" m
+  for m in "${NIVEIS_CURVA[@]}"; do
+    if ((n == m)); then printf '%s' "$RECUPERACAO_CURVA_S"; return 0; fi
+  done
+  printf '30'
+}
 
 rodar_nivel() {
   # Uso: rodar_nivel N RODADAS ROTULO. Lança, espera e deixa a pasta em PASTA_NIVEL.
-  local n="$1" rodadas="$2" rotulo="$3" limite
-  etapa "Piloto N=$n ($((2 * n)) containers), $rodadas rodada(s) [$rotulo]. Não toque no notebook."
+  local n="$1" rodadas="$2" rotulo="$3" limite recuperacao
+  recuperacao="$(recuperacao_do_nivel "$n")"
+  etapa "Piloto N=$n ($((2 * n)) containers), $rodadas rodada(s), recuperação de $recuperacao s [$rotulo]. Não toque no notebook."
   sem_recursos_redis || return 1
   if ! worktree_limpa; then pare "worktree suja antes do N=$n"; return 1; fi
   lancar_redis "$rotulo" --backend "$BACKEND" --categoria piloto \
     --resource-saver inativo --niveis "$n" --repeticoes "$rodadas" --ordem-fixa \
-    --manifesto-imagens "$MANIFESTO" || return 1
-  limite=$((1800 + 60 * n))
+    --recuperacao-s "$recuperacao" --manifesto-imagens "$MANIFESTO" || return 1
+  limite=$((1800 + 60 * n + rodadas * (recuperacao - 30)))
   if ! esperar_fim "$PID_ATUAL" "$limite"; then
     pare "o piloto N=$n ainda roda depois de $((limite / 60)) min; NÃO mande sinal; avise o revisor"
     return 1

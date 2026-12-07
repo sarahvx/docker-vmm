@@ -4,7 +4,9 @@ Análogo ao orquestrador do Sysbench, sem alterá-lo. Cada rodada reaproveita a
 RodadaRedis do protótipo: baseline de 20 s, criação de N pares
 servidor/cliente (2N containers) em rede bridge interna, aquecimento de 10 s,
 medição de 60 s, barreira por arquivo, limpeza garantida e recuperação de
-DURACAO_RECUPERACAO_S (de scripts/baseline.py; 30 s pela emenda 3, D25).
+DURACAO_RECUPERACAO_S (de scripts/baseline.py; 30 s pela emenda 3, D25). Só o
+piloto aceita uma recuperação mais longa (--recuperacao-s), para medir a curva
+de retorno da RAM do host; a sessão oficial usa sempre 30 s.
 
 Executar a partir da raiz do repositório:
     python3 -B -m scripts.redis_sessao --backend L-DVMM --niveis 1 2 --repeticoes 1
@@ -27,6 +29,7 @@ from . import redis_imagens
 from . import redis_prototipo as prototipo
 from .baseline import (
     DURACAO_BASELINE_SESSAO_S,
+    DURACAO_RECUPERACAO_S,
     avaliar_gate_sessao,
     capturar_janela,
     capturar_processos,
@@ -70,7 +73,7 @@ COLUNAS = (
     "alerta_skew_inicio", "get_em_voo_max", "get_em_voo_por_par",
     "cpu_total_media_pct_carga", "cpu_total_media_pct_baseline",
     "ram_disponivel_min_kib_carga", "host_memtotal_kib", "host_livre_min_pct_carga",
-    "pswpin_delta_carga", "pswpout_delta_carga",
+    "pswpin_delta_carga", "pswpout_delta_carga", "recuperacao_s",
     "vm_memtotal_kib", "vm_memavailable_kib_pos_preparo", "vm_memavailable_kib_aquecimento",
     "vm_memavailable_kib_entre_fases", "aquecimento_consulta_clientes_s",
     "aquecimento_leitura_vm_s", "aquecimento_margem_s",
@@ -147,6 +150,21 @@ def validar_parametros(niveis, repeticoes, semente, categoria, ordem_fixa=False)
         isinstance(semente, bool) or not isinstance(semente, int) or not 0 <= semente < 2**64
     ):
         raise ValueError("--semente deve ser um inteiro entre 0 e 2^64-1.")
+
+
+# Piloto: recuperação de até 5 min para medir a curva de retorno da RAM do host.
+RECUPERACAO_PILOTO_MAX_S = 300
+
+
+def validar_recuperacao(recuperacao_s, categoria):
+    if isinstance(recuperacao_s, bool) or not isinstance(recuperacao_s, int):
+        raise ValueError("--recuperacao-s deve ser um inteiro.")
+    if categoria == "oficial" and recuperacao_s != DURACAO_RECUPERACAO_S:
+        raise ValueError(f"Modo oficial usa recuperação de {DURACAO_RECUPERACAO_S} s "
+                         "(emenda 3, D25); --recuperacao-s só vale para piloto.")
+    if not DURACAO_RECUPERACAO_S <= recuperacao_s <= RECUPERACAO_PILOTO_MAX_S:
+        raise ValueError(f"--recuperacao-s deve estar entre {DURACAO_RECUPERACAO_S} e "
+                         f"{RECUPERACAO_PILOTO_MAX_S}.")
 
 
 def montar_cronograma(niveis, repeticoes, semente, ordem_fixa=False):
@@ -321,8 +339,9 @@ def _valor(dados, *caminho):
 
 class Sessao:
     def __init__(self, pasta, backend, categoria, resource_saver, metadados, calibracao,
-                 referencias):
+                 referencias, duracao_recuperacao_s=DURACAO_RECUPERACAO_S):
         self.pasta = pasta
+        self.duracao_recuperacao_s = duracao_recuperacao_s
         self.backend = backend
         self.categoria = categoria
         self.resource_saver = resource_saver
@@ -339,10 +358,11 @@ class Sessao:
         rodada = prototipo.RodadaRedis(
             pasta, uuid4().hex, self.backend, n, self.referencias["redis"],
             self.referencias["memtier"], self.categoria, self.resource_saver,
-            self.metadados, self.calibracao,
+            self.metadados, self.calibracao, self.duracao_recuperacao_s,
         )
         resumo = {"rodada": id_rodada, "bloco": bloco, "posicao": posicao, "n": n,
                   "containers": 2 * n, "tentativa": rodada.tentativa,
+                  "recuperacao_s": self.duracao_recuperacao_s,
                   "janela_validada_funcionalmente": False}
         codigo = 0
         sinais = (signal.SIGINT, signal.SIGTERM)
@@ -497,6 +517,7 @@ def linha_csv(resumo):
             "livre_min_pct_carga"),
         "pswpin_delta_carga": _valor(host, "carga", "pswpin_delta_paginas"),
         "pswpout_delta_carga": _valor(host, "carga", "pswpout_delta_paginas"),
+        "recuperacao_s": resumo.get("recuperacao_s"),
         "vm_memtotal_kib": memoria.get("memtotal_kib"),
         "vm_memavailable_kib_pos_preparo": memoria.get("memavailable_kib"),
         "vm_memavailable_kib_aquecimento": (resumo.get("memoria_vm_aquecimento") or {}).get(
@@ -532,6 +553,7 @@ def executar_sessao(args, estado_sinal):
     )
     validar_parametros(args.niveis, args.repeticoes, args.semente, args.categoria,
                        args.ordem_fixa)
+    validar_recuperacao(args.recuperacao_s, args.categoria)
     if args.categoria == "oficial" and args.manifesto_imagens is None:
         raise ValueError("Modo oficial exige --manifesto-imagens (mesmas imagens nos dois backends).")
     semente = args.semente if args.semente is not None else secrets.randbits(64)
@@ -558,7 +580,8 @@ def executar_sessao(args, estado_sinal):
         "semente": semente, "ordem_fixa": args.ordem_fixa,
         "cronograma_sessao": {"arquivo": "cronograma_sessao.json", "sha256": cronograma_sha256},
         "referencias_imagens": referencias,
-        "fases_s": dict(prototipo.FASES), "data_utc": datetime.now(timezone.utc).isoformat(),
+        "fases_s": dict(prototipo.FASES), "recuperacao_s": args.recuperacao_s,
+        "data_utc": datetime.now(timezone.utc).isoformat(),
         "codigo": codigo_id,
         "calibracao_baseline": {k: v for k, v in calibracao.items() if k != "limiares"},
     }
@@ -646,7 +669,7 @@ def executar_sessao(args, estado_sinal):
     salvar_json(pasta / "configuracao_sessao.json", configuracao)
 
     sessao = Sessao(pasta, args.backend, args.categoria, args.resource_saver, metadados,
-                    calibracao, referencias)
+                    calibracao, referencias, args.recuperacao_s)
     por_celula, categorias_sessao = {}, []
     status_final, etapa_final, codigo_final = None, None, 0
     with (pasta / "resultados_redis.csv").open("w", newline="", encoding="utf-8") as arquivo:
@@ -745,6 +768,9 @@ def criar_parser():
                         help=f"pares cliente/servidor, entre {NIVEIS_N}")
     parser.add_argument("--repeticoes", type=int, default=1, help="número de blocos")
     parser.add_argument("--semente", type=int)
+    parser.add_argument("--recuperacao-s", type=int, default=DURACAO_RECUPERACAO_S,
+                        help=f"recuperação depois da limpeza, em s (padrão {DURACAO_RECUPERACAO_S}; "
+                             f"só o piloto aceita até {RECUPERACAO_PILOTO_MAX_S})")
     parser.add_argument("--ordem-fixa", action="store_true",
                         help="piloto: roda os níveis na ordem dada (sem sortear)")
     parser.add_argument("--imagem-redis", default=prototipo.IMAGEM_REDIS)

@@ -160,6 +160,46 @@ class TestSessaoRedis(unittest.TestCase):
             self.assertTrue(Path(str(destino) + ".sha256").exists())
             docker.assert_not_called()
 
+    def test_recuperacao_parametro_so_no_piloto(self):
+        sessao.validar_recuperacao(30, "oficial")
+        sessao.validar_recuperacao(120, "piloto")
+        sessao.validar_recuperacao(300, "piloto")
+        for caso in ((120, "oficial"), (29, "piloto"), (301, "piloto"), (True, "piloto"),
+                     (30.0, "piloto")):
+            with self.subTest(caso=caso), self.assertRaises(ValueError):
+                sessao.validar_recuperacao(*caso)
+
+    def test_oficial_recusa_recuperacao_diferente_de_30(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, fake = self.executar(
+                ["--categoria", "oficial", "--niveis", "1", "--repeticoes", "1",
+                 "--semente", "1", "--recuperacao-s", "120"])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(dados, {})            # recusado antes de criar a pasta da sessão
+        self.assertFalse(fake.chamadas)
+
+    def test_piloto_com_recuperacao_longa(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, _ = self.executar(
+                ["--niveis", "4", "1", "--repeticoes", "1", "--semente", "1", "--ordem-fixa",
+                 "--recuperacao-s", "120"])
+        self.assertEqual(codigo, 0)
+        self.assertEqual(dados["configuracao_sessao.json"]["recuperacao_s"], 120)
+        self.assertEqual([(l["n"], l["recuperacao_s"]) for l in linhas], [("4", "120"), ("1", "120")])
+        for chave, valor in dados.items():
+            if chave.endswith("configuracao_usada.json"):
+                self.assertEqual(valor["recuperacao_s"], 120)
+            if chave.endswith("baseline_host.json"):
+                self.assertEqual(valor["recuperacao"]["duracao_nominal_s"], 120)
+
+    def test_piloto_padrao_usa_30_s(self):
+        with patch("sys.stdout"):
+            codigo, dados, linhas, _ = self.executar(
+                ["--niveis", "1", "--repeticoes", "1", "--semente", "1"])
+        self.assertEqual(codigo, 0)
+        self.assertEqual(dados["configuracao_sessao.json"]["recuperacao_s"], 30)
+        self.assertEqual(linhas[0]["recuperacao_s"], "30")
+
     def test_meminfo(self):
         self.assertEqual(sessao.ler_meminfo(MEMINFO),
                          {"memtotal_kib": 4058000, "memavailable_kib": 3000000})

@@ -11,6 +11,7 @@ i = args.index("--niveis") + 1
 while i < len(args) and not args[i].startswith("--"):
     niveis.append(int(args[i])); i += 1
 reps = int(opt("--repeticoes"))
+recuperacao = int(opt("--recuperacao-s", "30"))
 pasta = repo / "dados" / categoria / "redis" / uuid.uuid4().hex[:8]
 pasta.mkdir(parents=True)
 (pasta / "configuracao_sessao.json").write_text(json.dumps({
@@ -26,7 +27,8 @@ for b in range(1, reps + 1):
         valida = n < limite_invalido
         validas += valida; tentadas += 1
         (r / "resultado_rodada.json").write_text(json.dumps({
-            "n": n, "valida": valida, "duracao_rodada_s": 135 + 5 * n,
+            "n": n, "valida": valida, "duracao_rodada_s": 135 + 5 * n + (recuperacao - 30),
+            "recuperacao_s": recuperacao,
             "memoria_vm_pos_preparo": {"memtotal_kib": 4000000, "memavailable_kib": 4000000 - kib_por_par * n},
             "memoria_vm_aquecimento": None if n >= sem_pico else {
                 "memtotal_kib": 4000000, "memavailable_kib": 4000000 - kib_por_par * n},

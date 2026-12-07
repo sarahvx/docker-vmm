@@ -216,9 +216,12 @@ class RodadaRedis:
     def __init__(
         self, pasta, tentativa, ambiente, n, imagem_redis, imagem_cliente,
         categoria="piloto", estado_resource_saver="desconhecido", metadados_sessao=None,
-        calibracao_baseline=None,
+        calibracao_baseline=None, duracao_recuperacao_s=DURACAO_RECUPERACAO_S,
     ):
         self.pasta = pasta
+        # Janela de recuperação depois da limpeza: 30 s (baseline.py) por padrão;
+        # o piloto pode alongá-la para medir a curva de retorno da RAM do host.
+        self.duracao_recuperacao_s = duracao_recuperacao_s
         self.tentativa = tentativa
         self.ambiente = ambiente
         self.n = n
@@ -270,6 +273,7 @@ class RodadaRedis:
                         "threads": 1, "conexoes_por_thread": 16, "pipeline": 1,
                         "percentis": [50, 95, 99], "segundos_por_fase": FASES},
             "pre_rodada_s": PRE_RODADA_S, "antecedencia_barreira_s": ANTECEDENCIA_S,
+            "recuperacao_s": duracao_recuperacao_s,
             "criterios_funcionais_ms": {
                 "folga_duracao": FOLGA_DURACAO_MS, "alerta_dispersao": LIMITE_DISPERSAO_MS,
                 "minima_sobreposicao": MIN_SOBREPOSICAO_MS,
@@ -700,7 +704,7 @@ class RodadaRedis:
             else:
                 try:
                     self.baseline_host["recuperacao"] = capturar_janela(
-                        self.coletor, self.pasta, "recuperacao", DURACAO_RECUPERACAO_S
+                        self.coletor, self.pasta, "recuperacao", self.duracao_recuperacao_s
                     )
                 except KeyboardInterrupt as erro:
                     self.interrompida = True

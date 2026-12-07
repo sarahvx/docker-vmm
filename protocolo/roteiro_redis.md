@@ -87,8 +87,8 @@ imagens faltarem, o bloco confere o SHA-256 do tar e faz o `docker load`.
 | Quando | O que fazer | Tempo |
 |---|---|---|
 | Fim do Sysbench | Seção 0 e 1; trocar para **Docker VMM**; fechar tudo; reboot | 15 min |
-| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` → mandar a tabela | ~70 min |
-| Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU` → mandar a tabela (agora com os dois backends) | ~70 min |
+| Docker Desktop "running", 1 terminal | `bash ~/campanha_blocos_redis/bloco_RP.sh L-DVMM` → mandar a tabela | ~85 min |
+| Trocar para **QEMU** antes do reboot; reboot | `bash ~/campanha_blocos_redis/bloco_RP.sh L-QEMU` → mandar a tabela (agora com os dois backends) | ~85 min |
 | Com o revisor | Seção 4: níveis (DR2) e sorteio com R = 20270101; commit | 15 min |
 | Trocar para o backend da sessão 1; reboot | `bloco_RD.sh 1`; no fim `bloco_RE.sh 1` | 2,5–3,2 h |
 | Reboot (trocar se o RE mandar) | `bloco_RD.sh 2` … `bloco_RE.sh 2` | 2,5–3,2 h |
@@ -98,6 +98,13 @@ imagens faltarem, o bloco confere o SHA-256 do tar e faz o `docker load`.
 Tempos pela seção 6.3 do protocolo (tempos medidos do Sysbench; níveis 1, 4,
 16, 32, teto de 32 pares): campanha de 10,3–11,4 h de sessões. O BLOCO RE sempre
 imprime o próximo passo (sessão seguinte, continuação ou extras).
+
+No piloto (BLOCO RP), as rodadas de 16 e 32 pares, inclusive as extras, usam
+recuperação de 120 s em vez de 30 s (`--recuperacao-s 120`), para medir a curva
+de retorno da RAM do host. São no máximo 10 rodadas × 90 s = 15 min a mais por
+backend. As sessões oficiais continuam com 30 s (o driver recusa outro valor no
+modo oficial). A tabela do piloto desconta esse excesso na duração média, para a
+projeção da campanha continuar com 30 s.
 
 ## 4. Decisões depois do piloto (antes da sessão 1)
 

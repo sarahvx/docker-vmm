@@ -138,13 +138,25 @@ class TestBlocosRedis(unittest.TestCase):
             self.assertIn("carregando o tar conferido", saida, saida[-2000:])
             self.assertIn("BLOCO RP CONCLUÍDO", saida)
             self.assertIn("L-QEMU | 32 | 64 | 5/5", saida)       # 2 + 3 extras
-            self.assertIn("L-QEMU | 16 | 32 | 5/5", saida)
+            # Duração da tabela com a recuperação oficial: 135 + 5·16 = 215 s, mesmo com 120 s.
+            self.assertIn("L-QEMU | 16 | 32 | 5/5 | 215 |", saida)
+            self.assertIn("recuperação de 120 s [piloto_redis_L-QEMU_N16]", saida)
+            self.assertIn("recuperação de 30 s [piloto_redis_L-QEMU_N8]", saida)
             self.assertIn("L-QEMU | 8 | 16 | 2/2", saida)
             self.assertIn("EXPLORATÓRIO (fora do desenho oficial): válida", saida)
             self.assertRegex(saida, r"L-QEMU \| 64 \| 128 \| 1/1 .*\| EXPLORATÓRIO \|")
 
             saida = self.rodar(home, ambiente, "bloco_RP.sh", "L-DVMM")
             self.assertIn("já foi lançado antes", saida)
+            # Curva de retorno da RAM: 120 s só nas rodadas de 16 e 32 pares do piloto.
+            recuperacoes = {}
+            for arquivo in (repo / "dados" / "piloto" / "redis").glob("*/rodada_*/resultado_rodada.json"):
+                rodada = json.loads(arquivo.read_text())
+                recuperacoes.setdefault(rodada["n"], set()).add(rodada["recuperacao_s"])
+            self.assertEqual(recuperacoes[16], {120})
+            self.assertEqual(recuperacoes[32], {120})
+            self.assertEqual({r for n, rs in recuperacoes.items() if n not in (16, 32) for r in rs},
+                             {30})
 
             # Na sessão o processo precisa estar vivo na conferência dos 2 min.
             saida = self.rodar(home, ambiente, "bloco_RD.sh", "1", FAKE_DURA="1")
