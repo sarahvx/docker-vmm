@@ -255,7 +255,7 @@ cada medição vem do relógio da VM (`duracao_real_ms`).
 | Opção | Pares (containers) | Prós | Contras | Campanha [ESTIMATIVA, seção 6.3] |
 |---|---|---|---|---|
 | N-A | 1, 2, 4, 8 (2–16) | Mais curta; contínua com o protótipo; pouco risco de saturar a VM | Não chega a N alto, que o professor pediu | 9,8–10,1 h |
-| N-B | 1, 4, 16, 64 (2–128) | Cobre de 2 a 128 containers (o teto do Sysbench) com 4 níveis; razão 4 | Pode passar da capacidade; níveis espaçados; 64 pares = o N que falhou no Sysbench L-DVMM | 10,7–12,4 h |
+| N-B (**fora do teto desde 07/12**) | 1, 4, 16, 64 (2–128) | Cobre de 2 a 128 containers (o teto do Sysbench) com 4 níveis; razão 4 | Pode passar da capacidade; níveis espaçados; 64 pares = o N que falhou no Sysbench L-DVMM | 10,7–12,4 h |
 | N-C | 1, 2, 4, 8, 16 (2–32) | Dobra a cada nível, como o Sysbench | 5 níveis = sessões mais longas; não chega ao teto | 12,2–12,8 h |
 | N-D | potências de 2 até o N máximo do piloto | Usa toda a capacidade medida | Duração só se sabe depois do piloto | 9,8–20,2 h |
 
@@ -265,7 +265,7 @@ Sysbench oficial; 64 pares só como exploratório. As opções com 64 pares
 
 **Recomendação:** decidir **depois do piloto**, com uma regra fixada antes
 dele: 4 níveis, de 1 até o maior N aprovado nos **dois** backends, espaçados
-geometricamente (por exemplo 1, 4, 16, 64 se 64 passar; 1, 2, 4, 8 se só 8
+geometricamente (por exemplo 1, 4, 16, 32 se 32 passar; 1, 2, 4, 8 se só 8
 passar). Os níveis vão para `protocolo/niveis_redis.json` (com SHA-256) antes
 da sessão 1.
 
