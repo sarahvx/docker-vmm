@@ -74,6 +74,8 @@ class TestBlocosRedis(unittest.TestCase):
         arquivos = subprocess.run(["git", "ls-files"], cwd=RAIZ, check=True, capture_output=True,
                                   text=True).stdout.splitlines()
         for arquivo in arquivos:
+            if arquivo in ("protocolo/niveis_redis.json", "protocolo/niveis_redis.json.sha256"):
+                continue
             destino = repo / arquivo
             destino.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(RAIZ / arquivo, destino)
