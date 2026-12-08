@@ -17,25 +17,27 @@
 Foram 238 rodadas válidas de 240 tentativas, em 4 sessões ABBA. O fator foi N = 1, 4, 16 e 32 pares cliente/servidor (2 a 64 containers).
 
 **Desempenho (GET/s agregado)**
-- Com N=1, o L-DVMM ficou 1,36 % abaixo do L-QEMU (Welch-Holm p = 0,034).
+- Com N=1, a diferença foi de −1,36 % (L-DVMM − L-QEMU). A evidência é fraca e sensível ao teste: Welch-Holm p = 0,034 e Mann-Whitney-Holm p = 0,063. Nenhuma direção é concluída.
 - Com N=4, no pico de vazão dos dois backends, a diferença foi de +0,32 %, sem significância.
-- Com N=16 e N=32, o L-DVMM ficou 1,52 % e 1,68 % acima (Welch-Holm p < 0,001 e p = 0,034).
-- As diferenças são pequenas, mas o sinal se repetiu nos dois pares de sessões vizinhas. A variação entre as duas sessões do mesmo backend foi menor que no Sysbench (até 1,5 %, em geral abaixo de 0,5 %).
+- Com N=16, o L-DVMM ficou 1,52 % acima (Welch-Holm p < 0,001), bem mais que a variação entre as duas sessões do mesmo backend nesse nível (até 0,1 %).
+- Com N=32, a diferença foi de +1,68 % (Welch-Holm p = 0,034). Ela é da mesma ordem da variação entre as duas sessões do mesmo backend nesse nível (0,8 a 1,5 %) e, por isso, não é robusta.
+- A variação entre as duas sessões do mesmo backend foi menor que no Sysbench: até 0,5 % com N ≤ 16.
 
 **Escalabilidade**
 - O formato foi igual nos dois backends: ×1,48–1,50 de N=1 para N=4, depois queda de 31–32 % até N=32 (×1,01–1,04 em relação ao N=1).
 
 **CPU do host**
-- Ficou perto de 16,5 % com N=1 e de 32,3–33,0 % com N ≥ 4 nos dois backends. O L-DVMM usou 0,2 a 0,5 p.p. menos (análise exploratória).
+- Ficou perto de 16,5 % com N=1 e de 32,3–33,0 % com N ≥ 4 nos dois backends. O L-DVMM usou 0,2 a 0,5 p.p. menos (análise exploratória). A diferença é pequena e deve ser lida com cautela, porque o custo do próprio coletor não foi medido (seção 10).
 
 **RAM disponível do host**
 - É a maior diferença e se repetiu nas duas sessões de cada backend.
-- Durante a medição, a queda foi de 98 a 1.303 MiB no L-DVMM (N=1 a N=32), contra 5 a 207 MiB no L-QEMU.
+- Durante a medição, a queda média foi de 98 a 1.303 MiB no L-DVMM (N=1 a N=32), contra 5 a 207 MiB no L-QEMU. No L-QEMU com N=32, a mediana foi de 86 MiB: a média de 207 MiB é puxada por 3 das 30 rodadas (seção 7.5).
+- Sem a 1ª rodada de cada sessão, a diferença de RAM entre backends se mantém em todos os N (seção 8.8, exploratória).
 - A memória do L-DVMM volta quase toda nos 30 s de recuperação.
 
 **Latência (secundária)**
 - Não houve latência agregada confiável pelo método pré-registrado: o driver leu o arquivo de histograma errado (seção 7.6).
-- Recalculada de forma exploratória a partir das tabelas de percentis, o p99 do L-DVMM foi 8 % maior com N=4 e 8 % menor com N=32.
+- No recálculo exploratório a partir das tabelas de percentis (arquivo e folga de conferência definidos depois da coleta), o p99 do L-DVMM foi 8 % maior com N=4 e 8 % menor com N=32 (seção 8.4).
 
 **Escopo**
 - Um notebook, uma VM de 4 vCPU e uma carga de leitura (GET) em loop fechado.
@@ -174,11 +176,13 @@ A operação passo a passo está em [`protocolo/redis/roteiro_redis.md`](../../p
 | L-QEMU (S2 e S3) | 30 | **29** | 30 | 30 | 119 |
 
 - **Desvio — blocos extras não executados:**
-  - O protocolo prevê 30 rodadas válidas por condição e blocos extras (semente R+20+K) quando faltar alguma.
+  - O protocolo prevê 30 rodadas válidas por condição e blocos extras (semente R+20+K) quando faltar alguma. A regra que indica um bloco extra depende só da contagem de rodadas válidas, não dos valores medidos.
   - Ao fim das sessões 3 e 4, o resumo da operação indicou 1 bloco extra para L-QEMU e 1 para L-DVMM.
   - Em 08/12, às 13:09, o bloco extra do L-QEMU (`redis-extra-L-QEMU-1`, semente 20270122, pasta `20261208_130918_b233ba`) foi **bloqueado pelo gate do baseline de sessão**: a dispersão da CPU total e a média da CPU lógica mais ocupada ficaram acima do limite. Nenhuma rodada foi medida.
-  - Num bloco extra, a primeira reprovação do gate já encerra a tentativa (DR6). Depois disso, a equipe decidiu **não executar blocos extras**, nem para L-QEMU nem para L-DVMM.
-  - Por isso, as condições L-QEMU N=4 e L-DVMM N=16 têm 29 rodadas válidas, e a análise usa todas as válidas, como foram coletadas. A pasta da tentativa extra não tem rodadas e não muda nenhum CSV nem figura; só entra na lista de hashes de entrada do `metadados.json`.
+  - O script de operação encerra um bloco extra na primeira reprovação do gate. A DR6 só exige parada e nova decisão documentada depois de **duas** reprovações seguidas, então ainda permitia uma 2ª tentativa.
+  - A equipe decidiu **não fazer a 2ª tentativa nem o bloco extra do L-DVMM**. O motivo foi o prazo de entrega do trabalho. A decisão é mais conservadora que a DR6: nenhuma rodada foi acrescentada depois da reprovação do gate.
+  - Para transparência: a decisão foi tomada depois de a análise primária já ter sido calculada (a tentativa extra rodou no commit `b0b23e0`, que já continha os resultados da seção 7).
+  - **Resultado:** n = 29 rodadas válidas em L-QEMU N=4 e em L-DVMM N=16; n = 30 nas outras 6 condições. A análise usa todas as válidas, como foram coletadas. A pasta da tentativa extra não tem rodadas e não muda nenhum CSV nem figura; só entra na lista de hashes de entrada do `metadados.json`.
   - A tentativa extra rodou no commit `b0b23e0`, cujo código de coleta é igual ao de `7153737` (entre os dois só entraram scripts de análise, testes e resultados).
   - A proporção de inválidas por condição (1 de 30, 3,3 %) fica abaixo do limite de 10 % que exigiria parar.
 - **Outra ocorrência antes da sessão 1:** a primeira tentativa de abrir a S1 (07/12 21:27:59) parou no checklist por worktree suja (`tests/test_blocos_redis.py`). Nada foi medido. O arquivo foi commitado (`7153737`) e a sessão foi aberta às 21:37.
@@ -237,9 +241,10 @@ Antes da campanha, um piloto de capacidade percorreu N = 1, 2, 4, 8, 16 e 32 par
 | 16 | 196.693,6 [196.034,9; 197.551,7] (2.150,7) | 193.756,2 [192.954,1; 194.563,1] (2.281,9) | +2.937,4 [1.903,2; 4.087,8] | +1,52 [0,98; 2,12] | <0,001 | <0,001 |
 | 32 | 160.409,1 [159.730,9; 161.172,5] (2.059,0) | 157.765,8 [155.738,1; 159.413,3] (5.272,5) | +2.643,3 [782,8; 4.792,2] | +1,68 [0,49; 3,07] | 0,034 | <0,001 |
 
-- **N=1:** o L-DVMM ficou 1,36 % abaixo (Welch-Holm 0,034). O Mann-Whitney com Holm não passou de 0,05 (0,063).
+- **N=1:** diferença de −1,36 %. É **evidência fraca e sensível ao teste**: Welch-Holm p = 0,034 e Mann-Whitney-Holm p = 0,063. Nenhuma direção é concluída.
 - **N=4:** diferença de +0,32 %; o IC contém o zero.
-- **N=16 e N=32:** o L-DVMM ficou 1,52 % e 1,68 % acima, com Welch-Holm < 0,001 e 0,034 e Mann-Whitney-Holm < 0,001.
+- **N=16:** o L-DVMM ficou 1,52 % acima, com Welch-Holm e Mann-Whitney-Holm < 0,001. A diferença é bem maior que a variação entre as duas sessões do mesmo backend nesse nível (até 0,1 %; seção 7.7).
+- **N=32:** diferença de +1,68 %, com Welch-Holm 0,034 e Mann-Whitney-Holm < 0,001. Ela é da mesma ordem da variação entre as duas sessões do mesmo backend nesse nível (0,8 a 1,5 %; seção 7.7) e, por isso, **não é robusta**.
 - **Dispersão:** o L-QEMU teve desvio-padrão maior em N=1, 4 e 32 (2,0 a 2,6 vezes o do L-DVMM). Em N=4 e N=32, isso vem em parte de duas rodadas da S3 com CPU do host atípica (seção 8.2).
 - **N=29:** as condições L-QEMU N=4 e L-DVMM N=16 têm 29 rodadas (seção 5).
 
@@ -280,7 +285,8 @@ GET/s agregado em relação ao N=1 do mesmo backend, com IC 95% bootstrap (numer
 | 32 | 1,038 [1,032; 1,045] | 5.012,8 | 1,007 [0,991; 1,021] | 4.930,2 |
 
 - O GET/s agregado sobe de N=1 para N=4 (×1,48–1,50) e depois cai: ×1,24–1,27 em N=16 e ×1,01–1,04 em N=32. Os dois backends têm o mesmo formato.
-- Com N=4 já são 8 containers (4 servidores e 4 clientes) para 4 vCPU. A partir daí, cada par a mais divide os mesmos vCPU, e o GET/s por par cai mais rápido que 1/N.
+- O GET/s por par cai mais rápido que 1/N a partir de N=4.
+- [HIPÓTESE] Com N=4 já são 8 containers (4 servidores e 4 clientes) para 4 vCPU, e cada par a mais passaria a dividir os mesmos vCPU. Os dados não medem a ocupação dos vCPU dentro da VM.
 - O L-DVMM fica um pouco acima em todos os N > 1, porque começa abaixo em N=1 e termina acima em N=16 e N=32. A variação a partir de N=4 está na seção 8.3.
 
 ![Figura 4 — GET/s agregado relativo ao N=1](fig_escalabilidade.png)
@@ -308,14 +314,25 @@ O plano pré-registrado é descritivo para o RQ3. A comparação com teste está
 
 ### 7.5 RQ3: RAM disponível do host
 
-Valores em MiB (a coleta grava KiB; 1 MiB = 1.024 KiB), média [IC 95%] (DP).
+Valores em MiB (a coleta grava KiB; 1 MiB = 1.024 KiB), média [IC 95%] (DP). O n e a mediana vêm de `resumo_backend_N.csv` (colunas `n` e `mediana`, convertidas para MiB).
 
-| N | Queda na medição: L-DVMM | Queda na medição: L-QEMU | Mínima na medição: L-DVMM | Mínima na medição: L-QEMU |
-|---|---|---|---|---|
-| 1 | 98,4 [83,6; 112,6] (41,6) | 5,4 [−3,8; 19,8] (35,5) | 6.290,8 [6.194,5; 6.411,4] (311,5) | 6.019,0 [5.956,4; 6.082,2] (182,4) |
-| 4 | 159,5 [140,7; 182,7] (60,2) | 7,6 [−0,3; 17,0] (24,3) | 6.211,6 [6.110,5; 6.339,6] (330,4) | 5.997,5 [5.934,6; 6.062,2] (179,3) |
-| 16 | 661,3 [640,8; 681,9] (57,0) | 38,5 [31,0; 47,1] (22,7) | 5.754,0 [5.657,5; 5.870,1] (299,4) | 5.984,3 [5.923,4; 6.047,1] (174,7) |
-| 32 | 1.303,1 [1.269,6; 1.348,4] (112,4) | 207,1 [89,4; 360,9] (388,0) | 5.119,8 [5.018,4; 5.240,0] (321,0) | 5.924,0 [5.866,3; 5.982,8] (167,5) |
+**Queda de RAM disponível na medição** (média do baseline da rodada − mínimo na medição):
+
+| N | L-DVMM: n | L-DVMM: média [IC 95%] (DP) | L-DVMM: mediana | L-QEMU: n | L-QEMU: média [IC 95%] (DP) | L-QEMU: mediana |
+|---|---|---|---|---|---|---|
+| 1 | 30 | 98,4 [83,6; 112,6] (41,6) | 97,4 | 30 | 5,4 [−3,8; 19,8] (35,5) | 2,4 |
+| 4 | 30 | 159,5 [140,7; 182,7] (60,2) | 148,6 | 29 | 7,6 [−0,3; 17,0] (24,3) | 4,8 |
+| 16 | 29 | 661,3 [640,8; 681,9] (57,0) | 664,2 | 30 | 38,5 [31,0; 47,1] (22,7) | 35,4 |
+| 32 | 30 | 1.303,1 [1.269,6; 1.348,4] (112,4) | 1.283,6 | 30 | 207,1 [89,4; 360,9] (388,0) | 86,3 |
+
+**RAM disponível mínima na medição:**
+
+| N | L-DVMM: média [IC 95%] (DP) | L-QEMU: média [IC 95%] (DP) |
+|---|---|---|
+| 1 | 6.290,8 [6.194,5; 6.411,4] (311,5) | 6.019,0 [5.956,4; 6.082,2] (182,4) |
+| 4 | 6.211,6 [6.110,5; 6.339,6] (330,4) | 5.997,5 [5.934,6; 6.062,2] (179,3) |
+| 16 | 5.754,0 [5.657,5; 5.870,1] (299,4) | 5.984,3 [5.923,4; 6.047,1] (174,7) |
+| 32 | 5.119,8 [5.018,4; 5.240,0] (321,0) | 5.924,0 [5.866,3; 5.982,8] (167,5) |
 
 | N | Média no baseline da rodada: L-DVMM | L-QEMU | No fim da recuperação: L-DVMM | L-QEMU |
 |---|---|---|---|---|
@@ -326,7 +343,11 @@ Valores em MiB (a coleta grava KiB; 1 MiB = 1.024 KiB), média [IC 95%] (DP).
 
 - **Queda na medição** = média do baseline da rodada − mínimo na medição.
   - **L-DVMM:** cresce com N, de 98 MiB (N=1) a 1.303 MiB (N=32).
-  - **L-QEMU:** fica entre 5 e 39 MiB até N=16. Em N=32, a média de 207 MiB e o DP de 388 MiB vêm de três rodadas: as primeiras de S2 e S3 e uma rodada da S3 (seção 8.6).
+  - **L-QEMU:** fica entre 5 e 39 MiB até N=16.
+  - **L-QEMU N=32 (n = 30):** a mediana é de 86,3 MiB, mas a média é de 207,1 MiB e o DP de 388,0 MiB. A média é puxada por 3 das 30 rodadas, com quedas muito maiores que as outras (`rodadas.csv`):
+    - a 1ª rodada da S2 (1.621 MiB) e a 1ª da S3 (1.502 MiB). As duas sessões começaram com N=32, e a 1ª rodada encontra a VM com memória ainda não alocada no host (seção 8.6);
+    - a rodada `b02_p03_N32` da S3 (725 MiB), a mesma que teve CPU do host atípica (seção 8.2).
+  - Sem a 1ª rodada de cada sessão (n = 28), a queda média do L-QEMU em N=32 fica em 110,3 MiB, com mediana de 85,1 MiB (seção 8.8).
 - **Mínima absoluta:** com N ≤ 4, o L-DVMM tem mais RAM disponível; com N ≥ 16, tem menos. Os níveis absolutos dependem do nível de partida de cada sessão e boot (seção 8.6).
 - **Mínimos por fase:** no L-DVMM, a queda começa na criação dos containers, e o menor valor aparece no aquecimento. Em N=32, os mínimos foram 5.270 MiB na criação, 5.068 no aquecimento e 5.120 na medição (`resumo_backend_N.csv`, colunas `ram_disponivel_min_kib_*`).
 - **Swap:** swap-in e swap-out foram 0 páginas na janela de medição em todas as 240 rodadas.
@@ -337,7 +358,7 @@ Valores em MiB (a coleta grava KiB; 1 MiB = 1.024 KiB), média [IC 95%] (DP).
 
 ### 7.6 Latência (secundária): sem resultado pelo método pré-registrado
 
-- **Resultado:** nenhuma das 238 rodadas válidas teve latência marcada como confiável, então o p99 agregado pré-registrado tem n = 0 em todas as condições.
+- **Resultado pré-registrado: sem resultado.** Nenhuma das 238 rodadas válidas teve latência marcada como confiável, então o p99 agregado pré-registrado tem n = 0 em todas as condições (DR8).
 - **Causa:**
   - O driver lia o arquivo `medicao-latencia_GET_command_run_1.hgrm`.
   - No memtier 2.5.1, esse arquivo é um registro de intervalos do HdrHistogram, com histogramas comprimidos, e não a tabela de percentis impressa que o parser espera.
@@ -367,7 +388,7 @@ Média do GET/s agregado por sessão (15 rodadas por célula, 14 em S2 N=4 e S4 
 
 As análises desta seção foram escolhidas depois de ver os resultados primários. Elas avaliam a robustez dos resultados e não substituem a seção 7.
 
-**Proveniência desta seção:** `scripts/analise_redis_exploratoria.py`, commit `904efb2`.
+**Proveniência desta seção:** `scripts/analise_redis_exploratoria.py`, commit `904efb2`; a seção 8.8 usa `scripts/analise_redis_sem_primeira_rodada.py`, commit `312d323`.
 - **Arquivos:** `resultados/redis/exploratoria/` (CSV citados em cada subseção e `metadados.json`).
 - **Método:** o script reutiliza a leitura das rodadas, o bootstrap e a correção de Holm do script congelado. Os p-valores desta seção recebem Holm dentro de cada família de 4 comparações (uma por N).
 - **Modelo misto:** não foi ajustado; a alternativa simples é a "sessão como unidade" (seção 8.1).
@@ -463,20 +484,30 @@ Comparação L-DVMM − L-QEMU com três recortes. Nenhum deles substitui a aná
 
 Depois do pico em N=4, o GET/s agregado cai cerca de 15 % até N=16 e 31 % até N=32 nos dois backends. A queda do L-DVMM é cerca de 1 p.p. menor; em N=32, o limite inferior do IC encosta no zero.
 
-### 8.4 Latência recalculada das tabelas de percentis (.txt)
+### 8.4 Latência recalculada das tabelas de percentis (.txt) — exploratória, não pré-registrada
+
+O resultado pré-registrado da latência é "sem resultado" (n = 0, DR8; seção 7.6). Esta subseção é um recálculo exploratório e não substitui aquele resultado.
+
+**Decisões tomadas depois da coleta:**
+- **Arquivo:** a tabela de percentis `medicao-latencia_GET_command_run_1.txt` de cada par, no lugar do `.hgrm` previsto.
+- **Folga da conferência:** 0,0055 ms, no lugar de 0,001 ms. O `.txt` imprime os valores com 2 casas decimais (o JSON tem 3), e a folga cobre meia unidade de cada arredondamento.
+- A conferência do `.hgrm` real contra o JSON estava prevista no protocolo antes da campanha e não foi feita (seção 7.6). Se tivesse sido feita, o erro de arquivo teria aparecido antes da coleta.
 
 **Método:**
-- Usa as funções congeladas de `scripts/redis_latencia.py` (`ler_hgrm`, `contagens`, `somar`, `percentil` e `faixa_resolucao`) sobre o arquivo `medicao-latencia_GET_command_run_1.txt` de cada par.
-- Os histogramas dos N pares são somados contagem a contagem, e o p50/p99 é lido da distribuição somada.
+- Usa as funções congeladas de `scripts/redis_latencia.py` (`ler_hgrm`, `contagens`, `somar`, `percentil` e `faixa_resolucao`).
+- **Como o p99 agregado da rodada é calculado:**
+  - Não é a média nem a soma dos p99 dos pares.
+  - As contagens dos N histogramas são somadas faixa a faixa de latência, e o p99 é o menor valor em que a contagem acumulada da distribuição combinada alcança 99 % das operações da rodada.
+  - Cada operação pesa igual, então um par com mais operações pesa mais. O mesmo vale para o p50.
+- As tabelas abaixo mostram a média, entre as rodadas válidas, do p99 agregado de cada rodada. A unidade continua sendo a rodada.
 - Cada par é conferido contra o p50/p99 do JSON do memtier e contra o número de operações.
-- **Mudança em relação ao método pré-registrado:** o `.txt` imprime os valores com 2 casas decimais (o JSON tem 3), então a folga da conferência passou de 0,001 ms para 0,0055 ms (meia unidade de cada arredondamento).
 - **Resultado da conferência:** OK em todos os pares das 238 rodadas válidas, inclusive na contagem de operações.
 
 `latencia_resumo.csv` e `latencia_comparacoes.csv`; ms, média [IC 95%]; dif. relativa ao L-QEMU com IC 95%; Welch p com Holm por métrica.
 
 | N | p99 agregado: L-DVMM | p99 agregado: L-QEMU | Dif. % [IC 95%] (Holm) | p50 agregado: L-DVMM | p50 agregado: L-QEMU | Dif. % [IC 95%] (Holm) |
 |---|---|---|---|---|---|---|
-| 1 | 0,172 [0,170; 0,174] | 0,169 [0,168; 0,170] | +1,8 [0,6; 3,4] (0,041) | 0,100 | 0,100 | 0 (todas iguais) |
+| 1 | 0,172 [0,170; 0,174] | 0,169 [0,168; 0,170] | +1,8 [0,6; 3,4] (0,041); abaixo da grade, não interpretado | 0,100 | 0,100 | 0 (todas iguais) |
 | 4 | 0,927 [0,921; 0,932] | 0,856 [0,852; 0,860] | +8,3 [7,5; 9,1] (<0,001) | 0,214 [0,213; 0,216] | 0,219 [0,216; 0,221] | −2,0 [−3,3; −0,6] (0,009) |
 | 16 | 4,398 [4,373; 4,423] | 4,326 [4,271; 4,383] | +1,7 [0,3; 3,1] (0,041) | 1,039 [1,032; 1,046] | 1,009 [1,002; 1,016] | +3,0 [2,0; 4,0] (<0,001) |
 | 32 | 10,055 [10,003; 10,103] | 10,950 [10,806; 11,130] | −8,2 [−9,7; −6,9] (<0,001) | 2,708 [2,691; 2,724] | 2,611 [2,575; 2,652] | +3,7 [1,9; 5,3] (<0,001) |
@@ -493,7 +524,7 @@ Depois do pico em N=4, o GET/s agregado cai cerca de 15 % até N=16 e 31 % até 
   - com N=4, o p99 do L-DVMM é 8 % maior;
   - com N=32, é 8 % menor;
   - a mediana e o pior p99 por par (lidos do JSON do memtier, sem a soma de histogramas) mostram o mesmo padrão.
-- **Resolução da grade em N=1:** a grade do `.txt` tem passos de 0,01 ms. Em N=1, a diferença do p99 (0,003 ms) é menor que um passo da grade e não deve ser interpretada.
+- **N=1 não é interpretado:** a grade do `.txt` tem passos de 0,01 ms. Em N=1, a diferença do p99 (0,003 ms) é menor que um passo da grade, então o valor de p e o IC dessa linha não sustentam nenhuma conclusão.
 - **Loop fechado:** a latência não corrige a omissão coordenada, então o p99 pode subestimar a cauda que uma carga de taxa fixa mostraria.
 
 ![Figura 9 — p99 agregado da latência GET](exploratoria/fig_latencia_p99.png)
@@ -579,23 +610,56 @@ As duas sessões de cada backend praticamente coincidem.
 - **Oscilação do relógio:** recalculada a partir dos registros de cada cliente, com a mesma definição da guarda do driver. A mediana fica perto de 1–2 ms nos dois backends, mas o máximo é maior no L-DVMM (até 22 ms) que no L-QEMU (até 5 ms).
 - **Rodadas inválidas:** passaram do limite de 50 ms, com 338,1 e 56,0 ms (seção 5).
 
+### 8.8 GET/s e RAM sem a 1ª rodada de cada sessão
+
+**Proveniência:** `scripts/analise_redis_sem_primeira_rodada.py`, commit `312d323`; `exploratoria/sem_primeira_rodada.csv` e `exploratoria/sem_primeira_rodada_excluidas.csv`.
+- **Método:** o mesmo da seção 8 (IC 95% bootstrap e Welch, com Holm em cada família de 4 N). As linhas "todas as válidas" usam os mesmos sorteios do bootstrap da seção 7.1 (GET/s) e da seção 8.5 (RAM) e repetem exatamente aqueles valores.
+- **Motivo:** a 1ª rodada de cada sessão encontra a VM com memória ainda não alocada no host (seção 8.6), e 3 das 4 sessões começaram com N=32.
+- **Rodadas retiradas (4):** a 1ª rodada N=32 da S1 (L-DVMM), da S2 e da S3 (L-QEMU), e a 1ª rodada N=4 da S4 (L-DVMM).
+- Em N=1 e N=16, nenhuma rodada sai. As pequenas mudanças nessas linhas vêm só de outro sorteio do bootstrap e de outra família de Holm.
+
+Diferença L-DVMM − L-QEMU [IC 95%] (Welch p com Holm):
+
+| Métrica | N | n (L-DVMM/L-QEMU): todas → sem a 1ª | Todas as válidas | Sem a 1ª rodada de cada sessão |
+|---|---|---|---|---|
+| GET/s agregado (%) | 1 | 30/30 → 30/30 | −1,36 [−2,35; −0,39] (0,034) | −1,36 [−2,31; −0,38] (0,023) |
+| | 4 | 30/29 → 29/29 | +0,32 [−0,28; 1,06] (0,363) | +0,27 [−0,34; 1,00] (0,440) |
+| | 16 | 29/30 → 29/30 | +1,52 [0,98; 2,12] (<0,001) | +1,52 [0,97; 2,12] (<0,001) |
+| | 32 | 30/30 → 29/28 | +1,68 [0,49; 3,07] (0,034) | +1,97 [1,06; 3,30] (0,006) |
+| Queda de RAM na medição (MiB) | 1 | 30/30 → 30/30 | +92,9 [72,9; 111,1] (<0,001) | +92,9 [73,1; 111,1] (<0,001) |
+| | 4 | 30/29 → 29/29 | +151,9 [131,0; 176,5] (<0,001) | +143,5 [127,1; 160,6] (<0,001) |
+| | 16 | 29/30 → 29/30 | +622,9 [600,8; 644,4] (<0,001) | +622,9 [600,7; 644,8] (<0,001) |
+| | 32 | 30/30 → 29/28 | +1.096,1 [940,0; 1.221,5] (<0,001) | +1.175,3 [1.117,6; 1.216,9] (<0,001) |
+| RAM mínima na medição (MiB) | 1 | 30/30 → 30/30 | +271,8 [151,8; 410,0] (<0,001) | +271,8 [151,9; 407,1] (<0,001) |
+| | 4 | 30/29 → 29/29 | +214,1 [91,2; 357,3] (0,003) | +167,2 [70,1; 269,2] (0,002) |
+| | 16 | 29/30 → 29/30 | −230,2 [−347,5; −97,4] (0,002) | −230,2 [−347,2; −101,4] (0,002) |
+| | 32 | 30/30 → 29/28 | −804,2 [−925,8; −668,6] (<0,001) | −818,0 [−916,2; −709,5] (<0,001) |
+
+Queda de RAM em N=32 sem a 1ª rodada, média / mediana: L-DVMM 1.285,6 / 1.276,8 MiB (n = 29); L-QEMU 110,3 / 85,1 MiB (n = 28).
+
+**Leitura:** tirar a 1ª rodada de cada sessão não muda nenhuma conclusão.
+- **GET/s:** N=4 continua sem diferença. Em N=32, a diferença passa de +1,68 % para +1,97 %, ainda próxima da variação entre as duas sessões do mesmo backend nesse nível (0,8 a 1,5 %, calculada com todas as rodadas; seção 7.7).
+- **RAM:** a queda do L-DVMM continua muito maior em todos os N. Em N=32, a diferença fica mais precisa (IC de 99 MiB de largura, contra 282 MiB), porque a queda média do L-QEMU cai de 207 para 110 MiB.
+
 ## 9. Discussão
 
 **Desempenho (GET/s agregado)**
-- As diferenças entre backends são pequenas (até 1,7 %), e o sinal depende de N:
-  - com 1 par, o L-QEMU fica 1,4 % à frente;
-  - com 4 pares, no pico de vazão, os backends são equivalentes;
-  - com 16 e 32 pares, o L-DVMM fica 1,5 a 1,7 % à frente.
-- Ao contrário do Sysbench, a variação entre as duas sessões do mesmo backend foi pequena, e o sinal se repetiu nos dois pares de sessões vizinhas. Em N=16, a diferença também se manteve com a sessão como unidade.
+- As diferenças entre backends são pequenas (até 1,7 %), e a força da evidência muda com N:
+  - **1 par:** diferença de −1,4 %, com evidência fraca e sensível ao teste (Welch-Holm 0,034; Mann-Whitney-Holm 0,063). Nenhuma direção é concluída.
+  - **4 pares,** no pico de vazão: sem diferença.
+  - **16 pares:** o L-DVMM fica 1,5 % à frente. É o único resultado robusto de desempenho: a diferença é muito maior que a variação entre sessões do mesmo backend (até 0,1 %) e se mantém com a sessão como unidade e sem a 1ª rodada de cada sessão.
+  - **32 pares:** o L-DVMM fica 1,7 % à frente (2,0 % sem a 1ª rodada de cada sessão). Essa diferença é da mesma ordem da variação entre as duas sessões do mesmo backend (0,8 a 1,5 %) e, por isso, não é robusta.
+- Ao contrário do Sysbench, a variação entre as duas sessões do mesmo backend foi pequena em N ≤ 16, e o sinal se repetiu nos dois pares de sessões vizinhas.
 - Ainda assim, com 2 sessões por backend, sessão e backend continuam parcialmente confundidos (seção 10).
-- [HIPÓTESE] A vantagem do L-DVMM com muitos pares é compatível com um custo menor de rede virtual ou de troca de contexto quando 32 a 64 containers dividem 4 vCPU. A desvantagem com 1 par seria compatível com uma latência por operação um pouco maior quando a VM não está saturada. Os dados não testam essas causas.
+- [HIPÓTESE] A vantagem do L-DVMM com muitos pares é compatível com um custo menor de rede virtual ou de troca de contexto quando 32 a 64 containers dividem 4 vCPU. Os dados não testam essa causa.
 
 **Escalabilidade (RQ4)**
 - O formato é igual nos dois backends: pico em N=4 (×1,5 sobre N=1) e queda de 31–32 % de N=4 para N=32.
 - [HIPÓTESE] Com N=1, um servidor Redis de uma thread e um cliente usam cerca de 2 dos 4 vCPU. A CPU do host em cerca de 16,5 %, perto de 2/12 CPUs lógicas, é compatível com isso. Com N ≥ 4, a VM fica saturada (cerca de 32,5 %, perto de 4/12), e pares a mais só aumentam a disputa.
 
 **CPU do host (RQ3)**
-- O L-DVMM usou 0,2 a 0,5 p.p. menos CPU do host, com GET/s igual ou maior a partir de N=4.
+- O L-DVMM usou 0,19 a 0,48 p.p. menos CPU do host, com GET/s igual ou maior a partir de N=4.
+- A diferença é pequena e deve ser lida com cautela: o custo do coletor do host não foi medido e pode diferir entre os backends (seção 10).
 
 **RAM do host (RQ3)**
 - É a diferença mais clara. A cada rodada, o L-DVMM retira do host cerca de 100 MiB (N=1) a 1,3 GiB (N=32) na criação dos containers e devolve a maior parte em até 30 s depois da limpeza.
@@ -619,15 +683,16 @@ As duas sessões de cada backend praticamente coincidem.
 - As sessões aconteceram em horários diferentes (S1 à noite, S2 e S3 de madrugada, S4 de manhã), e frequência e temperatura não foram medidas.
 
 **Rodadas faltantes**
-- Duas condições ficaram com 29 rodadas válidas: a tentativa de bloco extra do L-QEMU foi bloqueada pelo gate, e a equipe decidiu não executar blocos extras (seção 5).
+- Duas condições ficaram com n = 29 rodadas válidas (L-QEMU N=4 e L-DVMM N=16). A tentativa de bloco extra do L-QEMU foi bloqueada pelo gate, e a equipe decidiu, por prazo, não fazer a 2ª tentativa que a DR6 ainda permitia nem o bloco extra do L-DVMM (seção 5).
 
 **Multiplicidade**
 - Os IC 95% não são corrigidos para as 4 comparações. Só os p-valores têm Holm.
 - As análises da seção 8 multiplicam o número de comparações e são exploratórias.
 
 **Latência**
-- O método pré-registrado não produziu resultado (seção 7.6). O recálculo usa outro arquivo e uma folga de conferência maior, decididos depois da coleta.
-- A grade do `.txt` (0,01 ms) limita a resolução em N=1.
+- O método pré-registrado não produziu resultado (seção 7.6). A conferência do `.hgrm`, prevista antes da campanha, não foi feita.
+- O recálculo exploratório usa outro arquivo e uma folga de conferência maior (0,0055 ms), decididos depois da coleta.
+- A grade do `.txt` (0,01 ms) é maior que a diferença do p99 em N=1, que não é interpretada.
 - A latência é de loop fechado, sem correção de omissão coordenada.
 
 **Métrica primária**
@@ -639,12 +704,13 @@ As duas sessões de cada backend praticamente coincidem.
 
 **Estado da 1ª rodada**
 - A 1ª rodada de cada sessão encontra a VM com memória ainda não alocada no host. Isso afeta as medidas de RAM dessa rodada e coincidiu com o GET/s mais alto da sessão em N=32.
-- A aleatorização não controla esse efeito: 3 das 4 sessões começaram com N=32.
+- A aleatorização não controla esse efeito: 3 das 4 sessões começaram com N=32. Sem essas rodadas, as conclusões de GET/s e RAM não mudam (seção 8.8, exploratória).
 
 **Calibração reaproveitada**
 - O gate de baseline usa os limites calibrados para o Sysbench (DR6). Ele foi aprovado nas 4 sessões e reprovou na tentativa de bloco extra (seção 5).
 
 **Medição do host**
+- O custo do próprio coletor do host (`host_monitor.py`, leitura de `/proc` a cada 1 s) não foi medido. O protocolo do Sysbench previa essa medição depois da campanha (D9), e ela não foi feita. Esse custo pode diferir entre os backends, e a diferença de CPU do host entre eles (0,19 a 0,48 p.p.; seções 7.4 e 8.5) é pequena. Por isso, a diferença de CPU deve ser lida com cautela.
 - A janela do host não está alinhada ao segundo com a medição.
 - A RAM disponível é a do host inteiro (`MemAvailable`), não a do processo da VM.
 
@@ -666,13 +732,15 @@ As duas sessões de cada backend praticamente coincidem.
 | `pre-redis-codigo-congelado` | `71935c7` | Protocolo, plano de análise e código congelados antes da coleta |
 | — | `7153737` | Código registrado nas 4 sessões (= tag + 2 linhas de teste) |
 | — | `904efb2` | Verificador independente, figuras e análise exploratória |
+| — | `312d323` | Análise exploratória sem a 1ª rodada de cada sessão (seção 8.8) |
 
 **Scripts e versões**
 - **Scripts:**
   - `scripts/analise_redis.py`: análise pré-registrada (congelada);
   - `scripts/figuras_redis.py`: figuras da seção 7, a partir dos CSV da análise pré-registrada;
   - `scripts/verificar_redis_independente.py`: verificador independente;
-  - `scripts/analise_redis_exploratoria.py`: análises da seção 8.
+  - `scripts/analise_redis_exploratoria.py`: análises da seção 8 (8.1 a 8.7);
+  - `scripts/analise_redis_sem_primeira_rodada.py`: seção 8.8.
 - **Versões:** Python 3.14.4, numpy 2.3.5, scipy 1.16.3 e matplotlib 3.10.7 (em `exploratoria/metadados.json`).
 
 **Dados brutos**
@@ -687,6 +755,7 @@ python3 scripts/analise_redis.py --dados dados/oficial/redis --saida /tmp/reprod
 python3 scripts/figuras_redis.py --entrada /tmp/reproducao_redis
 python3 scripts/verificar_redis_independente.py --saida /tmp/reproducao_redis/verificacao_independente.csv
 python3 scripts/analise_redis_exploratoria.py --saida /tmp/reproducao_redis/exploratoria
+python3 scripts/analise_redis_sem_primeira_rodada.py --saida /tmp/reproducao_redis/exploratoria
 ```
 
 **Determinismo**
