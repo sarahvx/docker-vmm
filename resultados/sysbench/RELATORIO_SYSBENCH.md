@@ -122,7 +122,7 @@ O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/
 - **Testes de interrupção (D13, D23):** em cada backend houve um Ctrl+C real em primeiro plano e um `kill -INT` pelo launcher, com limpeza confirmada. Essas rodadas são de piloto e não entram na análise.
 - **Piloto funcional do L-QEMU (D10):** 1 bloco com N = 1, 4, 16 e 64 antes da primeira sessão desse backend.
 
-A operação passo a passo está em [`protocolo/sysbench/roteiro_manual_campanha.md`](../../protocolo/sysbench/roteiro_manual_campanha.md).
+A operação passo a passo está em [`protocolo/sysbench/roteiro_sysbench.md`](../../protocolo/sysbench/roteiro_sysbench.md).
 
 **Proveniência:** `config/limiares_L-QEMU.json` e `config/limiares_L-DVMM.json` (limites arredondados para 2 casas; RAM em KiB, como gravada), protocolo, seções 2, 4 e 8–10.
 

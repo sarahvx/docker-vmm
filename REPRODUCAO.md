@@ -19,7 +19,7 @@ Há dois níveis de reprodução:
 | | Sysbench | Redis |
 |---|---|---|
 | Protocolo | [PROTOCOLO_SYSBENCH.md](protocolo/sysbench/PROTOCOLO_SYSBENCH.md) | [PROTOCOLO_REDIS.md](protocolo/redis/PROTOCOLO_REDIS.md) e [PLANO_ANALISE_REDIS.md](protocolo/redis/PLANO_ANALISE_REDIS.md) |
-| Guia de execução | [roteiro_manual_campanha.md](protocolo/sysbench/roteiro_manual_campanha.md) | [roteiro_redis.md](protocolo/redis/roteiro_redis.md) |
+| Guia de execução | [roteiro_sysbench.md](protocolo/sysbench/roteiro_sysbench.md) | [roteiro_redis.md](protocolo/redis/roteiro_redis.md) |
 | Relatório final | [RELATORIO_SYSBENCH.md](resultados/sysbench/RELATORIO_SYSBENCH.md) | [RELATORIO_REDIS.md](resultados/redis/RELATORIO_REDIS.md) |
 
 **Códigos de decisão.** Os protocolos numeram as decisões: **D1–D26** no

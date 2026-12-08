@@ -10,7 +10,7 @@ os registros de sorteio e o guia de execução da campanha.
 | [PROTOCOLO_SYSBENCH.md](sysbench/PROTOCOLO_SYSBENCH.md) | Protocolo e plano de análise (decisões D1–D26 e emendas 1–3) |
 | [planejamento_sorteio.md](sysbench/planejamento_sorteio.md) | Sorteio da ordem das sessões (método e resultado) |
 | `sorteio_sessoes.json`, `.sha256`, `sorteio_sessoes.python.txt` | Registro do sorteio, hash e versão do Python |
-| [roteiro_manual_campanha.md](sysbench/roteiro_manual_campanha.md) | Guia de execução da campanha |
+| [roteiro_sysbench.md](sysbench/roteiro_sysbench.md) | Guia de execução da campanha |
 
 O texto congelado antes da coleta está nas tags `protocolo-sysbench-congelado`
 e `protocolo-sysbench-emenda-1`, `-2` e `-3`. O código usado na coleta está na

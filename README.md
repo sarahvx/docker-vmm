@@ -48,7 +48,7 @@ Nas duas cargas, a diferença de desempenho entre os backends é pequena (menos 
 |---|---|---|
 | Protocolo e plano de análise | [`protocolo/sysbench/PROTOCOLO_SYSBENCH.md`](protocolo/sysbench/PROTOCOLO_SYSBENCH.md) | [`protocolo/redis/PROTOCOLO_REDIS.md`](protocolo/redis/PROTOCOLO_REDIS.md) e [`PLANO_ANALISE_REDIS.md`](protocolo/redis/PLANO_ANALISE_REDIS.md) |
 | Sorteio da ordem das sessões | [`protocolo/sysbench/planejamento_sorteio.md`](protocolo/sysbench/planejamento_sorteio.md) | `protocolo/redis/sorteio_sessoes_redis.json` |
-| Guia de execução da campanha | [`protocolo/sysbench/roteiro_manual_campanha.md`](protocolo/sysbench/roteiro_manual_campanha.md) | [`protocolo/redis/roteiro_redis.md`](protocolo/redis/roteiro_redis.md) |
+| Guia de execução da campanha | [`protocolo/sysbench/roteiro_sysbench.md`](protocolo/sysbench/roteiro_sysbench.md) | [`protocolo/redis/roteiro_redis.md`](protocolo/redis/roteiro_redis.md) |
 | Relatório final | [`resultados/sysbench/RELATORIO_SYSBENCH.md`](resultados/sysbench/RELATORIO_SYSBENCH.md) | [`resultados/redis/RELATORIO_REDIS.md`](resultados/redis/RELATORIO_REDIS.md) |
 | Tabelas, CSV e figuras da análise primária | [`resultados/sysbench/`](resultados/sysbench/) | [`resultados/redis/`](resultados/redis/) |
 | Análises exploratórias (não pré-registradas) | [`resultados/sysbench/exploratoria/`](resultados/sysbench/exploratoria/) | [`resultados/redis/exploratoria/`](resultados/redis/exploratoria/) |

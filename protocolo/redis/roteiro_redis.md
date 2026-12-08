@@ -63,7 +63,7 @@ As decisões DR1–DR10 estão na seção 10 do protocolo. As que mudam a opera�
 | DR10 | Freios de memória: host com pelo menos 2 GiB antes da rodada; VM com pelo menos 15 % livre nas leituras ociosas. |
 
 Também valem as regras de operação do Sysbench (seção 2 do
-[guia do Sysbench](../sysbench/roteiro_manual_campanha.md)): reboot limpo antes
+[guia do Sysbench](../sysbench/roteiro_sysbench.md)): reboot limpo antes
 de cada sessão (D18), espera de 300 s depois de o Docker Desktop ficar
 "running" (emenda 1a), mitigação de tela (emenda 2) e parada com um único
 sinal (D23).

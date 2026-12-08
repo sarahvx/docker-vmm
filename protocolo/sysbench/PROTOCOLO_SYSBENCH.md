@@ -8,7 +8,7 @@ oficial (tag `protocolo-sysbench-congelado`). Decisões D1–D23 aprovadas pela
 equipe.
 Qualquer mudança posterior entra como desvio declarado, num commit próprio,
 sem apagar este texto. A operação está em
-[roteiro_manual_campanha.md](roteiro_manual_campanha.md).
+[roteiro_sysbench.md](roteiro_sysbench.md).
 
 ## 1. Desenho
 
