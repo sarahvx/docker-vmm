@@ -53,7 +53,11 @@ class TestBlocosRedis(unittest.TestCase):
                                  esperado[nome])
 
     def test_funcoes_comuns_iguais_as_do_bloco_b_do_sysbench(self):
-        roteiro = (RAIZ / "protocolo" / "roteiro_manual_campanha.md").read_text()
+        roteiro = subprocess.run(
+            ["git", "show", "campanha-sysbench-concluida:"
+             "protocolo/roteiro_manual_campanha.md"],
+            cwd=RAIZ, check=True, capture_output=True, text=True,
+        ).stdout
         bloco_b = roteiro[roteiro.index("## 6. BLOCO B"):roteiro.index("## 7. BLOCO C")]
         for funcao in ("pare() {", "checklist() {", "espera_assentamento() {", "preflight() {",
                        "esperar_fim() {", "conferir_backend_processos() {",

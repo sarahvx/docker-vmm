@@ -118,10 +118,15 @@ python3 -B -m scripts.redis_registrar_niveis --niveis 1 4 16 32 \
 # Semente mestra Redis R = 20270101 (DR4, decidida em 06/12/2026 22h34 -03:00):
 python3 -B scripts/sortear_sessoes.py --semente 20270101 --saida protocolo/sorteio_sessoes_redis.json
 python3 --version > protocolo/sorteio_sessoes_redis.python.txt
+python3 -B -W error::ResourceWarning -m unittest discover -s tests -q
 git add protocolo/niveis_redis.json protocolo/niveis_redis.json.sha256 \
   protocolo/sorteio_sessoes_redis.json protocolo/sorteio_sessoes_redis.json.sha256 \
-  protocolo/sorteio_sessoes_redis.python.txt
-git commit -m "docs(protocolo): níveis e sorteio da campanha Redis"
+  protocolo/sorteio_sessoes_redis.python.txt protocolo/PROTOCOLO_REDIS.md \
+  protocolo/PLANO_ANALISE_REDIS.md protocolo/roteiro_redis.md \
+  protocolo/ARQUIVOS_QUE_NAO_VAO_PARA_O_MAIN.txt \
+  protocolo/CONTEXTO_PARA_NUVEM.md protocolo/redis_contexto.md \
+  scripts/analise_redis.py tests/test_analise_redis.py tests/test_blocos_redis.py
+git commit -m "docs(protocolo): congelar desenho da campanha Redis"
 git status --short            # tem que estar vazio
 ```
 

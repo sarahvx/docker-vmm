@@ -1,0 +1,11 @@
+{
+  "versao": 1,
+  "niveis": [
+    1,
+    4,
+    16,
+    32
+  ],
+  "origem": "piloto de capacidade concluído em 07/12/2026; resumos: ~/campanha_logs/piloto_redis_resumo_L-DVMM.txt e ~/campanha_logs/piloto_redis_resumo_L-QEMU_continuacao2.txt",
+  "registrado_em": "2026-12-07T23:44:57.459941+00:00"
+}
