@@ -1,5 +1,11 @@
 # Protocolo do experimento Redis em Linux
 
+> Versão editorial. O texto congelado antes da coleta está na tag
+> `pre-redis-codigo-congelado` (`71935c7`). Mudanças posteriores só corrigem
+> caminhos e links. O resultado da campanha, os desvios e o que foi
+> confirmado no equipamento estão no
+> [relatório final](../../resultados/redis/RELATORIO_REDIS.md).
+
 Versão de 07/12/2026. Este documento define o desenho, a execução, os critérios
 de validade e a análise da campanha Redis. As decisões são atribuídas à equipe.
 Os resultados da seção 8 são exclusivamente do piloto de capacidade e não são
@@ -31,7 +37,7 @@ conexões e segundos não são réplicas independentes.
 São quatro sessões, em ordem ABBA ou BAAB, sorteada uma única vez:
 A = L-DVMM e B = L-QEMU. A semente mestra é **R = 20270101**. A sessão K usa
 R+K; continuações usam R+10+K e blocos extras usam R+20+K. O procedimento de
-sorteio consta em `roteiro_redis.md`, seção 4.
+sorteio consta no [guia de execução](roteiro_redis.md), seção 3.
 
 ## 2. Ambiente e carga
 
@@ -301,14 +307,14 @@ descreve CPU e RAM do host, incluindo as colunas da seção 4.3. Latência
 agregada é secundária e usa somente rodadas com latência confiável. Análises
 exploratórias ficam separadas das análises pré-especificadas. As opções
 estatísticas completas e a execução reprodutível constam em
-`protocolo/PLANO_ANALISE_REDIS.md` e `scripts/analise_redis.py`.
+[`PLANO_ANALISE_REDIS.md`](PLANO_ANALISE_REDIS.md) e `scripts/analise_redis.py`.
 
 ## 10. Registro das decisões DR1–DR10
 
 | Decisão | Regra adotada |
 |---|---|
 | **DR1 — métrica primária** | M1: GET/s agregado, soma das taxas Redis por par e por janela real. |
-| **DR2 — níveis oficiais** | N=1, 4, 16 e 32 pares; escolhidos após o piloto e registrados em `protocolo/niveis_redis.json`. |
+| **DR2 — níveis oficiais** | N=1, 4, 16 e 32 pares; escolhidos após o piloto e registrados em `protocolo/redis/niveis_redis.json`. |
 | **DR3 — piloto** | Duas válidas por nível; cinco nos dois maiores níveis aprovados; mínimo de 20% de memória livre na VM; falhas de infraestrutura são excluídas e repostas. |
 | **DR4 — semente** | R=20270101; sessões R+K, continuações R+10+K e extras R+20+K. |
 | **DR5 — imagens** | Salvar e carregar as imagens entre backends, preservando e conferindo o manifesto e os IDs. |

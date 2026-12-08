@@ -42,7 +42,7 @@ sem apagar este texto. A operação está em
 - **D19 — sementes:** semente mestra S = 20261206, confirmada pela equipe.
   Sorteio = `random.Random(S).choice(("ABBA","BAAB"))` em
   `scripts/sortear_sessoes.py`, rodado uma única vez; o
-  `protocolo/sorteio_sessoes.json`, o sidecar `.sha256` e a versão do Python
+  `protocolo/sysbench/sorteio_sessoes.json`, o sidecar `.sha256` e a versão do Python
   (`sorteio_sessoes.python.txt`) são comitados. Sessões 1–4: S+1…S+4.
   Continuações: S+10+k. Blocos extras: S+20+k (D21).
 - **Total Sysbench:** 2 backends × 3 N × 30 = 180 rodadas válidas, mais a

@@ -44,7 +44,7 @@ São três perguntas:
 - **RQ3 — recursos do host:** a CPU total, a CPU por CPU lógica, a RAM disponível e o swap do host, na janela de carga, diferem entre os backends?
 - **RQ4 — escalabilidade:** como o EPS agregado e as métricas do host mudam com N, de 1 a 64, dentro de cada backend?
 
-O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/PROTOCOLO_SYSBENCH.md`](../../protocolo/PROTOCOLO_SYSBENCH.md)). A análise da seção 7 segue esse plano. As análises da seção 8 não foram pré-registradas.
+O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/sysbench/PROTOCOLO_SYSBENCH.md`](../../protocolo/sysbench/PROTOCOLO_SYSBENCH.md)). A análise da seção 7 segue esse plano. As análises da seção 8 não foram pré-registradas.
 
 ## 2. Ambiente
 
@@ -69,7 +69,7 @@ O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/
 - **Repetições:** 30 rodadas válidas por condição (backend × N): 2 backends × 4 N × 30 = 240 rodadas válidas.
 - **Sessões:** 4 sessões, 2 por backend, cada uma depois de um reboot limpo (D18).
   - A ordem foi sorteada entre ABBA e BAAB, com semente mestra S = 20261206, uma única vez e antes de qualquer dado.
-  - O resultado foi **ABBA**: S1 e S4 = L-DVMM; S2 e S3 = L-QEMU (commit `1595086`, [`protocolo/planejamento_sorteio.md`](../../protocolo/planejamento_sorteio.md)).
+  - O resultado foi **ABBA**: S1 e S4 = L-DVMM; S2 e S3 = L-QEMU (commit `1595086`, [`protocolo/sysbench/planejamento_sorteio.md`](../../protocolo/sysbench/planejamento_sorteio.md)).
 - **Blocos aleatorizados:** cada sessão tem 15 blocos completos com N = 1, 4, 16 e 64, em ordem aleatória dentro do bloco, ou seja, 60 rodadas por sessão.
   - As sementes das sessões são S+1 a S+4 (20261207 a 20261210).
   - Continuações usariam S+10+k e blocos extras S+20+k (D21). Não houve nenhum dos dois.
@@ -85,7 +85,7 @@ O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/
 | S3 | L-QEMU | 20261209 | 06/12 23:10:13 | 07/12 01:24:30 | 60 | 60 |
 | S4 | L-DVMM | 20261210 | 07/12 01:48:12 | 07/12 03:59:59 | 60 | 60 |
 
-**Proveniência:** `protocolo/sorteio_sessoes.json` e `resultado_sessao.json` de cada sessão, resumidos no `MANIFESTO.md` do pacote de dados.
+**Proveniência:** `protocolo/sysbench/sorteio_sessoes.json` e `resultado_sessao.json` de cada sessão, resumidos no `MANIFESTO.md` do pacote de dados.
 
 ## 4. Procedimento
 
@@ -122,7 +122,7 @@ O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/
 - **Testes de interrupção (D13, D23):** em cada backend houve um Ctrl+C real em primeiro plano e um `kill -INT` pelo launcher, com limpeza confirmada. Essas rodadas são de piloto e não entram na análise.
 - **Piloto funcional do L-QEMU (D10):** 1 bloco com N = 1, 4, 16 e 64 antes da primeira sessão desse backend.
 
-A operação passo a passo está em [`protocolo/roteiro_manual_campanha.md`](../../protocolo/roteiro_manual_campanha.md).
+A operação passo a passo está em [`protocolo/sysbench/roteiro_manual_campanha.md`](../../protocolo/sysbench/roteiro_manual_campanha.md).
 
 **Proveniência:** `config/limiares_L-QEMU.json` e `config/limiares_L-DVMM.json` (limites arredondados para 2 casas; RAM em KiB, como gravada), protocolo, seções 2, 4 e 8–10.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Análise da campanha Sysbench pelo plano congelado.
 
-Implementa protocolo/PROTOCOLO_SYSBENCH.md, seção 6 (plano de análise, D20),
+Implementa protocolo/sysbench/PROTOCOLO_SYSBENCH.md, seção 6 (plano de análise, D20),
 com o ajuste da emenda 3 (seção 10.3, D24: N = 1, 4, 16, 64; Holm k = 4).
 Só lê dados/oficial/; não altera nada em dados/ nem em config/.
 

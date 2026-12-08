@@ -10,9 +10,9 @@ registrado no commit `1595086` (06/12/2026).
 | Mapeamento A/B (D14) | A = L-DVMM; B = L-QEMU |
 | Semente mestra S (D19) | `20261206` |
 | Sequência sorteada | **ABBA** |
-| Registro | `protocolo/sorteio_sessoes.json` |
+| Registro | `protocolo/sysbench/sorteio_sessoes.json` (na época do sorteio, em `protocolo/`) |
 | SHA-256 do registro | `ca6e47359f84f269b27699c52fad4c32e2f6e12e4ead7b5d6a1a425c3fdca125` (sidecar `sorteio_sessoes.json.sha256`) |
-| Versão do Python | `protocolo/sorteio_sessoes.python.txt` (3.14.4) |
+| Versão do Python | `protocolo/sysbench/sorteio_sessoes.python.txt` (3.14.4) |
 
 | Sessão | Backend | Semente |
 |---|---|---|

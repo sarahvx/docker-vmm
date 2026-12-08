@@ -52,7 +52,7 @@ São quatro perguntas:
 - **RQ4 — escalabilidade:** como o GET/s agregado muda com N, de 1 a 32 pares, dentro de cada backend?
 - **Latência (secundária):** p99 agregado das operações GET.
 
-O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/PROTOCOLO_REDIS.md`](../../protocolo/PROTOCOLO_REDIS.md) e [`protocolo/PLANO_ANALISE_REDIS.md`](../../protocolo/PLANO_ANALISE_REDIS.md); tag `pre-redis-codigo-congelado`). A análise da seção 7 segue esse plano. As análises da seção 8 não foram pré-registradas.
+O protocolo e o plano de análise foram congelados antes da coleta ([`protocolo/redis/PROTOCOLO_REDIS.md`](../../protocolo/redis/PROTOCOLO_REDIS.md) e [`protocolo/redis/PLANO_ANALISE_REDIS.md`](../../protocolo/redis/PLANO_ANALISE_REDIS.md); tag `pre-redis-codigo-congelado`). A análise da seção 7 segue esse plano. As análises da seção 8 não foram pré-registradas.
 
 ## 2. Ambiente
 
@@ -79,7 +79,7 @@ Os IDs das imagens foram conferidos antes de cada sessão e são iguais nos dois
 - **Repetições:** previstas 30 rodadas válidas por condição (backend × N), ou seja, 240 no total.
 - **Sessões:** 4 sessões, 2 por backend, cada uma depois de um reboot limpo.
   - A ordem foi sorteada entre ABBA e BAAB, com semente mestra R = 20270101, uma única vez e antes de qualquer dado.
-  - O resultado foi **ABBA**: S1 e S4 = L-DVMM; S2 e S3 = L-QEMU ([`protocolo/sorteio_sessoes_redis.json`](../../protocolo/sorteio_sessoes_redis.json)).
+  - O resultado foi **ABBA**: S1 e S4 = L-DVMM; S2 e S3 = L-QEMU ([`protocolo/redis/sorteio_sessoes_redis.json`](../../protocolo/redis/sorteio_sessoes_redis.json)).
 - **Blocos aleatorizados:** cada sessão tem 15 blocos completos com N = 1, 4, 16 e 32, em ordem aleatória dentro do bloco, ou seja, 60 rodadas por sessão.
   - As sementes das sessões são R+1 a R+4 (20270102 a 20270105).
   - Continuações usariam R+10+K e blocos extras R+20+K. Nenhuma continuação foi necessária; blocos extras: ver seção 5.
@@ -99,7 +99,7 @@ Os IDs das imagens foram conferidos antes de cada sessão e são iguais nos dois
 | S3 | L-QEMU | 20270104 | 08/12 06:23:29 | 08/12 08:57:00 | 60 | 60 |
 | S4 | L-DVMM | 20270105 | 08/12 09:45:19 | 08/12 12:13:37 | 60 | 59 |
 
-**Proveniência:** `protocolo/sorteio_sessoes_redis.json`, `configuracao_sessao.json` e `resultado_sessao.json` de cada sessão. O início é o do baseline de sessão e o fim é o último evento da última rodada (`eventos_host.csv`).
+**Proveniência:** `protocolo/redis/sorteio_sessoes_redis.json`, `configuracao_sessao.json` e `resultado_sessao.json` de cada sessão. O início é o do baseline de sessão e o fim é o último evento da última rodada (`eventos_host.csv`).
 
 ## 4. Procedimento
 
@@ -131,7 +131,7 @@ Os IDs das imagens foram conferidos antes de cada sessão e são iguais nos dois
   - O freio nunca foi acionado. A menor memória livre da VM foi de 45,8 % (N=32).
   - A leitura do aquecimento falhou por prazo em 2 rodadas L-QEMU N=4 (S2 `b04_p03` e S3 `b09_p01`). As duas são válidas, como prevê a emenda.
 
-A operação passo a passo está em [`protocolo/roteiro_redis.md`](../../protocolo/roteiro_redis.md).
+A operação passo a passo está em [`protocolo/redis/roteiro_redis.md`](../../protocolo/redis/roteiro_redis.md).
 
 **Proveniência:** protocolo, seções 2–6; `configuracao_sessao.json` (`gate_baseline_sessao`, `resource_saver`, `codigo`); `resultados_redis.csv` de cada sessão (colunas `vm_memavailable_*`, `aquecimento_leitura_ok`).
 
@@ -210,7 +210,7 @@ Antes da campanha, um piloto de capacidade percorreu N = 1, 2, 4, 8, 16 e 32 par
   - N=32 foi o maior nível aprovado nos dois backends.
   - N=64 foi bloqueado pela projeção de memória.
 
-**Proveniência:** protocolo, seção 8 (tabela completa, com skew, sobreposição e tempos de leitura), e `protocolo/niveis_redis.json`. As linhas N=2 do piloto foram omitidas aqui.
+**Proveniência:** protocolo, seção 8 (tabela completa, com skew, sobreposição e tempos de leitura), e `protocolo/redis/niveis_redis.json`. As linhas N=2 do piloto foram omitidas aqui.
 
 ## 7. Resultados pré-registrados
 

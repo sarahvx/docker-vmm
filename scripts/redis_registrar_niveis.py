@@ -3,7 +3,7 @@
 
 Uso: python3 -B -m scripts.redis_registrar_niveis --niveis 1 4 16 64 \
          --origem "piloto de capacidade de DD/MM, resumo <arquivo>"
-Grava protocolo/niveis_redis.json e o sidecar .sha256 (para comitar).
+Grava protocolo/redis/niveis_redis.json e o sidecar .sha256 (para comitar).
 """
 
 import argparse
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .redis_prototipo import NIVEIS_N
 
-DESTINO = Path(__file__).resolve().parent.parent / "protocolo" / "niveis_redis.json"
+DESTINO = Path(__file__).resolve().parent.parent / "protocolo" / "redis" / "niveis_redis.json"
 
 
 def registrar(niveis, origem, destino=DESTINO):
