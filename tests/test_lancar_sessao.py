@@ -87,7 +87,7 @@ class TesteLauncherSessao(unittest.TestCase):
             temporario.cleanup()
 
     def test_backend_obrigatorio_e_rejeita_valor_invalido_antes_de_lancar(self):
-        for argumentos in (["--categoria", "piloto"], ["--backend", "Windows"]):
+        for argumentos in (["--categoria", "piloto"], ["--backend", "L-OUTRO"]):
             with self.subTest(argumentos=argumentos):
                 temporario, raiz, captura, processo = self.chamar_launcher(
                     'printf launched > "$DVMM_CAPTURE.python"\n', argumentos,

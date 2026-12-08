@@ -16,8 +16,7 @@ sem apagar este texto. A operação está em
   4–11 = E-cores), ~11 GiB de RAM, Ubuntu, kernel 7.0.0-44-generic. VM do
   Docker: 4 vCPU, ~4 GiB, 1 GiB de swap.
 - **Backends** (escopo Linux definido com a orientação acadêmica em 03/12): L-DVMM (Docker
-  Desktop + Docker VMM) e L-QEMU (Docker Desktop + QEMU/KVM). Windows
-  congelado e preservado, fora desta campanha.
+  Desktop + Docker VMM) e L-QEMU (Docker Desktop + QEMU/KVM).
 - **Fator:** N containers simultâneos = 1, 2, 4. **Unidade experimental:** a
   rodada. 30 rodadas válidas por condição (backend × N). Workers e amostras por
   segundo não são repetições.
