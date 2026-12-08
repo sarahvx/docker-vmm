@@ -1,6 +1,8 @@
 # docker-vmm
 
-Avaliação experimental do desempenho, do consumo de recursos e da escalabilidade do Docker VMM (TCC, IFPB). Equipe: Augusto Emanuel, Kauê Luan e Sarah Ferreira.
+Avaliação experimental do desempenho, do consumo de recursos e da escalabilidade do Docker VMM. 
+
+Equipe: Augusto Emanuel, Kauê Luan e Sarah Ferreira.
 
 ## Objetivo
 
