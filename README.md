@@ -35,10 +35,10 @@ Valem para as duas campanhas:
 
 | | Sysbench CPU | Redis |
 |---|---|---|
-| Desempenho, L-DVMM − L-QEMU | 0,05 % com N=1 e +0,66 a +0,84 % com N ≥ 4, sem significância depois de Holm; menor que a variação entre sessões do mesmo backend (1,8 a 2,6 %) | −1,36 % com N=1, +0,32 % com N=4 (sem significância), +1,52 % com N=16 e +1,68 % com N=32 (Welch com Holm: p = 0,034, p < 0,001 e p = 0,034) |
+| Desempenho, L-DVMM − L-QEMU | 0,05 % com N=1 e +0,66 a +0,84 % com N ≥ 4, sem significância depois de Holm; menor que a variação entre sessões do mesmo backend (1,8 a 2,6 %) | N=1: −1,36 %, evidência fraca e sensível ao teste (Welch-Holm p = 0,034; Mann-Whitney-Holm p = 0,063). N=4: +0,32 %, sem significância. N=16: +1,52 % (p < 0,001), bem maior que a variação entre sessões do mesmo backend. N=32: +1,68 % (p = 0,034), da mesma ordem da variação entre sessões (0,8 a 1,5 %), portanto não robusta |
 | Escalabilidade | Igual nos dois backends: ×3,6 de N=1 para N=4, depois queda de 5,8 a 5,9 % até N=64 | Igual nos dois backends: ×1,48 a 1,50 de N=1 para N=4, depois queda de 31 a 32 % até N=32 |
-| CPU do host | Equivalente (diferença de até 0,06 p.p.) | Perto de 16,5 % com N=1 e de 32,3 a 33,0 % com N ≥ 4; L-DVMM 0,2 a 0,5 p.p. abaixo (exploratória) |
-| RAM disponível do host | De N=1 para N=64, o L-DVMM perdeu 620 a 740 MiB, contra 47 a 88 MiB no L-QEMU | Queda durante a medição de 98 a 1.303 MiB no L-DVMM (N=1 a 32), contra 5 a 207 MiB no L-QEMU |
+| CPU do host | Equivalente (diferença de até 0,06 p.p.) | Perto de 16,5 % com N=1 e de 32,3 a 33,0 % com N ≥ 4; L-DVMM 0,2 a 0,5 p.p. abaixo (exploratória; diferença pequena, e o custo do coletor não foi medido) |
+| RAM disponível do host | De N=1 para N=64, o L-DVMM perdeu 620 a 740 MiB, contra 47 a 88 MiB no L-QEMU | Queda média durante a medição de 98 a 1.303 MiB no L-DVMM (N=1 a 32), contra 5 a 207 MiB no L-QEMU (em N=32, mediana de 86 MiB; a média é puxada por 3 rodadas) |
 
 Nas duas cargas, a diferença de desempenho entre os backends é pequena (menos de 2 %), e a diferença grande e reprodutível é a RAM do host usada pelo L-DVMM com N alto. Os detalhes, as limitações e os desvios estão nos relatórios.
 
@@ -74,7 +74,7 @@ Como reproduzir as duas campanhas: [`REPRODUCAO.md`](REPRODUCAO.md).
 | Sysbench: coleta | `orchestrator.py` (rodadas; também fornece funções de backend, saúde do Docker e sinais ao Redis), `lancar_sessao.sh`, `manifesto_imagens.py` |
 | Sysbench: verificação e análise | `verificar_agregado_independente.py`, `analise_sysbench.py`, `analise_sysbench_exploratoria.py` |
 | Redis: coleta | `redis_sessao.py` (sessão), `redis_prototipo.py` (rodada), `redis_cliente.py` (roda dentro do container cliente), `redis_metricas.py`, `redis_latencia.py`, `redis_imagens.py`, `redis_capacidade.py` (piloto), `redis_registrar_niveis.py`, `lancar_redis.sh` |
-| Redis: verificação e análise | `verificar_redis_independente.py`, `analise_redis.py` (congelada), `figuras_redis.py`, `analise_redis_exploratoria.py` |
+| Redis: verificação e análise | `verificar_redis_independente.py`, `analise_redis.py` (congelada), `figuras_redis.py`, `analise_redis_exploratoria.py`, `analise_redis_sem_primeira_rodada.py` |
 
 Os dados brutos não estão no repositório. Cada campanha tem um pacote de arquivo fora do Git, com `SHA256SUMS` e manifesto; as análises leem os dados em `dados/oficial/testes_basicos/` (Sysbench) e `dados/oficial/redis/` (Redis).
 

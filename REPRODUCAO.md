@@ -352,6 +352,7 @@ python3 scripts/analise_redis.py --saida /tmp/reproducao_redis
 python3 scripts/figuras_redis.py --entrada /tmp/reproducao_redis
 python3 scripts/verificar_redis_independente.py --saida /tmp/reproducao_redis/verificacao_independente.csv
 python3 scripts/analise_redis_exploratoria.py --saida /tmp/reproducao_redis/exploratoria
+python3 scripts/analise_redis_sem_primeira_rodada.py --saida /tmp/reproducao_redis/exploratoria
 ```
 
 Os scripts de análise e o verificador Redis aceitam `--dados <pasta>` para
