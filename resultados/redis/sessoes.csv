@@ -1,0 +1,17 @@
+sessao_id,backend,N,n_rodadas_validas,media_get_s_agregado
+redis-sessao-1,L-DVMM,1,15,154778.8544
+redis-sessao-1,L-DVMM,4,15,232703.7423
+redis-sessao-1,L-DVMM,16,15,196593.8559
+redis-sessao-1,L-DVMM,32,15,161587.518
+redis-sessao-2,L-QEMU,1,15,156786.8894
+redis-sessao-2,L-QEMU,4,14,231203.479
+redis-sessao-2,L-QEMU,16,15,193799.0254
+redis-sessao-2,L-QEMU,32,15,158378.9936
+redis-sessao-3,L-QEMU,1,15,156501.9897
+redis-sessao-3,L-QEMU,4,15,231625.5239
+redis-sessao-3,L-QEMU,16,15,193713.3794
+redis-sessao-3,L-QEMU,32,15,157152.5962
+redis-sessao-4,L-DVMM,1,15,154261.2148
+redis-sessao-4,L-DVMM,4,15,231616.709
+redis-sessao-4,L-DVMM,16,14,196800.3959
+redis-sessao-4,L-DVMM,32,15,159230.7684

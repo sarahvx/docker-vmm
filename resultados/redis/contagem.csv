@@ -1,0 +1,9 @@
+backend,N,tentativas,validas,invalidas
+L-DVMM,1,30,30,0
+L-DVMM,4,30,30,0
+L-DVMM,16,30,29,1
+L-DVMM,32,30,30,0
+L-QEMU,1,30,30,0
+L-QEMU,4,30,29,1
+L-QEMU,16,30,30,0
+L-QEMU,32,30,30,0

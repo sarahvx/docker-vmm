@@ -1,0 +1,3 @@
+sessao,rodada,backend,N,status,categorias_falha,erro_validacao,oscilacao_relogio_ms,limite_ms,get_s_recalculado_nao_usado
+S2,rodada_b09_p04_N4,L-QEMU,4,invalida,falha_workload,ValueError: Relação entre epoch e monotônico da VM oscilou além da guarda funcional.,338.076998,50,233186.953
+S4,rodada_b15_p03_N16,L-DVMM,16,invalida,falha_workload,ValueError: Relação entre epoch e monotônico da VM oscilou além da guarda funcional.,56.031043,50,194455.4675

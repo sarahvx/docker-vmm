@@ -1,0 +1,35 @@
+{
+  "analise": "Redis — exploratória (não pré-registrada)",
+  "arquivo_latencia": "medicao-latencia_GET_command_run_1.txt",
+  "cpu_atipica_pp_acima_da_mediana": 2.0,
+  "eventos_medianos_N32_s": {
+    "baseline_rodada_inicio": -66.012629303,
+    "fim_comando_liberar_aquecimento": -15.5711260455,
+    "inicio_criacao_recursos": -43.006185276,
+    "janela_carga_fim": 64.2385272945,
+    "recuperacao_fim": 112.76905338200001,
+    "recuperacao_inicio": 82.768625782
+  },
+  "figuras": [
+    "fig_latencia_p99.png",
+    "fig_latencia_p99.svg",
+    "fig_rodadas_sessao.png",
+    "fig_rodadas_sessao.svg",
+    "fig_tendencia_sessao.png",
+    "fig_tendencia_sessao.svg",
+    "fig_ram_rodada_N32.png",
+    "fig_ram_rodada_N32.svg"
+  ],
+  "folga_latencia_ms": 0.0055,
+  "latencia_txt_conferida": 238,
+  "matplotlib": "3.10.7+dfsg1",
+  "nivel_bonferroni": 0.9875,
+  "numpy": "2.3.5",
+  "python": "3.14.4",
+  "reamostragens": 10000,
+  "rodadas": 240,
+  "rodadas_validas": 238,
+  "scipy": "1.16.3",
+  "script": "scripts/analise_redis_exploratoria.py",
+  "semente_bootstrap": 20270101
+}

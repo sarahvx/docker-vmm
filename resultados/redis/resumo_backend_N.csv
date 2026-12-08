@@ -1,0 +1,97 @@
+metrica,descricao,unidade,backend,N,n,media,dp,mediana,ic95_inf,ic95_sup
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-DVMM,1,30,154520.0346,1801.905875,154617.523,153893.5432,155161.0703
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-DVMM,4,30,232160.2256,1911.6328,232181.7811,231490.5752,232833.4221
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-DVMM,16,29,196693.5649,2150.683075,196547.8099,196034.8888,197551.7413
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-DVMM,32,30,160409.1432,2058.953618,160143.3201,159730.8977,161172.4744
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-QEMU,1,30,156644.4395,4005.415417,156217.9714,155263.9419,158061.8805
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-QEMU,4,29,231421.7781,3892.012987,231350.5771,229871.2738,232665.3612
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-QEMU,16,30,193756.2024,2281.934635,193665.5508,192954.0549,194563.0827
+get_s_redis_agregado,GET/s agregado (primária),GET/s,L-QEMU,32,30,157765.7949,5272.5468,157754.3207,155738.0823,159413.2641
+get_s_redis_por_par,GET/s por par,GET/s por par,L-DVMM,1,30,154520.0346,1801.905875,154617.523,153892.4325,155145.965
+get_s_redis_por_par,GET/s por par,GET/s por par,L-DVMM,4,30,58040.05641,477.9082,58045.44527,57872.00881,58209.11333
+get_s_redis_por_par,GET/s por par,GET/s por par,L-DVMM,16,29,12293.34781,134.4176922,12284.23812,12251.74603,12346.5873
+get_s_redis_por_par,GET/s por par,GET/s por par,L-DVMM,32,30,5012.785725,64.34230056,5004.478752,4991.953556,5036.511306
+get_s_redis_por_par,GET/s por par,GET/s por par,L-QEMU,1,30,156644.4395,4005.415417,156217.9714,155223.2975,158076.9662
+get_s_redis_por_par,GET/s por par,GET/s por par,L-QEMU,4,29,57855.44452,973.0032468,57837.64428,57478.0523,58162.40804
+get_s_redis_por_par,GET/s por par,GET/s por par,L-QEMU,16,30,12109.76265,142.6209147,12104.09693,12059.9917,12159.55595
+get_s_redis_por_par,GET/s por par,GET/s por par,L-QEMU,32,30,4930.18109,164.7670875,4929.822522,4867.646148,4983.015402
+p99_ms_agregado,p99 agregado,ms,L-DVMM,1,0,,,,,
+p99_ms_agregado,p99 agregado,ms,L-DVMM,4,0,,,,,
+p99_ms_agregado,p99 agregado,ms,L-DVMM,16,0,,,,,
+p99_ms_agregado,p99 agregado,ms,L-DVMM,32,0,,,,,
+p99_ms_agregado,p99 agregado,ms,L-QEMU,1,0,,,,,
+p99_ms_agregado,p99 agregado,ms,L-QEMU,4,0,,,,,
+p99_ms_agregado,p99 agregado,ms,L-QEMU,16,0,,,,,
+p99_ms_agregado,p99 agregado,ms,L-QEMU,32,0,,,,,
+cpu_total_media_pct_carga,CPU total média na carga,%,L-DVMM,1,30,16.43075387,0.1052979371,16.41169493,16.39388487,16.46821974
+cpu_total_media_pct_carga,CPU total média na carga,%,L-DVMM,4,30,32.31629523,0.1614410821,32.24697885,32.26229785,32.37558902
+cpu_total_media_pct_carga,CPU total média na carga,%,L-DVMM,16,29,32.51488384,0.1382537523,32.46795481,32.46754965,32.5668556
+cpu_total_media_pct_carga,CPU total média na carga,%,L-DVMM,32,30,32.54928802,0.09913064083,32.51435786,32.51659843,32.5854839
+cpu_total_media_pct_carga,CPU total média na carga,%,L-QEMU,1,30,16.61820783,0.1258120536,16.62977927,16.57511493,16.66467918
+cpu_total_media_pct_carga,CPU total média na carga,%,L-QEMU,4,29,32.67223644,0.5344439067,32.54428558,32.52826657,32.88815157
+cpu_total_media_pct_carga,CPU total média na carga,%,L-QEMU,16,30,32.75689583,0.1475722011,32.77273057,32.70580071,32.80911992
+cpu_total_media_pct_carga,CPU total média na carga,%,L-QEMU,32,30,33.03353058,1.47220743,32.80739476,32.71265905,33.60578267
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-DVMM,1,30,15.37691613,0.2423245124,15.43363234,15.27837547,15.44978571
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-DVMM,4,30,31.29820787,0.2630064141,31.29157119,31.20116591,31.38758797
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-DVMM,16,29,31.54652752,0.1541590302,31.52956166,31.49426713,31.60589435
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-DVMM,32,30,31.56806511,0.2025428365,31.58802243,31.49507991,31.64022288
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-QEMU,1,30,15.66075533,0.1801588495,15.65934273,15.5985507,15.72574929
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-QEMU,4,29,31.42300485,0.9609312112,31.55272302,31.02830283,31.65815731
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-QEMU,16,30,31.80500808,0.1428679966,31.82155884,31.75354651,31.85399078
+cpu_total_delta_pp,CPU total: carga menos baseline,p.p.,L-QEMU,32,30,32.03675401,1.467589747,31.80121094,31.71642997,32.60998042
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-DVMM,1,30,6542487.547,335372.611,6425968,6440535.737,6673311.891
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-DVMM,4,30,6523966.54,372121.7397,6414933.7,6412272.657,6675263.92
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-DVMM,16,29,6569354.014,318617.9359,6486160.2,6465750.071,6696092.757
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-DVMM,32,30,6577123.533,400007.7144,6456924.4,6457043.533,6736578.975
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-QEMU,1,30,6168983.593,181539.3424,6119415.2,6106295.631,6234363.394
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-QEMU,4,29,6149243.193,178768.3829,6108589.4,6086172.929,6213862.098
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-QEMU,16,30,6167306.807,186433.4181,6121172.4,6102961.532,6233758.539
+ram_disponivel_media_kib_baseline,RAM disponível média no baseline,KiB,L-QEMU,32,30,6278244.347,500135.5635,6114446.2,6126959.774,6474289.727
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-DVMM,1,30,100712.7467,42566.17944,99742.6,85622.12967,115299.1902
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-DVMM,4,30,163313.4733,61638.93374,152129.7,144043.3767,187057.2147
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-DVMM,16,29,677210.9793,58325.38261,680103.2,656221.2634,698272.6326
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-DVMM,32,30,1334405.533,115082.0874,1314357.2,1300020.639,1380731.77
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-QEMU,1,30,5573.86,36304.41189,2426.9,-3888.705,20226.208
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-QEMU,4,29,7781.537931,24902.43868,4965.2,-318.5765517,17396.26914
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-QEMU,16,30,39412.27333,23239.94213,36286,31713.38883,48187.24817
+queda_ram_kib_carga,Queda de RAM disponível durante a carga,KiB,L-QEMU,32,30,212048.7467,397303.382,88326.4,91539.30183,369580.933
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-DVMM,1,30,6519630.267,333373.2208,6415650,6414214.52,6646645.553
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-DVMM,4,30,6352444.267,348005.183,6237314,6246610.773,6486344.283
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-DVMM,16,29,5967708.966,292678.3766,5873744,5870770.014,6078854.103
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-DVMM,32,30,5396670,329409.1709,5280278,5293350.337,5520401.523
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-QEMU,1,30,6167807.733,182608.9129,6123504,6104242.557,6232120.55
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-QEMU,4,29,6107598.897,178624.444,6067788,6043983.179,6171018.755
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-QEMU,16,30,6070236.933,171248.9952,6018064,6011434.433,6131834.753
+ram_disponivel_min_kib_criacao,RAM disponível mínima na criação,KiB,L-QEMU,32,30,6060251.333,205822.5088,5976010,5992837.767,6138956.78
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-DVMM,1,30,6487540.133,324443.8249,6392886,6385922.35,6611641.523
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-DVMM,4,30,6331965.2,339283.7552,6232390,6226595.007,6461123.757
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-DVMM,16,29,5847352.69,305317.7813,5718256,5748444.372,5965528.293
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-DVMM,32,30,5190030.533,337054.4708,5118336,5082172.683,5316326.133
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-QEMU,1,30,6163740.4,185929.0616,6121594,6098878.637,6230148.737
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-QEMU,4,29,6113413.655,175439.4315,6060744,6052027.624,6176845.286
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-QEMU,16,30,6095396.667,173533.7259,6030158,6036775.467,6158095.73
+ram_disponivel_min_kib_aquecimento,RAM disponível mínima no aquecimento,KiB,L-QEMU,32,30,6073818.133,162326.5423,6016110,6017545.233,6132683.457
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-DVMM,1,30,6441774.8,318992.7808,6358432,6343121.673,6565260.047
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-DVMM,4,30,6360653.067,338336.0559,6243878,6257117.65,6491779.393
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-DVMM,16,29,5892143.034,306537.4702,5772376,5793231.214,6011028.524
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-DVMM,32,30,5242718,328653.5666,5152442,5138809.193,5365762.37
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-QEMU,1,30,6163409.733,186767.6332,6122620,6099393.757,6228144.147
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-QEMU,4,29,6141461.655,183590.2199,6098380,6077022.155,6207653.041
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-QEMU,16,30,6127894.533,178871.8172,6098066,6065547.243,6192279.467
+ram_disponivel_min_kib_carga,RAM disponível mínima na carga,KiB,L-QEMU,32,30,6066195.6,171520.1616,6018538,6007073.443,6126365.067
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-DVMM,1,30,6478828.933,313264.4772,6399100,6378940.427,6601402.6
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-DVMM,4,30,6447060.133,326035.1009,6341698,6344451.72,6572649.983
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-DVMM,16,29,6336850.207,254598.7683,6235900,6253433.917,6433609.714
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-DVMM,32,30,6241921.733,233237.3268,6191404,6164028.917,6327719.047
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-QEMU,1,30,6158408,185930.1218,6129178,6094371.677,6228345.06
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-QEMU,4,29,6114844.552,174124.4294,6070432,6053329.934,6178427.779
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-QEMU,16,30,6088104,174165.8081,6037516,6027822.453,6150836.383
+ram_disponivel_min_kib_recuperacao,RAM disponível mínima na recuperação,KiB,L-QEMU,32,30,6065006,156897.4393,6025750,6012053.793,6121552.913
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-DVMM,1,30,6530222.267,310639.3234,6448186,6431566.867,6651893.46
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-DVMM,4,30,6562662.667,321277.8861,6474636,6464304.317,6688483.487
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-DVMM,16,29,6515660.828,263051.7928,6419460,6429212.376,6614106.21
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-DVMM,32,30,6448051.2,236887.0724,6380500,6368454.227,6536231.693
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-QEMU,1,30,6184194.933,182287.2003,6143020,6122802.94,6248848.54
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-QEMU,4,29,6163497.241,179620.1693,6128796,6100655.672,6227630.059
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-QEMU,16,30,6158839.733,181468.4767,6108136,6095931.817,6223167.723
+ram_disponivel_fim_recuperacao_kib,RAM disponível no fim da recuperação,KiB,L-QEMU,32,30,6133457.467,166906.1669,6089102,6076491.537,6193519.637
