@@ -118,7 +118,7 @@ Os IDs das imagens foram conferidos antes de cada sessão e são iguais nos dois
   - espera de 300 s depois de o Docker ficar "running";
   - preflight oficial;
   - conferência dos IDs das imagens.
-- **Gate de baseline (DR6):** reaproveita as calibrações aprovadas do Sysbench (`config/limiares_*.json`, tag `calibracoes-aprovadas`). O baseline de sessão de 60 s foi **aprovado** nas 4 sessões. Os SHA-256 de `host_monitor.py` e `baseline.py` foram conferidos em cada sessão.
+- **Gate de baseline (DR6):** reaproveita as calibrações aprovadas do Sysbench (`config/limiares_*.json`, tag `calibracoes-aprovadas`). O baseline de sessão de 60 s foi **aprovado** nas 4 sessões (e reprovado na tentativa de bloco extra; seção 5). Os SHA-256 de `host_monitor.py` e `baseline.py` foram conferidos em cada sessão.
 - **Coleta no host:** o `host_monitor.py` lê `/proc/stat`, `/proc/meminfo` e `/proc/vmstat` a cada 1 s e registra os eventos da rodada.
   - A janela "de carga" do host vai do início ao fim da medição de 60 s (eventos `janela_carga_inicio` e `janela_carga_fim`).
 - **Métrica primária (DR1):**
@@ -175,8 +175,11 @@ A operação passo a passo está em [`protocolo/redis/roteiro_redis.md`](../../p
 
 - **Desvio — blocos extras não executados:**
   - O protocolo prevê 30 rodadas válidas por condição e blocos extras (semente R+20+K) quando faltar alguma.
-  - Ao fim das sessões 3 e 4, o resumo da operação indicou 1 bloco extra para L-QEMU e 1 para L-DVMM. Até a versão deste relatório, esses blocos **não foram executados**.
-  - Por isso, as condições L-QEMU N=4 e L-DVMM N=16 têm 29 rodadas válidas, e a análise usa todas as válidas, como foram coletadas.
+  - Ao fim das sessões 3 e 4, o resumo da operação indicou 1 bloco extra para L-QEMU e 1 para L-DVMM.
+  - Em 08/12, às 13:09, o bloco extra do L-QEMU (`redis-extra-L-QEMU-1`, semente 20270122, pasta `20261208_130918_b233ba`) foi **bloqueado pelo gate do baseline de sessão**: a dispersão da CPU total e a média da CPU lógica mais ocupada ficaram acima do limite. Nenhuma rodada foi medida.
+  - Num bloco extra, a primeira reprovação do gate já encerra a tentativa (DR6). Depois disso, a equipe decidiu **não executar blocos extras**, nem para L-QEMU nem para L-DVMM.
+  - Por isso, as condições L-QEMU N=4 e L-DVMM N=16 têm 29 rodadas válidas, e a análise usa todas as válidas, como foram coletadas. A pasta da tentativa extra não tem rodadas e não muda nenhum CSV nem figura; só entra na lista de hashes de entrada do `metadados.json`.
+  - A tentativa extra rodou no commit `b0b23e0`, cujo código de coleta é igual ao de `7153737` (entre os dois só entraram scripts de análise, testes e resultados).
   - A proporção de inválidas por condição (1 de 30, 3,3 %) fica abaixo do limite de 10 % que exigiria parar.
 - **Outra ocorrência antes da sessão 1:** a primeira tentativa de abrir a S1 (07/12 21:27:59) parou no checklist por worktree suja (`tests/test_blocos_redis.py`). Nada foi medido. O arquivo foi commitado (`7153737`) e a sessão foi aberta às 21:37.
 
@@ -616,7 +619,7 @@ As duas sessões de cada backend praticamente coincidem.
 - As sessões aconteceram em horários diferentes (S1 à noite, S2 e S3 de madrugada, S4 de manhã), e frequência e temperatura não foram medidas.
 
 **Rodadas faltantes**
-- Duas condições ficaram com 29 rodadas válidas porque os blocos extras previstos não foram executados (seção 5).
+- Duas condições ficaram com 29 rodadas válidas: a tentativa de bloco extra do L-QEMU foi bloqueada pelo gate, e a equipe decidiu não executar blocos extras (seção 5).
 
 **Multiplicidade**
 - Os IC 95% não são corrigidos para as 4 comparações. Só os p-valores têm Holm.
@@ -639,7 +642,7 @@ As duas sessões de cada backend praticamente coincidem.
 - A aleatorização não controla esse efeito: 3 das 4 sessões começaram com N=32.
 
 **Calibração reaproveitada**
-- O gate de baseline usa os limites calibrados para o Sysbench (DR6). Ele foi aprovado nas 4 sessões.
+- O gate de baseline usa os limites calibrados para o Sysbench (DR6). Ele foi aprovado nas 4 sessões e reprovou na tentativa de bloco extra (seção 5).
 
 **Medição do host**
 - A janela do host não está alinhada ao segundo com a medição.
@@ -673,7 +676,8 @@ As duas sessões de cada backend praticamente coincidem.
 - **Versões:** Python 3.14.4, numpy 2.3.5, scipy 1.16.3 e matplotlib 3.10.7 (em `exploratoria/metadados.json`).
 
 **Dados brutos**
-- Não estão no repositório, que é público. Ficam fora do Git, com `SHA256SUMS` por sessão.
+- Não estão no repositório, que é público. Ficam num pacote de arquivo fora do Git, com `MANIFESTO.md` e `SHA256SUMS`: `dados_campanha_redis.tar.gz` (as 4 sessões, a tentativa extra, o piloto e os preflights), as imagens (`docker save`), os logs de operação, os scripts de operação e o protocolo no commit `7153737`. O conteúdo está na seção 11 do [`REPRODUCAO.md`](../../REPRODUCAO.md).
+- Cada pasta de sessão tem o próprio `SHA256SUMS`.
 - O `metadados.json` da análise pré-registrada guarda o SHA-256 de cada JSON de entrada.
 
 **Como rodar** (com os dados em `dados/oficial/redis/`):
