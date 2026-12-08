@@ -502,6 +502,7 @@ No L-DVMM, cerca de 1/3 da queda continua no fim dos 30 s de recuperação. Depo
 - Variam entre sessões e boots (226 a 339 MiB no L-DVMM entre S1 e S4), por isso a comparação de níveis entre backends é menos confiável que a mudança com N.
 
 **Medição do host**
+- O custo do próprio coletor do host (`host_monitor.py`, leitura de `/proc` a cada 1 s) não foi medido. A medição estava prevista para depois da campanha (D9) e não foi feita. A CPU medida inclui o coletor nos dois backends, mas o custo dele pode diferir entre eles. As diferenças de CPU do host entre backends são pequenas (até 0,06 p.p. na janela de carga; 0,24 a 0,40 p.p. no delta em relação ao baseline da rodada; seção 7.4) e devem ser lidas com cautela.
 - A janela do host não está alinhada ao segundo com a carga: o alinhamento de cerca de 1 s não foi demonstrado.
 - A janela começa no evento `janela_carga_inicio`, registrado antes da liberação da barreira. A liberação levou de 52 a 140 ms.
 
