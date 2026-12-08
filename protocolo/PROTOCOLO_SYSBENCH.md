@@ -36,9 +36,10 @@ sem apagar este texto. A operação está em
   2 sessões × 15 = 30 rodadas por condição.
 - **D17:** no orquestrador, `--repeticoes` é o número de **blocos**. Sessão
   oficial = `--niveis 1 2 4 --repeticoes 15`. É uma correção do comando para
-  bater com o desenho, não uma mudança de desenho. O roteiro antigo
-  (`roteiro_operacional_pre_k8.md`, com `--repeticoes 30` = 90 rodadas por
-  sessão) estava errado e nunca foi executado.
+  bater com o desenho, não uma mudança de desenho. Um roteiro anterior, com
+  `--repeticoes 30` (90 rodadas por sessão), estava errado e nunca foi
+  executado; ele foi substituído pelo guia de execução e só existe no
+  histórico do Git (tag `protocolo-sysbench-congelado`).
 - **D19 — sementes:** semente mestra S = 20261206, confirmada pela equipe.
   Sorteio = `random.Random(S).choice(("ABBA","BAAB"))` em
   `scripts/sortear_sessoes.py`, rodado uma única vez; o

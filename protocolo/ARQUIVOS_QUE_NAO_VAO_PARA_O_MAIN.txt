@@ -1,4 +1,0 @@
-Arquivos de processo a manter no branch redis e remover antes do merge final com main:
-
-protocolo/CONTEXTO_PARA_NUVEM.md
-protocolo/redis_contexto.md
