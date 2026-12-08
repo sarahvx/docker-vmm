@@ -1,0 +1,5 @@
+sessao_id,rodada,backend,N,get_s_redis_agregado,queda_ram_mib,ram_min_carga_mib
+redis-sessao-1,rodada_b01_p01_N32,L-DVMM,32,167980.0183,1810.847461,6234.046875
+redis-sessao-2,rodada_b01_p01_N32,L-QEMU,32,169720.1269,1621.40918,6257.515625
+redis-sessao-3,rodada_b01_p01_N32,L-QEMU,32,165947.8129,1501.50957,6278.628906
+redis-sessao-4,rodada_b01_p01_N4,L-DVMM,4,235491.4148,401.93125,7570.433594
