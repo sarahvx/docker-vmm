@@ -1,28 +1,45 @@
 #!/usr/bin/env python3
-"""Teste BASICO do Sysbench com Docker Desktop (Linux) - versao 0.5a.
+"""Orquestrador das rodadas Sysbench no Docker Desktop (Linux) - versao 0.6.
 
-Execute dentro de ~/docker-vmm/scripts:
-    python3 orchestrator.py
+A versao 0.6 e a versao oficial: foi usada na calibracao K=8, nos pilotos e
+nas 4 sessoes oficiais da campanha Sysbench (codigo congelado na tag
+pre-k8-codigo-congelado-3 = 77a385d; campanha no commit 1935767, tag
+campanha-sysbench-concluida). A campanha Redis reaproveita funcoes deste
+arquivo (conferencia do backend, saude do Docker, cronograma, SHA256SUMS e
+registro de sinais) sem altera-lo.
 
-v0.2: confere QUAL backend esta ligado (Docker VMM ou QEMU) e PARA se nao for
-      o declarado pela opção --backend. Se algum container falhar, sai com codigo 1.
-v0.3: INICIO SINCRONIZADO. Os N containers sao criados e ficam esperando numa
-      "porta trancada"; quando todos chegaram, a porta abre para todos ao mesmo
-      tempo. Cada container anota a hora em que comecou (T_START), e o programa
-      mostra a diferenca entre o primeiro e o ultimo inicio.
+Uso (a partir da raiz do repositorio):
+    python3 -B scripts/orchestrator.py --backend L-DVMM --categoria piloto ...
+Sessoes oficiais sao lancadas por scripts/lancar_sessao.sh (ver REPRODUCAO.md).
 
-Como funciona a porta (barreira):
+Historico de versoes (as anteriores a 0.6 foram so testes da automacao; os
+resultados delas nao entram no estudo):
+  v0.1 (25/11/2026, 2555fe2): roda N containers Sysbench, com repeticoes, e
+        salva os logs; sem inicio sincronizado e sem monitorar o host.
+  v0.2 (25/11/2026, e701884): confere QUAL backend esta ligado (Docker VMM ou
+        QEMU) e PARA se nao for o declarado. Se algum container falhar, sai
+        com codigo 1.
+  v0.3 (27/11/2026, 69ed05c): INICIO SINCRONIZADO com barreira (flock). Cada
+        container anota a hora em que comecou (T_START), e o programa mostra a
+        diferenca entre o primeiro e o ultimo inicio (skew).
+  v0.4 (28/11/2026, b28d153): verifica os relatorios 11..70, salva o throughput
+        agregado, registra interrupcao por Ctrl+C e limpa os recursos da rodada.
+  v0.5a (28/11/2026, f29d950): registra CPU, RAM e swap do hospedeiro numa serie
+        separada (host_monitor.py).
+  v0.6 (04-06/12/2026, abef8d6..77a385d): baseline de sessao e de rodada com
+        suficiencia amostral e gate calibrado por backend (config/limiares_*);
+        modo --somente-baseline para o K=8; saude do Docker e diagnostico de
+        falha; eventos da barreira; preflight registrado; cronograma de blocos
+        aleatorizados com semente; SHA256SUMS ao encerrar a sessao; identidade
+        do codigo (SHA-256 de host_monitor.py e baseline.py); sinal_recebido;
+        --backend obrigatorio; N em {1, 2, 4, ..., 128}.
+
+Como funciona a barreira (desde a v0.3):
   - Um container "guarda" tranca o arquivo /sync/lock (flock -x) e fica parado.
   - Cada container de teste avisa "cheguei" (cria /sync/ready/<id>) e tenta
     pegar o mesmo arquivo (flock -s): como esta trancado, ele espera sem gastar CPU.
   - Quando todos chegaram, o programa mata o guarda (docker kill). A trava some
     e o sistema acorda todos os containers juntos.
-
-v0.4: verifica os relatorios 11..70 e salva throughput agregado diagnostico.
-      Registra interrupcao por Ctrl+C e limpa os recursos da rodada.
-
-v0.5a: registra CPU, RAM e swap do hospedeiro em uma serie separada.
-Seus resultados servem apenas para validar a automacao, NAO para o artigo.
 """
 
 import argparse
@@ -95,7 +112,7 @@ AQUECIMENTO = 10           # Descarta os relatorios [1s] a [10s]
 FIM_JANELA = 70           # Ultimo relatorio analisado (60 intervalos)
 # ======================================================
 
-# Configuracao de referencia validada nos 4 ambientes (nao mude sem avisar o grupo).
+# Configuracao de referencia da VM nos dois backends (nao mude sem avisar o grupo).
 VCPUS_ESPERADAS = 4
 MEMORIA_QEMU_MIB = 4084    # valor do "-m" do processo QEMU
 BACKENDS_VALIDOS = ("L-DVMM", "L-QEMU")
