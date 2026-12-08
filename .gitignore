@@ -2,9 +2,11 @@
 logs/
 evidencias/
 dados/
+# config/limiares_*.json e as propostas aprovadas são rastreados (commit
+# 1935767); o .gitignore não vale para arquivos rastreados. Esta regra só
+# esconde propostas não rastreadas, como a da tentativa 1 reprovada do L-DVMM,
+# que fica no pacote de dados do Sysbench (config_calibracao.tar.gz).
 /config/propostas/
-/config/limiares_L-DVMM.json
-/config/limiares_L-QEMU.json
 
 # Arquivos temporários do Python
 __pycache__/
