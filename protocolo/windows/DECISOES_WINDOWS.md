@@ -1,0 +1,83 @@
+# Decisões do protocolo Windows
+
+Registro das decisões do estudo no Windows (W-DVMM × W-WSL2). As decisões do
+protocolo Windows são tomadas **somente pela autora**. Os dados e o código das
+campanhas Linux (L-DVMM × L-QEMU) continuam creditados ao trabalho original
+feito em grupo; nada aqui altera aqueles documentos.
+
+As propostas estão descritas em
+[DESENHO_PORTABILIDADE_WINDOWS.md](DESENHO_PORTABILIDADE_WINDOWS.md), seção 6.
+Registro feito em 23/12/2026, **antes** de qualquer código da Etapa B, piloto,
+calibração ou dado oficial. Este arquivo ainda **não** é o protocolo congelado:
+o protocolo Windows será escrito, congelado e etiquetado (tag) antes dos dados
+oficiais, e qualquer mudança depois disso entrará como emenda declarada.
+
+## Estados
+
+| Estado | Significado |
+|---|---|
+| **APROVADA** | Proposta do desenho aprovada pela autora. |
+| **AGUARDA CONFIRMAÇÃO** | Direção escolhida pela autora; falta confirmar um detalhe antes de valer. |
+| **[PENDENTE]** | Depende de uma informação ainda não conferida. |
+| **EM ABERTO** | Continua como [PROPOSTA] do desenho; não foi decidida. |
+
+## 1. Ambiente informado pela autora
+
+[VERIFICADO pela usuária] em 23/12/2026; será reconferido, só por leitura, no
+checkpoint CP0 ([CHECKPOINT_CP0_AMBIENTE.md](CHECKPOINT_CP0_AMBIENTE.md)).
+
+| Item | Valor |
+|---|---|
+| Sistema | Windows 11 Home Single Language, build 26300 |
+| Canal Insider | [PENDENTE] Não se sabe se a build 26300 é de um canal Insider. |
+| Docker Desktop | 4.99.0, instalado só para o usuário (registro em HKCU) |
+| Docker Engine (motor) | 29.9.3 |
+| WSL | Distribuição `Ubuntu` parada; `docker-desktop` em WSL 2 |
+| Tempo de máquina | Janela noturna de 00h a 08h (~8 h) por noite |
+| Presença da autora | Só às ~23h50 (reboot, login, lançamento) e para trocar o backend; usa o notebook durante o dia, entre as sessões |
+
+## 2. Decisões
+
+| ID | Decisão | Estado | Observação |
+|---|---|---|---|
+| W1 | Atualizar o Docker Desktop para a versão estável mais recente que seja ≥ 4.101.0 (Docker VMM "generally available"), fixar essa versão para toda a campanha e desligar a atualização automática ("Automatically check for updates" e "Always download updates"). | **AGUARDA CONFIRMAÇÃO** | A versão exata e o novo motor serão registrados depois da atualização; até lá vale o registro de CP0 (4.99.0, motor 29.9.3). |
+| W2 | VM com 4 vCPU, 4 GiB e 1 GiB de swap nos dois backends: Settings > Resources (W-DVMM) e `.wslconfig` com `[wsl2] processors=4, memory=4GB, swap=1GB` (W-WSL2), conferidos de dentro da VM em toda sessão. | **APROVADA** | Guardar uma cópia do `.wslconfig` original antes de mudar. |
+| W3 | Devolução de memória ao Windows: opção (i) — manter o padrão dos dois backends (Docker VMM devolve memória ociosa; WSL 2 com `autoMemoryReclaim` no padrão) e tratá-lo como parte do backend, registrando a configuração. | **APROVADA** | A análise de RAM leva a ressalva do desenho (seção 3.4 e risco 2). |
+| W4 | No gate, a métrica de swap passa a ser a variação do uso do arquivo de paginação (KiB); `Pages Input/Output` só entram se a definição oficial for confirmada. As colunas `pswp*` não são preenchidas com zero. | **APROVADA** | |
+| W5 | Gate por backend Windows: K = 8 baselines de 60 s, regra v1 (máx × 1,25 + folga; mín × 0,90; 0 reprovações no leave-one-out), reboot limpo antes de cada baseline, mesma identidade de código; arquivos em `config/windows/limiares_W-DVMM.json` e `config/windows/limiares_W-WSL2.json`. | **APROVADA** | A aprovação de cada calibração é da autora. |
+| W6 | Validação retrospectiva do gate com um baseline "sujo" gravado de propósito (ex.: navegador aberto), que o gate deve reprovar. | **APROVADA** | |
+| W7 | Níveis de N do Sysbench e do Redis, escolhidos a partir de pilotos de capacidade no Windows. | EM ABERTO | Ponto de partida a testar: Sysbench 1, 4, 16, 64; Redis 1, 4, 16, 32. |
+| W8 | Sessões e ordem (ABBA/BAAB, 15 blocos, 30 rodadas válidas por backend × N). | EM ABERTO | O calendário noturno do desenho (seção 9) propõe uma única sequência de noites para os dois benchmarks; isso faz parte desta decisão. |
+| W9 | Coletor com psutil 7.2.2 fixado por hash (wheel `psutil-7.2.2-cp37-abi3-win_amd64.whl`, SHA-256 `eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988`), lendo tempos brutos; conferência cruzada com ctypes (`GetSystemTimes`, `GetPerformanceInfo`) nos checkpoints. | **APROVADA** | |
+| W10 | Novas sementes mestras, uma por benchmark, escolhidas e comitadas antes do sorteio; sessão k: S+k; continuações: S+10+k; blocos extras: S+20+k. | **APROVADA** (método) | [PENDENTE] Os valores das sementes ainda não foram escolhidos; os do desenho eram só ilustrativos. |
+| W11 | Critérios de validade iguais aos do Linux, mais: backend conferido no início e no fim da sessão; mesma versão do Docker Desktop no início e no fim; `Ubuntu` parada; nenhum reinício do Windows durante a sessão. | **APROVADA** | |
+| W12 | Defender, Windows Update e indexação: nada é desligado; **sem exclusão do Defender** (nem na pasta de dados); atualizações pausadas pela interface durante a campanha; varredura completa antes; dados fora de pastas indexadas. | **APROVADA** | |
+| W13 | Reboot do Windows antes de cada sessão oficial e de cada K=8, seguido de checklist, espera de 300 s e pré-voo oficial. | **APROVADA** | Com a autora presente só às 23h50, a 2ª sessão da noite não tem reboot sem login automático: ver desenho, seção 9.3 ([PENDENTE]). |
+| W14 | Parada segura com um único Ctrl+C (ou `CTRL_BREAK_EVENT` do lançador), nunca fechando a janela; teste real no checkpoint CP8. | **APROVADA** | |
+| W15 | Imagens: usar os **mesmos tar das campanhas Linux** (`docker load`), com os IDs conferidos por manifesto nos dois backends; não reconstruir. | **APROVADA** | Disponibilidade dos tar: ver seção 3. |
+| W16 | Versão do Python no Windows. | **[PENDENTE]** | Ver seção 4. |
+| W17 | Mesmo plano de análise do Linux (média, DP, mediana, IC 95% bootstrap com semente fixa, diferença com IC, Welch secundário, Holm por métrica, sessão como bloco); diferença = W-DVMM − W-WSL2, relativa a W-WSL2; RAM e swap do host só descritivas; nenhuma tabela ou figura Windows × Linux. | **APROVADA** | |
+| W18 | Registrar o `KernelVersion` de cada backend e discutir a diferença de kernel como ameaça à validade. | EM ABERTO | |
+| W19 | Notebook **na tomada**, **plano de energia fixo e registrado** (o mesmo na calibração, nos pilotos e nas sessões) e **tampa aberta** durante toda coleta. | **APROVADA** | Registro no CP0 e em todo pré-voo. Decisão nova, sem número anterior no desenho. |
+
+## 3. W15 — onde estão os tar das campanhas Linux
+
+Conferido no repositório (sem acesso aos pacotes de dados, que ficam fora do
+Git):
+
+| Imagem | ID usado no Linux | Tar | Estado |
+|---|---|---|---|
+| `redis:8.2.11-bookworm` | `sha256:bb302517211721bf85ae3152b663c848a7cb36e79b02d69239ce20b5ddce95be` | `imagens_redis.tar` + `manifesto_imagens_redis.json`, dentro de `campanha_redis_imagens.tar.gz` do pacote `arquivo_campanha_redis_20261208/` (`REPRODUCAO.md`, seções 4 e 11) | Registrado. [PENDENTE] Confirmar que o pacote está acessível no Windows e que o `SHA256SUMS` dele confere. |
+| `docker-vmm-memtier:2.5.1` | `sha256:9478d004829e33c682272b82c8380b6098447b842de7f05dfaf7cbc728ade865` | No mesmo tar do Redis | Idem. |
+| `dockervmm-benchmark:1.0` (Sysbench) | `sha256:398307c0d1278fa1f03cc20413190a10cc5039f6d9a50f0ab0883b8255b285f5` | **Nenhum tar registrado.** O pacote do Sysbench guarda só os manifestos da imagem (IDs e camadas). | **[PENDENTE]** Possível origem: a imagem ainda presente no Docker Desktop do Linux (mesmo notebook, dual boot); se o ID bater, fazer `docker save` lá e registrar o SHA-256 do tar. Se a imagem não existir mais, a autora decide entre reconstruir (outro ID) e registrar como desvio. |
+
+## 4. W16 — versão do Python
+
+- No Linux, os relatórios registram **Python 3.14.4** (`REPRODUCAO.md`, seção 2;
+  também nas calibrações em `config/limiares_*.json`).
+- No Windows a versão instalada ainda não foi conferida: o CP0 lê `py -0p` e
+  `python --version`. [PENDENTE]
+- Ponto a decidir depois do CP0: usar a mesma série 3.14 no Windows (com
+  `PYTHONUTF8=1`), registrando a versão exata. As versões dos dois sistemas não
+  precisam ser iguais, porque não há comparação Windows × Linux, mas usar a
+  mesma série reduz diferenças de comportamento do código reaproveitado.

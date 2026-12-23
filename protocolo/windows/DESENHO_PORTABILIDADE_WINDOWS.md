@@ -20,13 +20,17 @@ decisões que precisam de aprovação antes de qualquer código novo ou coleta.
 - **Escopo:** duas condições no Windows, **W-DVMM** (Docker Desktop com o Docker
   VMM) e **W-WSL2** (Docker Desktop com o WSL 2). A comparação é sempre
   W-DVMM × W-WSL2. **Não haverá comparação nem ranking Windows × Linux.**
+- **Autoria das decisões:** as decisões do protocolo Windows são tomadas
+  somente pela autora; o estado de cada uma está em
+  [DECISOES_WINDOWS.md](DECISOES_WINDOWS.md). Os dados e o código das campanhas
+  Linux continuam creditados ao trabalho original feito em grupo.
 
 ## 0. Como ler este documento
 
 | Rótulo | Significado |
 |---|---|
 | **[VERIFICADO]** | Confirmado no código deste repositório (arquivo e função citados) ou na documentação oficial (URL citada). |
-| **[RELATADO]** | Informação do histórico do projeto, contada pela equipe e ainda não conferida na máquina. |
+| **[RELATADO]** | Informação do histórico do projeto, ainda não conferida na máquina. |
 | **[HIPÓTESE]** | Plausível, mas sem prova. Precisa de um checkpoint no notebook. |
 | **[PROPOSTA]** | Sugestão deste desenho. Só vale depois de aprovada. |
 | **[PENDENTE]** | Não foi possível confirmar (documentação inacessível ou silenciosa). |
@@ -233,7 +237,7 @@ arquivos `psutil/_pswindows.py`, `psutil/arch/windows/cpu.c` e `mem.c`]:**
    para mostrar que o psutil entrega o mesmo número.
 3. `typeperf`/`Get-Counter` **não** entram no coletor (processo externo,
    parsing de texto, nomes localizados), só como conferência manual.
-4. Alternativa, se a equipe preferir zero dependências: ctypes puro com as
+4. Alternativa, se a autora preferir zero dependências: ctypes puro com as
    mesmas três APIs + PDH em inglês. Custo: ~150–250 linhas de estruturas C a
    validar à mão. É a decisão W9 da seção 6.
 
@@ -356,7 +360,7 @@ https://learn.microsoft.com/troubleshoot/windows-client/performance/how-to-deter
 | Ameaça | Tipo | Como registrar | Como evitar interferência sem mudança irreversível |
 |---|---|---|---|
 | **Windows Update** (download, instalação, reinício forçado) | [HIPÓTESE] pode reiniciar ou carregar a CPU/disco durante a sessão. [FATO] A 4.99.0 corrigiu "Windows updates stopping Docker Desktop abruptly, which could corrupt the engine databases" (https://docs.docker.com/desktop/release-notes/). | Lista de atualizações instaladas (`Get-HotFix`), horário ativo e estado de pausa; reinício pendente. [PENDENTE: fonte oficial dos comandos] | Instalar tudo **antes** da campanha, reiniciar, depois **pausar atualizações** pela interface (reversível) durante as sessões. Registrar a data de retomada. |
-| **Microsoft Defender** (proteção em tempo real, varredura agendada) | [HIPÓTESE] varreduras e análise de arquivos novos (imagens, logs, CSV) consomem CPU/disco. | `Get-MpComputerStatus` (proteção em tempo real ligada?, última varredura) e `Get-MpPreference` (agenda). [PENDENTE: páginas oficiais não lidas] | **Não desligar a proteção.** Fazer uma varredura completa antes da campanha; conferir que nenhuma varredura agendada cai na sessão; registrar o estado. Exclusões de pasta só com decisão da equipe (W12). |
+| **Microsoft Defender** (proteção em tempo real, varredura agendada) | [HIPÓTESE] varreduras e análise de arquivos novos (imagens, logs, CSV) consomem CPU/disco. | `Get-MpComputerStatus` (proteção em tempo real ligada?, última varredura) e `Get-MpPreference` (agenda). [PENDENTE: páginas oficiais não lidas] | **Não desligar a proteção.** Fazer uma varredura completa antes da campanha; conferir que nenhuma varredura agendada cai na sessão; registrar o estado. Sem exclusões de pasta (W12, decidido pela autora). |
 | **Indexação (Windows Search)** | [HIPÓTESE] indexar a pasta de dados durante a sessão gera E/S e CPU. | Estado do serviço de busca (`Get-Service WSearch`) [PENDENTE: nome do serviço não conferido na documentação]. | Gravar os dados numa pasta fora das bibliotecas indexadas; não parar o serviço. |
 | **Suspensão/hibernação e tampa** | [FATO] `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` mantém o sistema acordado enquanto vale; sem `ES_CONTINUOUS` só reinicia o temporizador; atividades como "disk or CPU activity" **não** são detectadas automaticamente (https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate). [PENDENTE] A página não diz que impede a suspensão por fechamento da tampa. | Plano de energia ativo, ação da tampa e solicitações ativas (`powercfg /getactivescheme`, `powercfg /requests`) [PENDENTE: página do `powercfg` não lida]. | Lançador chama `SetThreadExecutionState` durante a sessão (efeito termina com o processo [HIPÓTESE]); **tampa aberta** e carregador ligado, como no Linux. Conferir em CP9 que a solicitação aparece em `powercfg /requests`. |
 | **Plano de energia / modo de energia** | [HIPÓTESE] mudar entre "equilibrado" e "desempenho" altera frequência e turbo, como o perfil `balanced` no Linux. | Plano ativo (`powercfg /getactivescheme`), modo de energia, alimentação AC (`GetSystemPowerStatus` [PENDENTE]). | Usar o **mesmo** plano em calibração e sessões; não editar valores avançados. |
@@ -374,7 +378,10 @@ https://learn.microsoft.com/troubleshoot/windows-client/performance/how-to-deter
 
 ## 6. Protocolo Windows: decisões que precisam de aprovação
 
-Nenhuma decisão abaixo está tomada. Todas são **[PROPOSTA]**. O protocolo
+Na redação original desta seção (15/12/2026) nenhuma decisão estava tomada:
+todas eram **[PROPOSTA]**. O estado atual de cada uma, decidido pela autora,
+está em [DECISOES_WINDOWS.md](DECISOES_WINDOWS.md); a tabela abaixo fica como
+registro das propostas. O protocolo
 Windows será escrito em `protocolo/windows/`, **congelado e etiquetado
 (tag) antes de qualquer dado oficial**, como foi feito no Linux; mudanças
 depois disso entram como emenda declarada, sem apagar o texto.
@@ -461,23 +468,12 @@ de PowerShell abaixo existem hoje; os `python -m scripts.windows.…` só
 existirão depois da Etapa B. **Saída esperada** marcada [HIPÓTESE] é o que se
 espera ver, não algo já confirmado.
 
-**CP0 — Inventário e integridade do código (20 min)**
+**CP0 — Leitura do ambiente, sem benchmark (20–30 min)**
 
-```powershell
-Get-ComputerInfo -Property OsName,OsVersion,OsBuildNumber,CsProcessors
-py -3.14 --version
-git config --get core.autocrlf
-git -c core.autocrlf=false clone https://github.com/sarahvx/docker-vmm.git dvmm-win
-cd dvmm-win; git checkout windows
-Get-FileHash scripts\host_monitor.py, scripts\baseline.py -Algorithm SHA256
-docker version; docker desktop version; docker desktop status; docker context ls
-wsl --version; wsl -l -v
-Copy-Item "$env:APPDATA\Docker\settings-store.json" ..\evidencias\settings-store_CP0.json
-```
-
-Esperado: hashes `09b9968d…bd03` (host_monitor) e `35563d56…c837` (baseline);
-Python 3.14.x; versão do Docker Desktop anotada; `docker-desktop` e `Ubuntu`
-listadas [RELATADO]. **Aceite:** os dois SHA-256 iguais aos congelados.
+Detalhado em [CHECKPOINT_CP0_AMBIENTE.md](CHECKPOINT_CP0_AMBIENTE.md):
+comandos PowerShell exatos (somente leitura), saída esperada e critério de
+aceite. Substitui a versão resumida que estava aqui; a clonagem do repositório
+com `core.autocrlf=false` passa a ser preparação, fora do CP0.
 
 **CP1 — Importação e testes no Windows (15 min)**
 
@@ -640,12 +636,15 @@ CP9 passar. O que pode impedir:
    sem desligar proteções. Por isso o gate recalibrado por backend e o
    baseline "sujo" (W6) são essenciais.
 5. **Instrumentação nova não validada.** Coletor, conferência do backend e
-   parada segura são código novo, numa plataforma onde a equipe tem menos
-   experiência; sem os checkpoints CP2–CP3 e CP7–CP9, um erro de medida pode
+   parada segura são código novo, numa plataforma com menos experiência
+   acumulada no projeto; sem os checkpoints CP2–CP3 e CP7–CP9, um erro de medida pode
    passar despercebido. Soma-se o risco de CRLF quebrar as identidades de
    código.
 
-### 8.2 Perguntas para a equipe
+### 8.2 Perguntas para a autora
+
+Respostas registradas em [DECISOES_WINDOWS.md](DECISOES_WINDOWS.md) em
+23/12/2026; as perguntas ficam aqui como registro de origem.
 
 1. Qual versão do Docker Desktop será fixada (W1)? Manter a 4.99.0 [RELATADO],
    com Docker VMM ainda Beta, ou subir para ≥ 4.101.0?
@@ -683,7 +682,144 @@ CP9 passar. O que pode impedir:
   (não acessíveis nesta etapa).
 - Resolução efetiva do relógio monotônico no notebook.
 
+## 9. Ambiente informado e calendário [PROPOSTA]
+
+### 9.1 Ambiente [VERIFICADO pela usuária]
+
+Windows 11 Home Single Language, build 26300 (se é build Insider:
+[PENDENTE]); Docker Desktop 4.99.0 instalado só para o usuário (HKCU), motor
+29.9.3; WSL com `Ubuntu` parada e `docker-desktop` em WSL 2. Detalhes e
+decisões em [DECISOES_WINDOWS.md](DECISOES_WINDOWS.md); conferência por
+leitura no CP0.
+
+Consequências para o desenho:
+
+- **Windows Home e instalação por usuário:** o Docker VMM é suportado nos dois
+  casos ("it's available on Windows Home and in per-user installations"), mas
+  numa instalação por usuário "an administrator needs to enable Windows
+  Hypervisor Platform if it isn't on already" e depois reiniciar o Windows
+  [VERIFICADO: https://docs.docker.com/desktop/features/vmm/]. O CP0 (bloco
+  10) lê o estado desse recurso.
+- **Build 26300:** se for uma build do programa Insider, o sistema pode receber
+  builds novas com mais frequência do que o canal comum [HIPÓTESE]. Isso
+  reforça W12 (atualizações pausadas durante a campanha) e exige registrar a
+  build no início e no fim de cada sessão (W11).
+- **Atualização do Docker Desktop (W1):** a versão instalada (4.99.0) tem o
+  Docker VMM em Beta; depois da atualização, o motor também muda e precisa ser
+  registrado de novo.
+
+### 9.2 Calendário por noite
+
+Restrições da autora: coleta só de 00h a 08h (~8 h); presença só às ~23h50
+(reboot, login, lançamento) e para trocar o backend; uso normal do notebook
+durante o dia.
+
+**Duração de referência** (medida no Linux; no Windows é [HIPÓTESE] até os
+pilotos): sessão Sysbench de 2h12 a 2h15 e sessão Redis de 2h28 a 2h34
+(`resultados/sysbench/RELATORIO_SYSBENCH.md` e
+`resultados/redis/RELATORIO_REDIS.md`, tabelas de sessões), mais ~15 min de
+checklist, espera de 300 s, pré-voo e baseline de sessão para cada uma.
+
+**Uma noite = um backend = as duas sessões (Sysbench e Redis):**
+
+| Horário | O que acontece | Presença |
+|---|---|---|
+| ~23h50 | Conferir o backend (trocado durante o dia, se for noite de troca); reboot; login; esperar o Docker Desktop; lançar o script da noite. | Sim |
+| ~00h00–00h15 | Checklist automático, espera de 300 s, pré-voo oficial, baseline de sessão de 60 s e gate. | Não |
+| ~00h15–02h45 | 1ª sessão da noite. | Não |
+| ~02h45–03h00 | Transição: ver 9.3 (reboot sem presença é [PENDENTE]). Espera de 300 s, pré-voo e gate de novo. | Não |
+| ~03h00–05h35 | 2ª sessão da noite. | Não |
+| ~05h35–08h00 | Folga (~2h25) para um Windows mais lento ou uma continuação curta. | Não |
+
+Regras propostas:
+
+- O lançador **não inicia** a 2ª sessão se o término previsto (início + maior
+  duração observada nos pilotos + 15 min) passar de **07h30**; a sessão vira
+  continuação numa noite de reserva (semente S+10+k, W10).
+- Nenhuma sessão é interrompida às 08h00 por horário; se a autora precisar do
+  notebook, uma parada com um único Ctrl+C (W14) gera uma sessão interrompida,
+  tratada como no Linux (continuação).
+
+**Ordem das noites e dos benchmarks** (depende de W8, EM ABERTO):
+
+| Noite | Backend (sequência sorteada; exemplo ABBA, A = W-DVMM) | Ordem na noite |
+|---|---|---|
+| 1 | A (W-DVMM) | Sysbench → Redis |
+| 2 | B (W-WSL2) | Sysbench → Redis |
+| 3 | B (W-WSL2) | Redis → Sysbench |
+| 4 | A (W-DVMM) | Redis → Sysbench |
+| 5–6 | Reserva (continuações e blocos extras) | — |
+
+Assim cada backend tem uma noite com cada ordem, e o efeito "1ª × 2ª sessão da
+noite" fica equilibrado entre backends. Diferença em relação ao Linux: a
+sequência ABBA/BAAB passa a ser **uma só para os dois benchmarks** (as noites),
+em vez de um sorteio por benchmark. Trocas de backend: só antes das noites 2 e
+4 (feitas pela autora durante o dia ou às 23h50, sempre seguidas do reboot).
+
+**Preparação antes das noites oficiais:**
+
+| Etapa | Quando | Presença |
+|---|---|---|
+| CP0 (leitura do ambiente) | Dia, ~30 min | Sim |
+| Etapa B + CP1–CP8 | Dias, 15–30 min cada | Sim |
+| CP9 (sem teclado) como "noite de ensaio" | 1 noite | Só às 23h50 |
+| Pilotos de capacidade (W7) | 2 noites (uma por backend, Sysbench e Redis) | Só às 23h50 |
+| Escolha dos níveis, protocolo Windows escrito, congelado e etiquetado | Dia | Sim |
+| K = 8 por backend (W5) | Bloco diurno (9.4) | Sim |
+| Aprovação das calibrações pela autora | Dia | Sim |
+| Noites oficiais 1–4 (+ reserva) | 4 a 6 noites | Só às 23h50 |
+
+### 9.3 Login automático depois do reboot — [PENDENTE]
+
+Necessário para: reboot entre as duas sessões da noite (W13) e K=8 sem
+presença. O Docker Desktop roda na sessão do usuário, então, sem login, não há
+motor [HIPÓTESE].
+
+O que a documentação diz [VERIFICADO]:
+
+- O login automático do Windows (`AutoAdminLogon`) grava a senha no registro;
+  na configuração manual "the password is stored in the registry in plain
+  text", e a Microsoft o descreve como "a security risk", recomendado só para
+  computador fisicamente seguro
+  (https://learn.microsoft.com/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon).
+- A ferramenta Sysinternals **Autologon** guarda a senha cifrada como "LSA
+  secret", mas "a user with administrative rights can easily retrieve and
+  decrypt it"; desativa-se com **Disable** ou segurando Shift no boot
+  (https://learn.microsoft.com/sysinternals/downloads/autologon).
+
+O que falta saber [PENDENTE]:
+
+- Se funciona nesta conta (conta Microsoft × local, PIN/Windows Hello, opção
+  "permitir só Windows Hello"), no Windows 11 Home build 26300.
+- Se a autora aceita o risco (senha recuperável por administrador; acesso
+  físico ao notebook sem senha durante a campanha).
+- Como agendar o reboot entre as sessões sem deixar a máquina num estado
+  inesperado (tarefa agendada + lançamento automático no login).
+
+Alternativa sem login automático [PROPOSTA]: **um reboot por noite**, antes da
+1ª sessão; entre as sessões, sem reboot, repetir checklist, espera de 300 s,
+pré-voo e gate de baseline. Isso **diverge de W13** (aprovada) para a 2ª
+sessão de cada noite; se for adotada, a autora registra a divergência como
+decisão antes do congelamento, e a análise passa a ter "posição na noite" como
+fator de checagem (sessão 1ª × 2ª), já equilibrado pela ordem da tabela de 9.2.
+Para o K=8, sem login automático a autora fica presente no bloco diurno.
+
+### 9.4 Bloco diurno dos baselines K = 8
+
+W5 e W13 exigem reboot limpo antes de **cada** baseline. Estimativa por
+baseline [HIPÓTESE]: reboot e login ~5 min, Docker Desktop pronto ~2 min,
+espera de 300 s, pré-voo ~1 min, baseline de 60 s → **~14 min**. Para 8
+baselines: **~1h50 por backend**, com a autora presente para os 8 logins (a
+menos que o login automático de 9.3 seja aceito).
+
+Proposta: um bloco diurno por backend (por exemplo, duas manhãs, ou uma manhã
+e uma tarde do mesmo dia com a troca de backend no meio, seguida de reboot),
+com o notebook **sem uso** durante o bloco. O K=8 só começa depois do código
+congelado e antes da 1ª noite oficial; o baseline "sujo" de W6 é gravado no
+mesmo bloco, ao final, e não entra na calibração.
+
 ---
+
 
 ## Apêndice A — Fontes consultadas (15/12/2026)
 
@@ -710,3 +846,5 @@ CP9 passar. O que pode impedir:
 | https://docs.python.org/3/library/select.html, `subprocess.html`, `time.html`, `os.html`, `signal.html` | `python/cpython`: `Doc/library/*.rst` (ramo `main`) |
 | https://psutil.readthedocs.io/en/latest/ | `psutil-7.2.2.tar.gz` do PyPI: `docs/index.rst`, `psutil/_pswindows.py`, `psutil/arch/windows/cpu.c`, `mem.c` |
 | https://pypi.org/project/psutil/7.2.2/ | PyPI (lido diretamente) e `pip download --platform win_amd64` |
+| https://learn.microsoft.com/troubleshoot/windows-server/user-profiles-and-logon/turn-on-automatic-logon (lida em 23/12/2026) | `MicrosoftDocs/SupportArticles-docs`: `support/windows-server/user-profiles-and-logon/turn-on-automatic-logon.md` |
+| https://learn.microsoft.com/sysinternals/downloads/autologon (lida em 23/12/2026) | `MicrosoftDocs/sysinternals`: `sysinternals/downloads/autologon.md` |
