@@ -411,6 +411,12 @@ depois disso entram como emenda declarada, sem apagar o texto.
 
 ## 7. Plano de implementação da Etapa B
 
+> **Ordem atualizada em 29/12/2026:** a autora pôs primeiro o kit mínimo de
+> pilotos do Sysbench. A ordem e a numeração de checkpoints em vigor estão em
+> [ETAPA_B_PILOTOS.md](ETAPA_B_PILOTOS.md) (CP1 = troca de backend, CP2 = smoke
+> test). A lista abaixo continua como plano dos módulos restantes; os CP1–CP10
+> da seção 7.3 passam a ser numerados de novo quando forem detalhados.
+
 ### 7.1 Ordem dos módulos (todos novos) [PROPOSTA]
 
 1. `requirements-windows.txt` (psutil 7.2.2 com `--hash`) e

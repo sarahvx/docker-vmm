@@ -17,7 +17,7 @@ oficiais, e qualquer mudança depois disso entrará como emenda declarada.
 | Estado | Significado |
 |---|---|
 | **APROVADA** | Proposta do desenho aprovada pela autora. |
-| **AGUARDA CONFIRMAÇÃO** | Direção escolhida pela autora; falta confirmar um detalhe antes de valer. |
+| **AGUARDA CONFIRMAÇÃO** | Direção escolhida pela autora; falta confirmar um detalhe antes de valer (nenhuma decisão está neste estado desde 29/12/2026). |
 | **[PENDENTE]** | Depende de uma informação ainda não conferida. |
 | **EM ABERTO** | Continua como [PROPOSTA] do desenho; não foi decidida. |
 
@@ -30,8 +30,8 @@ checkpoint CP0 ([CHECKPOINT_CP0_AMBIENTE.md](CHECKPOINT_CP0_AMBIENTE.md)).
 |---|---|
 | Sistema | Windows 11 Home Single Language, build 26300 |
 | Canal Insider | [PENDENTE] Não se sabe se a build 26300 é de um canal Insider. |
-| Docker Desktop | 4.99.0, instalado só para o usuário (registro em HKCU) |
-| Docker Engine (motor) | 29.9.3 |
+| Docker Desktop | 4.99.0, instalado só para o usuário (registro em HKCU); atualizado em 29/12/2026 para a estável mais recente ≥ 4.101.0 (W1), versão a registrar no CP1 |
+| Docker Engine (motor) | 29.9.3 (antes da atualização de 29/12/2026) |
 | WSL | Distribuição `Ubuntu` parada; `docker-desktop` em WSL 2 |
 | Tempo de máquina | Janela noturna de 00h a 08h (~8 h) por noite |
 | Presença da autora | Só às ~23h50 (reboot, login, lançamento) e para trocar o backend; usa o notebook durante o dia, entre as sessões |
@@ -40,7 +40,7 @@ checkpoint CP0 ([CHECKPOINT_CP0_AMBIENTE.md](CHECKPOINT_CP0_AMBIENTE.md)).
 
 | ID | Decisão | Estado | Observação |
 |---|---|---|---|
-| W1 | Atualizar o Docker Desktop para a versão estável mais recente que seja ≥ 4.101.0 (Docker VMM "generally available"), fixar essa versão para toda a campanha e desligar a atualização automática ("Automatically check for updates" e "Always download updates"). | **AGUARDA CONFIRMAÇÃO** | A versão exata e o novo motor serão registrados depois da atualização; até lá vale o registro de CP0 (4.99.0, motor 29.9.3). |
+| W1 | Atualizar o Docker Desktop para a versão estável mais recente que seja ≥ 4.101.0 (Docker VMM "generally available"), fixar essa versão para toda a campanha e desligar a atualização automática ("Automatically check for updates" e "Always download updates"). | **APROVADA** (confirmada pela autora em 29/12/2026) | Atualização feita em 29/12/2026. [PENDENTE] Versão exata e motor novo: registrar no CP1 (passo P1); o registro 4.99.0 / motor 29.9.3 vale só para antes da atualização. |
 | W2 | VM com 4 vCPU, 4 GiB e 1 GiB de swap nos dois backends: Settings > Resources (W-DVMM) e `.wslconfig` com `[wsl2] processors=4, memory=4GB, swap=1GB` (W-WSL2), conferidos de dentro da VM em toda sessão. | **APROVADA** | Guardar uma cópia do `.wslconfig` original antes de mudar. |
 | W3 | Devolução de memória ao Windows: opção (i) — manter o padrão dos dois backends (Docker VMM devolve memória ociosa; WSL 2 com `autoMemoryReclaim` no padrão) e tratá-lo como parte do backend, registrando a configuração. | **APROVADA** | A análise de RAM leva a ressalva do desenho (seção 3.4 e risco 2). |
 | W4 | No gate, a métrica de swap passa a ser a variação do uso do arquivo de paginação (KiB); `Pages Input/Output` só entram se a definição oficial for confirmada. As colunas `pswp*` não são preenchidas com zero. | **APROVADA** | |
@@ -55,7 +55,7 @@ checkpoint CP0 ([CHECKPOINT_CP0_AMBIENTE.md](CHECKPOINT_CP0_AMBIENTE.md)).
 | W13 | Reboot do Windows antes de cada sessão oficial e de cada K=8, seguido de checklist, espera de 300 s e pré-voo oficial. | **APROVADA** | Com a autora presente só às 23h50, a 2ª sessão da noite não tem reboot sem login automático: ver desenho, seção 9.3 ([PENDENTE]). |
 | W14 | Parada segura com um único Ctrl+C (ou `CTRL_BREAK_EVENT` do lançador), nunca fechando a janela; teste real no checkpoint CP8. | **APROVADA** | |
 | W15 | Imagens: usar os **mesmos tar das campanhas Linux** (`docker load`), com os IDs conferidos por manifesto nos dois backends; não reconstruir. | **APROVADA** | Disponibilidade dos tar: ver seção 3. |
-| W16 | Versão do Python no Windows. | **[PENDENTE]** | Ver seção 4. |
+| W16 | Python **3.14.10** no Windows, com `PYTHONUTF8=1`. | **APROVADA** (29/12/2026) | Ver seção 4. |
 | W17 | Mesmo plano de análise do Linux (média, DP, mediana, IC 95% bootstrap com semente fixa, diferença com IC, Welch secundário, Holm por métrica, sessão como bloco); diferença = W-DVMM − W-WSL2, relativa a W-WSL2; RAM e swap do host só descritivas; nenhuma tabela ou figura Windows × Linux. | **APROVADA** | |
 | W18 | Registrar o `KernelVersion` de cada backend e discutir a diferença de kernel como ameaça à validade. | EM ABERTO | |
 | W19 | Notebook **na tomada**, **plano de energia fixo e registrado** (o mesmo na calibração, nos pilotos e nas sessões) e **tampa aberta** durante toda coleta. | **APROVADA** | Registro no CP0 e em todo pré-voo. Decisão nova, sem número anterior no desenho. |
@@ -75,9 +75,18 @@ Git):
 
 - No Linux, os relatórios registram **Python 3.14.4** (`REPRODUCAO.md`, seção 2;
   também nas calibrações em `config/limiares_*.json`).
-- No Windows a versão instalada ainda não foi conferida: o CP0 lê `py -0p` e
-  `python --version`. [PENDENTE]
-- Ponto a decidir depois do CP0: usar a mesma série 3.14 no Windows (com
-  `PYTHONUTF8=1`), registrando a versão exata. As versões dos dois sistemas não
-  precisam ser iguais, porque não há comparação Windows × Linux, mas usar a
-  mesma série reduz diferenças de comportamento do código reaproveitado.
+- No Windows a autora aceitou **Python 3.14.10** (29/12/2026): mesma série
+  3.14 do Linux, versão de correção diferente. As versões não precisam ser
+  iguais, porque não há comparação Windows × Linux; a mesma série reduz
+  diferenças de comportamento do código reaproveitado.
+- O ambiente `.venv` é criado com `py -3.14` e confere `Python 3.14.10` no CP1
+  (passo P4); `PYTHONUTF8=1` em todas as execuções.
+- A wheel do psutil fixada em W9 é `cp37-abi3`, que vale para o 3.14.
+
+## 5. Atualização de 29/12/2026
+
+- W1 confirmada pela autora; atualização do Docker Desktop feita no mesmo dia.
+- W16 decidida: Python 3.14.10.
+- A autora decidiu rodar **pilotos de capacidade** do Sysbench em 30/12/2026,
+  antes do resto da Etapa B. Pilotos não são oficiais e não exigem protocolo
+  congelado nem gate. Ordem e kit: [ETAPA_B_PILOTOS.md](ETAPA_B_PILOTOS.md).
