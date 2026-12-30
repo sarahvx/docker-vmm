@@ -20,7 +20,10 @@ para escolher como medir a CPU do host na campanha.
   (CP2, S1); commit desta branch com `scripts/windows/diagnostico_cpu_win.py`.
 - **Saída:** `%USERPROFILE%\evidencias_windows\CP2b_<data>_<hora>\` (transcrição
   e, dentro dela, uma pasta `DIAG_<rotulo>_<data>_<hora>` por medição, com
-  `amostras.jsonl`, `resumo.json` e `SHA256SUMS`). Nada vai para o repositório.
+  `amostras.jsonl`, `resumo.json`, `cpu_processos.json` e `SHA256SUMS`). Nada vai
+  para o repositório. A CPU externa das medições em repouso (`resumo.json`,
+  `cpu_processos.cpu_externa_cpus_logicas`) é a base do limite de interferência
+  (DECISOES_WINDOWS.md, 10.3).
 
 O que o diagnóstico lê, 1 vez por segundo, uma fonte logo depois da outra (o
 espalhamento entre elas fica em `espalhamento_tique_ms`):
@@ -77,7 +80,7 @@ O mesmo comando dos containers do estudo (`sysbench cpu --threads=1
 --cpu-max-prime=10000`), sem barreira, com 150 s para cobrir a medição:
 
 ```powershell
-docker run -d --rm --label cp2b=1 --network none --entrypoint sysbench dockervmm-benchmark:1.0 cpu --threads=1 --cpu-max-prime=10000 --time=150 --events=0 run
+docker run -d --rm --pull never --label cp2b=1 --network none --entrypoint sysbench dockervmm-benchmark:1.0 cpu --threads=1 --cpu-max-prime=10000 --time=150 --events=0 run
 Start-Sleep -Seconds 10
 .\.venv\Scripts\python -B -m scripts.windows.diagnostico_cpu_win --rotulo "${rot}_N1" --duracao-s 120 --destino $cp
 docker ps -q --filter label=cp2b=1 | ForEach-Object { docker wait $_ }
@@ -87,7 +90,7 @@ docker ps -aq --filter label=cp2b=1
 ### D1.3 Quatro containers Sysbench (2 min)
 
 ```powershell
-1..4 | ForEach-Object { docker run -d --rm --label cp2b=1 --network none --entrypoint sysbench dockervmm-benchmark:1.0 cpu --threads=1 --cpu-max-prime=10000 --time=150 --events=0 run }
+1..4 | ForEach-Object { docker run -d --rm --pull never --label cp2b=1 --network none --entrypoint sysbench dockervmm-benchmark:1.0 cpu --threads=1 --cpu-max-prime=10000 --time=150 --events=0 run }
 Start-Sleep -Seconds 10
 .\.venv\Scripts\python -B -m scripts.windows.diagnostico_cpu_win --rotulo "${rot}_N4" --duracao-s 120 --destino $cp
 docker ps -q --filter label=cp2b=1 | ForEach-Object { docker wait $_ }

@@ -46,7 +46,7 @@ checkpoint CP0 ([CHECKPOINT_CP0_AMBIENTE.md](CHECKPOINT_CP0_AMBIENTE.md)).
 | W4 | No gate, a métrica de swap passa a ser a variação do uso do arquivo de paginação (KiB); `Pages Input/Output` só entram se a definição oficial for confirmada. As colunas `pswp*` não são preenchidas com zero. | **APROVADA** | |
 | W5 | Gate por backend Windows: K = 8 baselines de 60 s, regra v1 (máx × 1,25 + folga; mín × 0,90; 0 reprovações no leave-one-out), reboot limpo antes de cada baseline, mesma identidade de código; arquivos em `config/windows/limiares_W-DVMM.json` e `config/windows/limiares_W-WSL2.json`. | **APROVADA** | A aprovação de cada calibração é da autora. |
 | W6 | Validação retrospectiva do gate com um baseline "sujo" gravado de propósito (ex.: navegador aberto), que o gate deve reprovar. | **APROVADA** | |
-| W7 | Níveis de N do Sysbench e do Redis, escolhidos a partir de pilotos de capacidade no Windows. | EM ABERTO | Ponto de partida a testar: Sysbench 1, 4, 16, 64; Redis 1, 4, 16, 32. |
+| W7 | Níveis de N do Sysbench e do Redis, escolhidos a partir de pilotos de capacidade no Windows. | **Redis: APROVADA** (N = 1, 4, 16, 32 pares; seção 10.4); Sysbench: EM ABERTO | Ponto de partida a testar: Sysbench 1, 4, 16, 64; Redis 1, 4, 16, 32. |
 | W8 | Sessões e ordem (ABBA/BAAB, 15 blocos, 30 rodadas válidas por backend × N). | EM ABERTO | O calendário noturno do desenho (seção 9) propõe uma única sequência de noites para os dois benchmarks; isso faz parte desta decisão. |
 | W9 | Coletor com psutil 7.2.2 fixado por hash (wheel `psutil-7.2.2-cp37-abi3-win_amd64.whl`, SHA-256 `eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988`), lendo tempos brutos; conferência cruzada com ctypes (`GetSystemTimes`, `GetPerformanceInfo`) nos checkpoints. | **APROVADA** | |
 | W10 | Novas sementes mestras, uma por benchmark, escolhidas e comitadas antes do sorteio; sessão k: S+k; continuações: S+10+k; blocos extras: S+20+k. | **APROVADA** (método) | [PENDENTE] Os valores das sementes ainda não foram escolhidos; os do desenho eram só ilustrativos. |
@@ -371,3 +371,83 @@ Pendências antes de congelar: conferir num piloto Windows recalculado que todos
 os pares passam nas conferências; e checar que a grade de 0,01 ms do `.txt` é
 fina o bastante para o N=1 (no Linux, a diferença do p99 em N=1 ficou abaixo da
 grade e não foi interpretada).
+
+## 10. CPU externa, critério de interferência e W7 do Redis
+
+### 10.1 Defeito no total de CPU por processo
+
+[VERIFICADO no código] O `processos_win` (commits 967905c a 26d6f38) somava o
+pid 0, "System Idle Process", cujo "tempo de CPU" é o tempo **ocioso** das CPUs
+lógicas. Por isso `cpus_logicas_total` dava sempre ~12 (o número de CPUs
+lógicas) e não servia para nada. Os valores **por processo** gravados nesses
+commits continuam válidos (exceto a linha do pid 0). Corrigido: o pid 0 fica
+fora do total e do ranking.
+
+### 10.2 CPU externa por rodada
+
+Gravada por rodada pelos dois kits (`cpu_processos.json` e `sessao_piloto.json`,
+`cpu_externa_cpus_logicas`), a partir das duas leituras de CPU por processo
+(início e fim da janela de carga): soma do tempo de CPU na janela de todos os
+processos, **menos**:
+
+- o pid 0 (ocioso);
+- o **backend**: `com.docker.*` (inclui `com.docker.sailor` e
+  `com.docker.backend`) e `vmmemWSL`;
+- o **kit** (o processo Python que roda o kit e os filhos diretos dele, como
+  os `docker.exe` que ele lança);
+- o **coletor** do host;
+
+dividida pela duração da janela, em CPUs lógicas. [PROPOSTA] Lista de nomes do
+backend a fechar pela autora: hoje `Docker Desktop.exe` (interface), `vmmem`,
+`wslservice.exe` e `wslhost.exe` contam como **externos**.
+
+Limites: um processo que começa e termina dentro da janela não aparece em
+nenhuma das duas leituras; o tempo por processo do Windows na partição raiz do
+Hyper-V pode ter a mesma distorção da seção 8.2 [HIPÓTESE, CP2b].
+
+### 10.3 Critério de interferência pela CPU externa — [PROPOSTA]
+
+Complementa a seção 7.1 (que fica com X = este limite e com a lista de
+processos de manutenção como informação):
+
+- **regra:** a rodada é **inválida por ambiente** se a CPU externa média na
+  janela de carga passar de **L** CPUs lógicas; leitura de processos com erro =
+  rodada **não validada**;
+- **um único L** para W-DVMM e W-WSL2, fixado **antes dos dados oficiais**,
+  **sem olhar a vazão** (nem eps, nem GET/s, nem p99);
+- **de onde vem L:** dos **repousos limpos** — medições do CP2b em repouso,
+  que a partir deste commit gravam a CPU externa (duas leituras de processos,
+  início e fim); "limpo" = na tomada, tela e suspensão em Nunca, sem uso do
+  notebook, sem atualização ou manutenção em andamento (seção 7.2);
+- **sugestão de cálculo:** L = máx(**0,5**; 2 × a maior CPU externa média entre
+  os repousos limpos dos dois backends), arredondado para cima em 0,05 CPU
+  lógica;
+- **valor provisório sugerido, até haver repousos limpos medidos:
+  L = 0,5 CPU lógica** (~4 % das 12 CPUs lógicas). Por quê: o repouso de um
+  Windows sem uso costuma ficar bem abaixo disso [HIPÓTESE, a confirmar no
+  CP2b]; o piso evita que um repouso excepcionalmente quieto produza um limite
+  que invalide rodadas por ruído normal (antivírus, serviços). Não usa nenhum
+  dado de vazão. Para referência (não para fixar L): nos pilotos Redis W-DVMM,
+  o `msedgewebview2.exe` sozinho gastou 1,896 / 1,692 / 0,089 / 2,811 CPUs
+  lógicas em N = 1 / 4 / 16 / 32;
+- até a autora aprovar, os kits **só gravam** a CPU externa; nenhuma rodada é
+  invalidada por ela.
+
+### 10.4 W7 do Redis — aprovada
+
+[RELATADO pela autora] **W7 do Redis aprovada: N = 1, 4, 16, 32 pares**, a
+partir dos pilotos de capacidade de 30/12/2026 nos dois backends
+([PILOTOS_REDIS_RESULTADOS.md](PILOTOS_REDIS_RESULTADOS.md)). A repetição do
+piloto W-DVMM como diagnóstico (seção 10.5) não muda essa decisão.
+
+### 10.5 Imagens e `--pull never`
+
+- Os IDs das imagens Redis no **W-WSL2** ficam confirmados pela lógica do kit
+  (commit 28ff3c4): sem `--aceitar-imagem-diferente`, imagem ausente ou com ID
+  diferente do Linux (`IDS_LINUX`) é pré-condição e o kit sai com código 2
+  antes de qualquer rodada; o piloto W-WSL2 saiu com 0. Logo:
+  `redis:8.2.11-bookworm` = `sha256:bb302517…95be` e memtier =
+  `sha256:9478d004…e865`, os mesmos do Linux e do W-DVMM (seção 8.5).
+- Todo `docker run` dos documentos Windows usa **`--pull never`**: se a imagem
+  não estiver no backend, o comando falha em vez de baixar do Docker Hub uma
+  imagem com a mesma tag e talvez outro ID.

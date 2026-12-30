@@ -118,12 +118,21 @@ class TestDiagnostico(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 unittest.mock.patch.object(dg.time, "monotonic_ns", r), \
                 unittest.mock.patch.object(dg.time, "sleep", r.dormir):
+            fotos = iter([
+                {"monotonic_ns": 0, "processos": [
+                    {"pid": 0, "nome": "System Idle Process", "criado": 0.0, "cpu_s": 0.0},
+                    {"pid": 7, "nome": "msedgewebview2.exe", "criado": 1.0, "cpu_s": 1.0}]},
+                {"monotonic_ns": 3 * 10**9, "processos": [
+                    {"pid": 0, "nome": "System Idle Process", "criado": 0.0, "cpu_s": 33.0},
+                    {"pid": 7, "nome": "msedgewebview2.exe", "criado": 1.0, "cpu_s": 1.6}]}])
             self.assertEqual(dg.principal(["--rotulo", "W-WSL2_repouso", "--duracao-s", "3",
-                                           "--destino", tmp], leitores=leitores), 0)
+                                           "--destino", tmp], leitores=leitores,
+                                          fotografar=lambda: next(fotos)), 0)
             pasta = next(Path(tmp).glob("DIAG_W-WSL2_repouso_*"))
             self.assertEqual(len((pasta / "amostras.jsonl").read_text().splitlines()), 4)
             resumo = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
             self.assertEqual(resumo["rotulo"], "W-WSL2_repouso")
+            self.assertEqual(resumo["cpu_processos"]["cpu_externa_cpus_logicas"], 0.2)
             self.assertIn("resumo.json", (pasta / "SHA256SUMS").read_text())
 
 

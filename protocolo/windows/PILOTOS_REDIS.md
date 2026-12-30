@@ -187,10 +187,10 @@ terminar, na mesma janela, gravadas na pasta da transcrição:
 
 ```powershell
 # antes do piloto (logo antes do comando python de 4.1)
-docker run --rm --network none --entrypoint sh redis:8.2.11-bookworm -c 'date +%s.%N; grep -e MemTotal -e MemAvailable -e SwapTotal -e SwapFree /proc/meminfo; cat /proc/loadavg' |
+docker run --rm --pull never --network none --entrypoint sh redis:8.2.11-bookworm -c 'date +%s.%N; grep -e MemTotal -e MemAvailable -e SwapTotal -e SwapFree /proc/meminfo; cat /proc/loadavg' |
   Tee-Object -FilePath (Join-Path $cp "vm_antes.txt")
 # depois do piloto (logo depois do comando python de 4.1)
-docker run --rm --network none --entrypoint sh redis:8.2.11-bookworm -c 'date +%s.%N; grep -e MemTotal -e MemAvailable -e SwapTotal -e SwapFree /proc/meminfo; cat /proc/loadavg' |
+docker run --rm --pull never --network none --entrypoint sh redis:8.2.11-bookworm -c 'date +%s.%N; grep -e MemTotal -e MemAvailable -e SwapTotal -e SwapFree /proc/meminfo; cat /proc/loadavg' |
   Tee-Object -FilePath (Join-Path $cp "vm_depois.txt")
 ```
 

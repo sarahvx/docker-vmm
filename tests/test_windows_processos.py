@@ -57,6 +57,51 @@ class TestComparar(unittest.TestCase):
         self.assertIn("PermissionError", pw.fotografar(falha)["erro"])
 
 
+class TestCpuExterna(unittest.TestCase):
+    def fotos(self):
+        # pid 0 = System Idle Process: 12 CPUs ociosas viram ~12 CPUs de "consumo".
+        inicio = foto(0, [(0, "System Idle Process", 0.0, 1000.0), (4, "System", 1.0, 10.0),
+                          (100, "python.exe", 2.0, 5.0), (101, "python.exe", 3.0, 1.0),
+                          (200, "vmmemWSL", 4.0, 100.0), (201, "com.docker.backend.exe", 5.0, 10.0),
+                          (202, "com.docker.sailor.exe", 6.0, 10.0),
+                          (300, "msedgewebview2.exe", 7.0, 50.0)])
+        fim = foto(60, [(0, "System Idle Process", 0.0, 1600.0), (4, "System", 1.0, 13.0),
+                        (100, "python.exe", 2.0, 8.0), (101, "python.exe", 3.0, 2.2),
+                        (200, "vmmemWSL", 4.0, 340.0), (201, "com.docker.backend.exe", 5.0, 16.0),
+                        (202, "com.docker.sailor.exe", 6.0, 22.0),
+                        (300, "msedgewebview2.exe", 7.0, 164.0)])
+        fim["processos"].append({"pid": 400, "ppid": 100, "nome": "docker.exe", "criado": 70.0,
+                                 "cpu_s": 0.6})
+        return inicio, fim
+
+    def test_pid_0_fora_do_total_e_do_ranking(self):
+        c = pw.comparar(*self.fotos(), pids_kit={100}, pids_coletor={101})
+        self.assertNotIn(0, [x["pid"] for x in c["top"]])
+        self.assertTrue(c["pid_0_excluido"])
+        # 3 + 3 + 1,2 + 240 + 6 + 12 + 114 + 0,6 = 379,8 s em 60 s
+        self.assertAlmostEqual(c["cpus_logicas_total"], 379.8 / 60, places=3)
+
+    def test_categorias_e_cpu_externa(self):
+        c = pw.comparar(*self.fotos(), pids_kit={100}, pids_coletor={101})
+        cat = c["cpu_por_categoria"]
+        self.assertAlmostEqual(cat["backend"]["cpu_s"], 240 + 6 + 12)
+        self.assertAlmostEqual(cat["kit"]["cpu_s"], 3.0 + 0.6)       # docker.exe filho do kit
+        self.assertAlmostEqual(cat["coletor"]["cpu_s"], 1.2)
+        self.assertAlmostEqual(cat["externo"]["cpu_s"], 114 + 3)     # msedgewebview2 + System
+        self.assertAlmostEqual(c["cpu_externa_cpus_logicas"], 1.95)
+        self.assertEqual(c["top_externos"][0]["nome"], "msedgewebview2.exe")
+        curto = pw.resumo_curto(c)
+        self.assertEqual(curto["cpu_externa_cpus_logicas"], 1.95)
+        self.assertEqual(curto["top_externos"][0], {"nome": "msedgewebview2.exe",
+                                                    "cpus_logicas": 1.9})
+
+    def test_classificacao_por_nome(self):
+        for nome, cat in (("com.docker.build.exe", "backend"), ("vmmemWSL", "backend"),
+                          ("COM.DOCKER.SAILOR.EXE", "backend"), ("Docker Desktop.exe", "externo"),
+                          ("vmmem", "externo"), ("TiWorker.exe", "externo")):
+            self.assertEqual(pw.classificar({"pid": 9, "nome": nome}), cat, nome)
+
+
 class TestRedisDuasLeituras(unittest.TestCase):
     def test_so_nas_marcas_da_janela(self):
         chamadas = []

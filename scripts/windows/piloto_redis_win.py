@@ -375,8 +375,9 @@ def executar_rodada_win(pasta_sessao, backend, ordem, n, n_anterior, *, ler_ram_
         if "janela_vm" not in resumo:
             resumo["diagnostico_janela"] = rs.diagnostico_janela(pasta, n)
         if rodada.fotos_processos:
-            comparacao = processos_win.comparar(rodada.fotos_processos.get("inicio"),
-                                                rodada.fotos_processos.get("fim"))
+            comparacao = processos_win.comparar(
+                rodada.fotos_processos.get("inicio"), rodada.fotos_processos.get("fim"),
+                pids_coletor=[getattr(getattr(rodada.coletor, "processo", None), "pid", None)])
             resumo["cpu_processos"] = processos_win.resumo_curto(comparacao)
             rs.salvar_json(pasta / "cpu_processos.json",
                            {"comparacao": comparacao, "leituras": rodada.fotos_processos})

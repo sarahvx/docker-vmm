@@ -30,6 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 from scripts.windows import ocupacao_cpu_win as oc
+from scripts.windows import processos_win
 
 RAIZ = Path(__file__).resolve().parents[2]
 DESTINO_PADRAO = Path.home() / "evidencias_windows" / "diagnostico_cpu"
@@ -314,7 +315,7 @@ def resumir(amostras):
 
 # ---------------------------------------------------------------- execução
 
-def principal(argv=None, *, leitores=None):
+def principal(argv=None, *, leitores=None, fotografar=processos_win.foto_processos):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--rotulo", required=True, help="ex.: W-WSL2_repouso, W-DVMM_N4")
     ap.add_argument("--duracao-s", type=float, default=120.0)
@@ -329,14 +330,23 @@ def principal(argv=None, *, leitores=None):
         leitores, pdh = leitores_windows()
     print(f"Diagnóstico de CPU ({args.duracao_s:.0f} s a {1 / args.intervalo_s:.0f} Hz): {pasta}",
           flush=True)
+    # CPU por processo: só duas leituras (início e fim), como nos kits; dá a CPU
+    # externa dos repousos limpos para o limite de interferência (DECISOES, 7.1).
+    fotos = {"inicio": processos_win.fotografar(fotografar)}
     try:
         with (pasta / "amostras.jsonl").open("w", encoding="utf-8") as f:
             amostras = amostrar(leitores, args.duracao_s, args.intervalo_s,
                                 ao_amostrar=lambda t: (f.write(json.dumps(t) + "\n"), f.flush()))
     finally:
+        fotos["fim"] = processos_win.fotografar(fotografar)
         if pdh is not None:
             pdh.fechar()
+    comparacao = processos_win.comparar(fotos["inicio"], fotos["fim"])
+    (pasta / "cpu_processos.json").write_text(
+        json.dumps({"comparacao": comparacao, "leituras": fotos}, ensure_ascii=False) + "\n",
+        encoding="utf-8")
     resumo = resumir(amostras)
+    resumo["cpu_processos"] = processos_win.resumo_curto(comparacao)
     resumo.update({"rotulo": args.rotulo, "duracao_s": args.duracao_s,
                    "plataforma": sys.platform,
                    "pdh_ausentes": getattr(pdh, "ausentes", None)})

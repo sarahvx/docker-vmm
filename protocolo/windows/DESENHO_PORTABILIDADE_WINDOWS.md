@@ -528,7 +528,7 @@ docker info --format "{{.OperatingSystem}}|{{.KernelVersion}}|{{.NCPU}}|{{.MemTo
 docker context show
 Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,CommandLine | Export-Csv ..\evidencias\CP4_processos.csv -NoTypeInformation
 Get-Content $env:USERPROFILE\.wslconfig
-docker run --rm --network none ubuntu:24.04 sh -c "nproc; grep -E 'MemTotal|SwapTotal' /proc/meminfo"
+docker run --rm --pull never --network none ubuntu:24.04 sh -c "nproc; grep -E 'MemTotal|SwapTotal' /proc/meminfo"
 Copy-Item "$env:APPDATA\Docker\settings-store.json" ..\evidencias\settings-store_CP4_WSL2.json
 ```
 

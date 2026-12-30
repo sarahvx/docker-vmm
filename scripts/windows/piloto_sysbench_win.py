@@ -331,7 +331,9 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
             resultado["erro_limpeza"] = f"{type(erro).__name__}: {erro}"
         resultado["limpeza_confirmada"] = limpeza_ok
         if fotos:
-            comparacao = processos_win.comparar(fotos.get("inicio"), fotos.get("fim"))
+            comparacao = processos_win.comparar(
+                fotos.get("inicio"), fotos.get("fim"),
+                pids_coletor=[getattr(getattr(coletor, "processo", None), "pid", None)])
             resultado["cpu_processos"] = processos_win.resumo_curto(comparacao)
             o.salvar_json(pasta_rodada / "cpu_processos.json",
                           {"comparacao": comparacao, "leituras": fotos})
