@@ -501,5 +501,52 @@ class TestEnergiaEEsperaSysbench(TestSessaoPiloto):
             self.assertTrue(m["containers"][0]["intervalos_ausentes"].startswith("40"))
 
 
+class TestCodigosSaidaSysbench(TestSessaoPiloto):
+    def codigo(self, tmp, **kw):
+        c = self.executar(self.args(Path(tmp)), **kw)
+        s = json.loads(next(Path(tmp).glob("PILOTO_sysbench_*/sessao_piloto.json")).read_text())
+        self.assertEqual(s["codigo_saida"], c)
+        return c
+
+    def test_completo_sai_0(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.codigo(tmp), 0)
+
+    def test_rodada_invalida_sai_3(self):
+        def espera(i, f):
+            return {"estado": "espera_durante_rodada", "valida": False, "motivo": "x",
+                    "eventos": [], "intervalos_na_rodada": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.codigo(tmp, espera=espera), 3)
+
+    def test_freio_host_antes_do_n_sai_4(self):
+        # 1500 MiB: abaixo do mínimo antes do N (2048), acima da parada do vigia (1024).
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.codigo(tmp, ram=lambda: 1500.0), 4)
+
+    def test_versao_mudou_sai_5(self):
+        estados = iter([WSL2])
+        fim = {**WSL2, "docker_desktop_plataforma": "Docker Desktop 4.104.0 (999)"}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.codigo(tmp, coletar=lambda: next(estados, fim)), 5)
+
+
+class TestCodigosSaidaUnidade(unittest.TestCase):
+    def test_ordem(self):
+        from scripts.windows import codigos_saida_win as cs
+        base = {"niveis": [1, 4], "rodadas": [{"valida": True}, {"valida": True}],
+                "parada": None, "mesmo_backend_e_versao": True}
+        self.assertEqual(cs.codigo_saida(base), 0)
+        self.assertEqual(cs.codigo_saida({**base, "rodadas": [{"valida": True}]}), 4)
+        self.assertEqual(cs.codigo_saida({**base, "parada": {"motivo": "freio"}}), 4)
+        self.assertEqual(cs.codigo_saida({**base, "mesmo_backend_e_versao": False,
+                                          "parada": {"m": 1}}), 5)
+        self.assertEqual(cs.codigo_saida({**base, "rodadas": [{"valida": False}],
+                                          "mesmo_backend_e_versao": False}), 3)
+        self.assertEqual(cs.codigo_saida({**base, "rodadas": [{"valida": False}]},
+                                         interrompido=True), 130)
+        self.assertEqual(set(cs.SIGNIFICADO), {0, 2, 3, 4, 5, 130})
+
+
 if __name__ == "__main__":
     unittest.main()

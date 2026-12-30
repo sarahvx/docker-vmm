@@ -287,7 +287,7 @@ class TestSessao(Base):
             return {"estado": "sem_espera", "valida": True, "motivo": "", "eventos": [],
                     "intervalos_na_rodada": []}
 
-        self.executar(self.args(), espera=espera)
+        self.assertEqual(self.executar(self.args(), espera=espera), 3)
         pasta, s = self.sessao()
         self.assertEqual([r["n"] for r in s["rodadas"]], [1, 4])
         r = s["rodadas"][1]
@@ -307,7 +307,7 @@ class TestSessao(Base):
             return {"estado": "erro_consulta", "valida": False, "motivo": "wevtutil falhou",
                     "eventos": []}
 
-        self.executar(self.args(niveis=[1]), espera=espera)
+        self.assertEqual(self.executar(self.args(niveis=[1]), espera=espera), 3)
         _, s = self.sessao()
         self.assertFalse(s["rodadas"][0]["valida"])
         self.assertIn("espera_windows_nao_verificada", s["rodadas"][0]["categorias_falha"])
@@ -319,6 +319,7 @@ class TestSessao(Base):
         self.assertEqual([r["n"] for r in sessao["rodadas"]], [1, 4, 16, 32])
         self.assertTrue(all(d["sobe"] for d in sessao["decisoes"]))
         self.assertIsNone(sessao["parada"])
+        self.assertEqual(sessao["codigo_saida"], 0)
         self.assertTrue(sessao["mesmo_backend_e_versao"])
         self.assertTrue((pasta / "PILOTO_NAO_OFICIAL.txt").exists())
         with (pasta / "rodadas.csv").open(encoding="utf-8") as f:
@@ -361,6 +362,30 @@ class TestSessao(Base):
     def test_destino_proibido(self):
         with self.assertRaises(ValueError):
             self.executar(self.args(destino=pr.RAIZ / "resultados" / "x"))
+
+
+class TestFreioHostECodigos(unittest.TestCase):
+    def test_mensagem_do_freio_do_host_nao_culpa_a_vm(self):
+        rodada = {"n": 4, "valida": False, "status": "invalida", "freio_memoria": True,
+                  "origem_freio": "host", "categorias_falha": ["freio_memoria"],
+                  "erro_execucao": "FreioMemoria: RAM disponível do Windows caiu"}
+        d = pr.decidir_escalada([rodada], 4, 1, 16)
+        texto = " ".join(d["mensagens"])
+        self.assertFalse(d["sobe"])
+        self.assertNotIn("VM abaixo do limite", texto)
+        self.assertIn(pr.MSG_FREIO_HOST, texto)
+
+    def test_freio_da_vm_continua_vm(self):
+        rodada = {"n": 4, "valida": False, "status": "invalida", "freio_memoria": True,
+                  "origem_freio": "vm", "categorias_falha": ["freio_memoria"]}
+        texto = " ".join(pr.decidir_escalada([rodada], 4, 1, 16)["mensagens"])
+        self.assertIn(pr.MSG_FREIO_VM_LINUX, texto)
+
+    def test_freio_do_host_antes_da_rodada(self):
+        with self.assertRaises(pr.FreioMemoriaHost) as c:
+            pr.conferir_memoria_host_win(lambda: 512.0)
+        self.assertIn("host", str(c.exception))
+        self.assertNotIn("VM", str(c.exception))
 
 
 if __name__ == "__main__":

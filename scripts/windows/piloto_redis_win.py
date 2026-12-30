@@ -50,7 +50,7 @@ from scripts import redis_capacidade as capacidade
 from scripts import redis_prototipo as prototipo
 from scripts import redis_sessao as rs
 from scripts.orchestrator import gerar_sha256sums
-from scripts.windows import backend_win, energia_win, processos_win
+from scripts.windows import backend_win, codigos_saida_win, energia_win, processos_win
 from scripts.windows.coletor_win import ColetorWin, capturar_janela_win, resumir_janela_win
 from scripts.windows.piloto_sysbench_win import (
     DESTINO_PADRAO,
@@ -203,14 +203,22 @@ def docker_bytes(*argumentos, entrada, limite=20):
                                        r.stderr.decode("utf-8", errors="replace"))
 
 
+class FreioMemoriaHost(rs.FreioMemoria):
+    """Freio pela RAM do Windows (host), não pela memória da VM."""
+
+
+MSG_FREIO_VM_LINUX = "FREIO DE MEMÓRIA do driver (VM abaixo do limite)"
+MSG_FREIO_HOST = "FREIO DE MEMÓRIA do host (RAM disponível do Windows abaixo do limite)"
+
+
 def conferir_memoria_host_win(ler_ram_mib, total_kib=None):
     """Mesmo freio do Linux (2 GiB disponíveis antes da rodada), lido do Windows."""
     try:
         disponivel_kib = int(ler_ram_mib() * 1024)
     except Exception as erro:  # sem leitura não segue
-        raise rs.FreioMemoria(f"freio de memória: leitura do host falhou ({erro})") from erro
+        raise FreioMemoriaHost(f"freio de memória: leitura do host falhou ({erro})") from erro
     if disponivel_kib < RAM_HOST_MINIMA_KIB:
-        raise rs.FreioMemoria(f"freio de memória: host com {disponivel_kib // 1024} MiB disponíveis "
+        raise FreioMemoriaHost(f"freio de memória: host com {disponivel_kib // 1024} MiB disponíveis "
                               f"(< {RAM_HOST_MINIMA_KIB // 1024} MiB) antes da rodada")
     return {"memtotal_kib": total_kib, "memavailable_kib": disponivel_kib}
 
@@ -322,6 +330,8 @@ def executar_rodada_win(pasta_sessao, backend, ordem, n, n_anterior, *, ler_ram_
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as erro:
         resumo["erro_execucao"] = f"{type(erro).__name__}: {erro}"
         resumo["freio_memoria"] = isinstance(erro, rs.FreioMemoria)
+        if resumo["freio_memoria"]:
+            resumo["origem_freio"] = "host" if isinstance(erro, FreioMemoriaHost) else "vm"
         resumo["freio_cego"] = isinstance(erro, rs.FreioCego)
         resumo["falha_docker"] = rs.falha_do_docker(erro) or getattr(erro, "falha_docker", False)
         codigo = 1
@@ -332,6 +342,7 @@ def executar_rodada_win(pasta_sessao, backend, ordem, n, n_anterior, *, ler_ram_
             resumo["ram_host_minima_vigia_mib"] = vigia.minimo_mib
             if vigia.disparou is not None:
                 resumo["freio_memoria"] = True
+                resumo["origem_freio"] = "host"
                 resumo["falha_docker"] = False
                 resumo["erro_execucao"] = (
                     f"FreioMemoria: RAM disponível do Windows caiu para {vigia.disparou:.0f} MiB "
@@ -419,6 +430,10 @@ def decidir_escalada(rodadas, n, anterior, proximo):
     """Uma rodada por N: avaliar_nivel do Linux com 1 rodada esperada."""
     codigo, mensagens, contagem = capacidade.avaliar_nivel(
         rodadas, n, esperadas=1, anterior=anterior or 0, proximo=proximo or 0)
+    # avaliar_nivel (Linux, não alterado) atribui todo freio à VM; no Windows o freio
+    # pode ser da RAM do host (antes da rodada ou pelo vigia durante a carga).
+    if any(r.get("origem_freio") == "host" for r in rodadas if r.get("n") == n):
+        mensagens = [m.replace(MSG_FREIO_VM_LINUX, MSG_FREIO_HOST) for m in mensagens]
     return {"codigo": codigo, "mensagens": mensagens, "contagem": contagem,
             "sobe": codigo == 0}
 
@@ -486,7 +501,7 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
         problemas = list(en["motivos"]) + problemas_iniciais(conf, imagens, contexto_ok, args)
         if problemas:
             sessao["parada"] = {"motivo": "pré-condição", "detalhes": problemas}
-            _fechar(pasta, sessao, coletar, args)
+            _fechar(pasta, sessao, coletar, args, codigo=codigos_saida_win.PRE_CONDICAO)
             for p in problemas:
                 print(f"  FALHA: {p}", flush=True)
             return 2
@@ -517,7 +532,8 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                 resumos.append(r)
                 sessao["rodadas"].append({k: r.get(k) for k in (
                     "rodada", "n", "containers", "status", "valida", "categorias_falha",
-                    "erro_execucao", "erro_validacao", "freio_memoria", "duracao_rodada_s",
+                    "erro_execucao", "erro_validacao", "freio_memoria", "origem_freio",
+                    "duracao_rodada_s",
                     "cpu_processos")})
                 sessao["rodadas"][-1]["motivo"] = motivo_detalhado(r) if not r["valida"] else ""
                 sessao["rodadas"][-1]["espera_windows"] = {
@@ -551,13 +567,14 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
             print("  Parada segura: rodada limpa, nenhum N seguinte será iniciado.", flush=True)
         finally:
             manter_acordado(False)
-            _fechar(pasta, sessao, coletar, args)
+            codigo = _fechar(pasta, sessao, coletar, args, interrompido=codigo == 130)
             parada.restaurar()
     print(f"Pasta do piloto: {pasta}", flush=True)
+    print(f"Código de saída {codigo}: {codigos_saida_win.SIGNIFICADO[codigo]}", flush=True)
     return codigo
 
 
-def _fechar(pasta, sessao, coletar, args):
+def _fechar(pasta, sessao, coletar, args, interrompido=False, codigo=None):
     evid = coletar()
     rs.salvar_json(pasta / "backend_fim_evidencias.json", evid)
     fim = backend_win.conferir_backend(args.backend, evid,
@@ -568,8 +585,12 @@ def _fechar(pasta, sessao, coletar, args):
         inicio.get("backend_inferido") == fim["backend_inferido"]
         and inicio.get("docker_desktop_versao") == fim["docker_desktop_versao"])
     sessao["fim_local"] = datetime.now().isoformat(timespec="seconds")
+    codigo = codigos_saida_win.registrar(sessao, codigo if codigo is not None else
+                                         codigos_saida_win.codigo_saida(
+                                             sessao, interrompido=interrompido))
     rs.salvar_json(pasta / "sessao_piloto.json", sessao)
     gerar_sha256sums(pasta)
+    return codigo
 
 
 def _niveis(texto):

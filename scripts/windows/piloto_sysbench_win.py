@@ -46,7 +46,7 @@ from scripts.baseline import (
     avaliar_suficiencia,
 )
 from scripts.host_monitor import PRE_RODADA_S
-from scripts.windows import backend_win, energia_win, processos_win
+from scripts.windows import backend_win, codigos_saida_win, energia_win, processos_win
 from scripts.windows.coletor_win import ColetorWin, capturar_janela_win
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -440,7 +440,7 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
         problemas.append(f"ID da imagem {imagem['imagem_id']} ≠ ID do Linux (W15)")
     if problemas:
         sessao["parada"] = {"motivo": "pré-condição", "detalhes": problemas}
-        _fechar(pasta, sessao, coletar, args)
+        _fechar(pasta, sessao, coletar, args, codigo=codigos_saida_win.PRE_CONDICAO)
         for p in problemas:
             print(f"  FALHA: {p}", flush=True)
         return 2
@@ -487,13 +487,14 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
         print("  Parada segura: rodada limpa, nenhum N seguinte será iniciado.", flush=True)
     finally:
         manter_acordado(False)
-        _fechar(pasta, sessao, coletar, args)
+        codigo = _fechar(pasta, sessao, coletar, args, interrompido=codigo == 130)
         parada.restaurar()
     print(f"Pasta do piloto: {pasta}", flush=True)
+    print(f"Código de saída {codigo}: {codigos_saida_win.SIGNIFICADO[codigo]}", flush=True)
     return codigo
 
 
-def _fechar(pasta, sessao, coletar, args):
+def _fechar(pasta, sessao, coletar, args, interrompido=False, codigo=None):
     evid = coletar()
     o.salvar_json(pasta / "backend_fim_evidencias.json", evid)
     fim = backend_win.conferir_backend(args.backend, evid,
@@ -504,8 +505,12 @@ def _fechar(pasta, sessao, coletar, args):
         inicio.get("backend_inferido") == fim["backend_inferido"]
         and inicio.get("docker_desktop_versao") == fim["docker_desktop_versao"])
     sessao["fim_local"] = datetime.now().isoformat(timespec="seconds")
+    codigo = codigos_saida_win.registrar(sessao, codigo if codigo is not None else
+                                         codigos_saida_win.codigo_saida(
+                                             sessao, interrompido=interrompido))
     o.salvar_json(pasta / "sessao_piloto.json", sessao)
     o.gerar_sha256sums(pasta)
+    return codigo
 
 
 def _niveis(texto):
