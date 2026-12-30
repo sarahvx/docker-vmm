@@ -95,3 +95,29 @@ Git):
   11:46:48, ligado após 11:47:45, reinício às 11:50:59). O CP0 foi feito com
   ele desligado. A partir do CP1 fica ligado nos dois backends e não será
   desligado.
+
+## 6. Espera do Windows no piloto de 30/12/2026 — propostas para W11 e W19
+
+[RELATADO pela autora] No piloto Sysbench W-WSL2 de 30/12/2026 o Windows
+entrou em espera moderna durante as rodadas N=16 e N=64 (log System,
+Kernel-Power **506** às 11:43:23 e **507** às 12:05:24, hora local), e a rodada
+N=16 saiu `valida=true`. O kit não olhava energia nem eventos de espera. Esse
+piloto não serve para W7 nas rodadas atingidas.
+
+| ID | Proposta | Estado |
+|---|---|---|
+| W19 (complemento) | Na tomada, **"Desligar a tela" = Nunca** (`SUB_VIDEO VIDEOIDLE` = 0) e **"Suspender" = Nunca** (`SUB_SLEEP STANDBYIDLE` = 0) no esquema ativo, durante toda coleta (pilotos, K=8, sessões). Os kits **só conferem** com `powercfg /query` e a bateria com psutil e **recusam começar** se algum valor na tomada ≠ 0 ou se o notebook estiver na bateria (ou com estado da tomada desconhecido); nada é alterado pelo programa. A mudança das opções é feita pela autora, nas Configurações do Windows, e registrada. | **[PROPOSTA]** |
+| W11 (complemento) | Critério de validade adicional: ao fim de cada rodada, consultar no log System os eventos Kernel-Power **42** (entrada em suspensão), **107** (retorno), **506** (entrada na espera moderna) e **507** (saída), desde 24 h antes do início da rodada; a rodada **não é válida** se algum intervalo de espera tocar qualquer parte dela, inclusive um que começou antes dela; se a consulta falhar, a rodada fica **não validada**. Os eventos ficam no JSON da rodada (`espera_windows.json`, `resultado_rodada.json`) e no `sessao_piloto.json`. Espera é falha de **ambiente**: não conta como capacidade (no Redis, o N fica "não avaliado"). | **[PROPOSTA]** |
+
+Observações:
+
+- `SetThreadExecutionState(ES_SYSTEM_REQUIRED)`, usado pelos kits, não impede
+  que a tela desligue por inatividade; em máquinas com espera moderna, o
+  desligamento da tela pode levar à espera [HIPÓTESE coerente com os eventos de
+  30/12]. Por isso a proposta exige tela em Nunca, não só suspensão.
+- A leitura do log System por usuário comum e o formato da saída de
+  `powercfg /query` traduzida (os dois últimos valores `0x…` = tomada e
+  bateria) são [HIPÓTESE] a confirmar na primeira execução; se falharem, o kit
+  recusa começar ou deixa a rodada não validada.
+- Implementado nos kits Sysbench e Redis (`scripts/windows/energia_win.py`),
+  aguardando a decisão da autora sobre estas propostas.

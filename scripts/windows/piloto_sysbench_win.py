@@ -35,7 +35,7 @@ import signal
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -46,7 +46,7 @@ from scripts.baseline import (
     avaliar_suficiencia,
 )
 from scripts.host_monitor import PRE_RODADA_S
-from scripts.windows import backend_win
+from scripts.windows import backend_win, energia_win
 from scripts.windows.coletor_win import ColetorWin, capturar_janela_win
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -252,7 +252,7 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
             raise FreioMemoria(f"RAM disponível do Windows caiu para {vigia.disparou:.0f} MiB "
                                f"(< {ram_host_parada_mib} MiB) durante a carga")
 
-        parsed, inicios = [], []
+        parsed, inicios, detalhes_falha = [], [], []
         with (pasta_rodada / "containers.csv").open("w", newline="", encoding="utf-8") as f:
             escritor = csv.DictWriter(f, fieldnames=o.COLUNAS, extrasaction="ignore")
             escritor.writeheader()
@@ -266,6 +266,16 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
                 if dados["t_inicio_vm_epoch"] is not None:
                     inicios.append(dados["t_inicio_vm_epoch"])
                 parsed.append(dados if ok else None)
+                if not ok:
+                    detalhes_falha.append({
+                        "container": indice, "codigo_saida": codigos[indice],
+                        "docker_logs_codigo": logs.returncode,
+                        "relatorios_janela": dados["relatorios_janela"],
+                        "janela_valida": dados["janela_valida"],
+                        "t_start_presente": dados["t_inicio_vm_epoch"] is not None,
+                        "intervalos_ausentes": dados["intervalos_ausentes"],
+                        "intervalos_duplicados": dados["intervalos_duplicados"],
+                        "threads_incorretas": dados["threads_incorretas"]})
                 escritor.writerow({**dados, "rodada": id_rodada, "containers_na_rodada": n,
                                    "repeticao": 1, "bloco": 1, "posicao_no_bloco": ordem,
                                    "container": indice, "codigo_saida": codigos[indice],
@@ -289,6 +299,11 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
             round((max(inicios) - min(inicios)) * 1000, 3) if len(inicios) == n else None)
         resultado["containers_validos"] = sum(p is not None for p in parsed)
         resultado["status"] = "ok_tecnico" if janela_completa else "falha_workload"
+        if not janela_completa:
+            resultado["motivo_falha_workload"] = {
+                "resumo": f"{len(detalhes_falha)} de {n} container(es) sem a janela "
+                          f"{o.AQUECIMENTO + 1}..{o.FIM_JANELA} completa",
+                "containers": detalhes_falha}
     except FreioMemoria as erro:
         resultado["status"] = "freio_memoria"
         resultado["freio"] = str(erro)
@@ -300,6 +315,8 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
         capacidade = isinstance(erro, o.FalhaWorkloadRodada) or (
             isinstance(erro, RuntimeError) and "barreira" in str(erro))
         resultado["status"] = "falha_workload" if capacidade else "falha_infraestrutura"
+        if capacidade:
+            resultado["motivo_falha_workload"] = {"resumo": f"{type(erro).__name__}: {erro}"}
         resultado["erro"] = f"{type(erro).__name__}: {erro}"
     finally:
         if vigia is not None:
@@ -358,9 +375,33 @@ def conferir_imagem():
             "ferramentas_faltando": faltando}
 
 
+def aplicar_espera(r, pasta, inicio_utc, fim_utc, espera):
+    """Consulta Kernel-Power 42/107/506/507 e invalida a rodada se houve espera.
+
+    Consulta com erro também deixa a rodada sem validação. Grava espera_windows.json
+    e regrava resultado_rodada.json.
+    """
+    try:
+        e = espera(inicio_utc, fim_utc)
+    except Exception as erro:
+        e = {"estado": "erro_consulta", "valida": False, "eventos": [],
+             "motivo": f"{type(erro).__name__}: {erro}"}
+    r["espera_windows"] = e
+    if not e.get("valida"):
+        if r.get("valida"):
+            r["status"] = ("invalida_espera_windows" if e.get("estado") == "espera_durante_rodada"
+                           else "nao_validada_consulta_espera")
+        r["valida"] = False
+    pasta_rodada = Path(pasta) / r["rodada"]
+    o.salvar_json(pasta_rodada / "espera_windows.json", e)
+    o.salvar_json(pasta_rodada / "resultado_rodada.json", r)
+    return e
+
+
 def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     ler_ram_host=ram_host_disponivel_mib, fabrica_coletor=ColetorWin,
-                    agora=datetime.now):
+                    agora=datetime.now, energia=energia_win.conferir_energia,
+                    espera=energia_win.avaliar_espera_rodada):
     destino = validar_destino(args.destino)
     pasta = destino / f"PILOTO_sysbench_{args.backend}_{agora():%Y%m%d_%H%M%S}"
     pasta.mkdir(parents=True)
@@ -380,7 +421,8 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
         pasta / "settings-store_inicio.json")
     imagem = conferir_imagem()
     sessao["imagem"] = imagem
-    problemas = list(conf["motivos"])
+    sessao["energia_inicio"] = en = energia()
+    problemas = list(conf["motivos"]) + list(en["motivos"])
     if not imagem["imagem_id"]:
         problemas.append(f"imagem {o.IMAGEM} ausente neste backend (W15)")
     elif imagem["ferramentas_faltando"]:
@@ -406,15 +448,23 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                 print(f"  FREIO: Windows com {ram:.0f} MiB disponíveis antes de N={n}.", flush=True)
                 break
             print(f"Rodada piloto {ordem}/{len(args.niveis)}: N={n}", flush=True)
+            inicio_utc = datetime.now(timezone.utc)
             r = rodada_piloto(n, ordem, pasta, ler_ram_host=ler_ram_host,
                               ram_host_parada_mib=args.ram_host_parada_mib,
                               ram_vm_minima_pct=args.ram_vm_minima_pct,
                               fabrica_coletor=fabrica_coletor)
+            e = aplicar_espera(r, pasta, inicio_utc, datetime.now(timezone.utc), espera)
             sessao["rodadas"].append({k: r.get(k) for k in (
                 "rodada", "containers", "status", "valida", "freio", "erro",
+                "motivo_falha_workload",
                 "eps_agregado_medio_diagnostico", "diferenca_primeiro_ultimo_inicio_ms",
                 "memoria_vm_antes_soltura", "ram_host_minima_durante_carga_mib",
                 "limpeza_confirmada")})
+            sessao["rodadas"][-1]["espera_windows"] = {
+                k: e.get(k) for k in ("estado", "valida", "motivo", "eventos",
+                                      "intervalos_na_rodada")}
+            if e.get("estado") != "sem_espera":
+                print(f"  ESPERA DO WINDOWS: {e.get('motivo')}", flush=True)
             print(f"  N={n}: {r['status']} | eps agregado (diagnóstico) = "
                   f"{r.get('eps_agregado_medio_diagnostico')}", flush=True)
             if not r["valida"]:

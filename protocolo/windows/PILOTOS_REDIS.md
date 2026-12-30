@@ -31,6 +31,12 @@ conferido.
   ociosa − 3 p.p.) e a projeção para o N seguinte ficar em pelo menos 25 %.
   Falha de infraestrutura (Docker) **para** a escalada sem contar como
   capacidade ("não avaliado"); a reposição fica para decisão da autora.
+- **Energia e espera do Windows (desde 30/12/2026):** o kit recusa começar se,
+  na tomada, "desligar a tela" ou "suspender" não estiverem em Nunca, ou se o
+  notebook estiver na bateria (só lê `powercfg` e a bateria); ao fim de cada
+  rodada consulta Kernel-Power 42/107/506/507 e a rodada com espera em qualquer
+  parte dela (ou com a consulta falhando) não é válida, e o N fica "não
+  avaliado" (ambiente, não capacidade). Ver `scripts/windows/energia_win.py`.
 - **Saída:** `%USERPROFILE%\evidencias_windows\pilotos\PILOTO_redis_<backend>_<data>_<hora>\`
   (fora do repositório; `--destino` dentro de `resultados/` ou `dados/` é
   recusado), com `PILOTO_NAO_OFICIAL.txt`.
@@ -56,7 +62,7 @@ alterado; os valores voltam no fim):
   resumo do Linux exige `pswpin/pswpout` numéricos e no Windows eles ficam
   vazios (W4).
 - `redis_prototipo.CONTEXTO` passa a ser o de `--contexto` (padrão
-  `desktop-linux`, o nome usado no Linux; conferido com `docker context
+  `desktop-linux`, nome confirmado no CP0; conferido com `docker context
   inspect` antes de começar).
 
 Uma correção por subclasse: `RodadaRedisWin.preparar_servidor` envia a
@@ -66,7 +72,7 @@ RESP viraria `\r\r\n` (pré-carga quebrada) [VERIFICADO no código do
 `subprocess` do CPython: `TextIOWrapper` com `newline=None` no stdin;
 comportamento no Windows a confirmar no CP3].
 
-Pontos a confirmar no CP3 [HIPÓTESE]: `docker container cp` com caminho
+Pontos a confirmar no CP3 [HIPÓTESE] (o nome do contexto já foi confirmado no CP0): `docker container cp` com caminho
 `C:\…` do Windows (cópia do `redis_cliente.py` e dos resultados); scripts
 Python de várias linhas passados como argumento a `docker exec … python3 -c`.
 
@@ -114,8 +120,7 @@ $LASTEXITCODE
 
 Esperado: `redis: OK sha256:bb3025…95be`, `memtier: OK sha256:9478d0…e865` e
 código `0`. O `redis_imagens.py` confere o SHA-256 do tar antes do
-`docker load` e usa o contexto `desktop-linux` [HIPÓTESE: o mesmo nome no
-Windows; ver CP1]. Trocar o backend (CP1, T2/T5) e repetir os dois comandos.
+`docker load` e usa o contexto `desktop-linux` (nome confirmado no CP0). Trocar o backend (CP1, T2/T5) e repetir os dois comandos.
 
 ### 3.2 Alternativas, se o pacote não estiver acessível
 
@@ -156,37 +161,44 @@ docker volume ls --filter "name=dvmm-redis" --format "{{.Name}}"
 Stop-Transcript
 ```
 
-### 4.2 Janela B — medição por dentro da VM (ao mesmo tempo)
+### 4.2 Memória da VM: só antes e depois — [PROPOSTA]
 
-Abrir **antes** de lançar o piloto e deixar rodando até ele terminar; parar
-com Ctrl+C **nesta** janela (não na A). Um container mínimo, sem rede e sem o
-rótulo das rodadas (a limpeza do piloto não o toca), lê a cada 5 s o
-`/proc/meminfo` e o `/proc/loadavg` da VM:
+**O que a versão anterior desta seção fazia:** numa segunda janela, um
+container `redis:8.2.11-bookworm` (`--network none`, `--memory 32m`) ficava
+ligado durante **todo** o piloto e, **a cada 5 s**, executava `date`, `grep`
+em `/proc/meminfo` e `cat /proc/loadavg` dentro da VM; a saída passava pelo
+`Tee-Object` do PowerShell. Ou seja: rodava também durante o aquecimento e os
+60 s da janela medida, como um processo extra na mesma VM de 4 vCPU (e no
+host, pelo `docker run` anexado e pelo `Tee-Object`). O custo é pequeno, mas
+não foi medido, e pode não ser igual nos dois backends (o caminho
+`docker`→VM é diferente). **Não usar.**
+
+**Proposta:** nenhuma medição externa durante as rodadas. A memória da VM fica
+com as leituras que o próprio kit já faz, iguais nos dois backends e **fora**
+da janela de 60 s: a cada 8 servidores criados, depois do preparo, no meio do
+aquecimento (melhor esforço), entre as fases e depois da medição (todas em
+`resultado_rodada.json` e nas colunas `vm_*` do `rodadas.csv`). Fora disso,
+uma leitura única **antes** de lançar o piloto e outra **depois** que ele
+terminar, na mesma janela, gravadas na pasta da transcrição:
 
 ```powershell
-$cp = (Get-ChildItem (Join-Path $env:USERPROFILE "evidencias_windows") -Directory -Filter "PILOTO_REDIS_W-WSL2_*" | Sort-Object Name | Select-Object -Last 1).FullName
-docker run --rm --name dvmm-observador-vm --network none --memory 32m --entrypoint sh redis:8.2.11-bookworm -c 'while true; do echo T $(date +%s.%N); grep -e MemTotal -e MemAvailable -e SwapTotal -e SwapFree /proc/meminfo; echo LOAD $(cat /proc/loadavg); sleep 5; done' |
-  Tee-Object -FilePath (Join-Path $cp "vm_dentro_W-WSL2.txt")
-```
-
-Depois do Ctrl+C:
-
-```powershell
-docker ps -a --filter "name=dvmm-observador-vm" --format "{{.ID}} {{.Status}}"
+# antes do piloto (logo antes do comando python de 4.1)
+docker run --rm --network none --entrypoint sh redis:8.2.11-bookworm -c 'date +%s.%N; grep -e MemTotal -e MemAvailable -e SwapTotal -e SwapFree /proc/meminfo; cat /proc/loadavg' |
+  Tee-Object -FilePath (Join-Path $cp "vm_antes.txt")
+# depois do piloto (logo depois do comando python de 4.1)
+docker run --rm --network none --entrypoint sh redis:8.2.11-bookworm -c 'date +%s.%N; grep -e MemTotal -e MemAvailable -e SwapTotal -e SwapFree /proc/meminfo; cat /proc/loadavg' |
+  Tee-Object -FilePath (Join-Path $cp "vm_depois.txt")
 ```
 
 O script do `sh` vai entre aspas **simples** para o PowerShell não interpretar
-`$(...)`. Esperado no arquivo: blocos `T <epoch>`, `MemTotal`, `MemAvailable`,
-`SwapTotal`, `SwapFree`, `LOAD …` a cada 5 s. Depois do Ctrl+C, a consulta
-acima deve sair vazia (o `--rm` remove o observador). O observador é uma carga
-pequena e constante nos dois backends [HIPÓTESE: desprezível; fica
-registrado]. Ele **não** decide validade nem freio: os freios continuam sendo
-os do kit.
+`$(...)`. Se a autora quiser uma série da VM durante a rodada, a alternativa a
+discutir é o kit ler `/proc/meminfo` pelo guarda/servidor **entre** rodadas e
+nos pontos já existentes, nunca dentro da janela medida.
 
 ### 4.3 W-DVMM
 
 Trocar para o Docker VMM (CP1, T2), conferir `NCPU=4` e as imagens (seção 3)
-e repetir 4.1 e 4.2 trocando **todas** as ocorrências de `W-WSL2` por
+e repetir 4.1 (com as leituras de 4.2) trocando **todas** as ocorrências de `W-WSL2` por
 `W-DVMM` (nome da pasta, `--backend`, nomes dos arquivos). O `wsl -l -v`
 continua no registro.
 

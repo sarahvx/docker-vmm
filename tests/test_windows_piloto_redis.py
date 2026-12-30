@@ -253,12 +253,64 @@ class TestSessao(Base):
         base.update(kw)
         return SimpleNamespace(**base)
 
-    def executar(self, args, coletar=lambda: WSL2, classe=RodadaStub):
+    def executar(self, args, coletar=lambda: WSL2, classe=RodadaStub,
+                 energia=lambda: {"ok": True, "motivos": []}, espera=None):
+        espera = espera or (lambda i, f: {"estado": "sem_espera", "valida": True, "motivo": "",
+                                          "eventos": [], "intervalos_na_rodada": []})
         with patch.object(pr.backend_win, "copiar_settings_store", lambda *a, **k: None), \
                 patch.object(pr, "manter_acordado", lambda ligar: None):
             return pr.executar_piloto(args, coletar=coletar, ler_ram_host=lambda: 8000.0,
                                       total_host_kib=lambda: 16 * 2**20,
-                                      fabrica_coletor=ColetorFalso, fabrica_rodada=classe)
+                                      fabrica_coletor=ColetorFalso, fabrica_rodada=classe,
+                                      energia=energia, espera=espera)
+
+    def sessao(self):
+        pasta = next(self.tmp.glob("PILOTO_redis_*"))
+        return pasta, json.loads((pasta / "sessao_piloto.json").read_text(encoding="utf-8"))
+
+    def test_energia_na_bateria_recusa(self):
+        energia = lambda: {"ok": False, "motivos": ["notebook na bateria — W19"]}
+        self.assertEqual(self.executar(self.args(), energia=energia), 2)
+        _, s = self.sessao()
+        self.assertIn("notebook na bateria — W19", s["parada"]["detalhes"])
+        self.assertEqual(s["rodadas"], [])
+
+    def test_espera_invalida_e_para_sem_contar_capacidade(self):
+        chamadas = []
+
+        def espera(inicio, fim):
+            chamadas.append((inicio, fim))
+            if len(chamadas) == 2:
+                return {"estado": "espera_durante_rodada", "valida": False,
+                        "motivo": "Windows em espera durante a rodada: espera_moderna",
+                        "eventos": [{"id": 506}, {"id": 507}], "intervalos_na_rodada": [{}]}
+            return {"estado": "sem_espera", "valida": True, "motivo": "", "eventos": [],
+                    "intervalos_na_rodada": []}
+
+        self.executar(self.args(), espera=espera)
+        pasta, s = self.sessao()
+        self.assertEqual([r["n"] for r in s["rodadas"]], [1, 4])
+        r = s["rodadas"][1]
+        self.assertFalse(r["valida"])
+        self.assertIn("espera_windows", r["categorias_falha"])
+        self.assertIn("espera", r["motivo"])
+        self.assertEqual([e["id"] for e in r["espera_windows"]["eventos"]], [506, 507])
+        self.assertIsNone(s["decisoes"][1]["codigo"])
+        self.assertIn("não avaliado", s["decisoes"][1]["mensagens"][0])
+        self.assertLess(chamadas[0][0], chamadas[0][1])
+        with (pasta / "rodadas.csv").open(encoding="utf-8") as f:
+            linhas = list(csv.DictReader(f))
+        self.assertEqual(linhas[1]["valida"], "False")
+
+    def test_consulta_com_erro_nao_valida(self):
+        def espera(inicio, fim):
+            return {"estado": "erro_consulta", "valida": False, "motivo": "wevtutil falhou",
+                    "eventos": []}
+
+        self.executar(self.args(niveis=[1]), espera=espera)
+        _, s = self.sessao()
+        self.assertFalse(s["rodadas"][0]["valida"])
+        self.assertIn("espera_windows_nao_verificada", s["rodadas"][0]["categorias_falha"])
 
     def test_sessao_completa(self):
         self.assertEqual(self.executar(self.args()), 0)

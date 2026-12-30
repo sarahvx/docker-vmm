@@ -42,7 +42,7 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -50,7 +50,7 @@ from scripts import redis_capacidade as capacidade
 from scripts import redis_prototipo as prototipo
 from scripts import redis_sessao as rs
 from scripts.orchestrator import gerar_sha256sums
-from scripts.windows import backend_win
+from scripts.windows import backend_win, energia_win
 from scripts.windows.coletor_win import ColetorWin, capturar_janela_win, resumir_janela_win
 from scripts.windows.piloto_sysbench_win import (
     DESTINO_PADRAO,
@@ -404,9 +404,42 @@ def decidir_escalada(rodadas, n, anterior, proximo):
             "sobe": codigo == 0}
 
 
+def motivo_detalhado(r):
+    """Texto do motivo de uma rodada inválida (o mesmo critério de redis_sessao.linha_csv)."""
+    return (r.get("erro_validacao") or r.get("erro_execucao")
+            or "; ".join(r.get("erros_limpeza") or [])
+            or ("falha de instrumentação: " + json.dumps(r.get("falhas_instrumentacao"),
+                                                        ensure_ascii=False)
+                if r.get("falhas_instrumentacao") else "")
+            or ((r.get("espera_windows") or {}).get("motivo") or ""))
+
+
+def aplicar_espera(r, pasta, inicio_utc, fim_utc, espera):
+    """Kernel-Power 42/107/506/507: invalida a rodada se houve espera em qualquer parte
+    dela; consulta com erro também invalida. Não é capacidade: é ambiente."""
+    try:
+        e = espera(inicio_utc, fim_utc)
+    except Exception as erro:
+        e = {"estado": "erro_consulta", "valida": False, "eventos": [],
+             "motivo": f"{type(erro).__name__}: {erro}"}
+    r["espera_windows"] = e
+    if not e.get("valida"):
+        r["valida"] = False
+        r["status"] = "invalida"
+        categoria = ("espera_windows" if e.get("estado") == "espera_durante_rodada"
+                     else "espera_windows_nao_verificada")
+        r["categorias_falha"] = list(dict.fromkeys([*(r.get("categorias_falha") or []), categoria]))
+    pasta_rodada = Path(pasta) / r["rodada"]
+    rs.salvar_json(pasta_rodada / "espera_windows.json", e)
+    rs.salvar_json(pasta_rodada / "resultado_rodada.json", r)
+    return e
+
+
 def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     ler_ram_host=ram_host_disponivel_mib, total_host_kib=ram_total_host_kib,
-                    fabrica_coletor=ColetorWin, fabrica_rodada=RodadaRedisWin, agora=datetime.now):
+                    fabrica_coletor=ColetorWin, fabrica_rodada=RodadaRedisWin, agora=datetime.now,
+                    energia=energia_win.conferir_energia,
+                    espera=energia_win.avaliar_espera_rodada):
     destino = validar_destino(args.destino)
     pasta = destino / f"PILOTO_redis_{args.backend}_{agora():%Y%m%d_%H%M%S}"
     pasta.mkdir(parents=True)
@@ -429,7 +462,8 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
             pasta / "settings-store_inicio.json")
         contexto_ok = conferir_contexto(args.contexto)
         sessao["imagens"] = imagens = conferir_imagens_win()
-        problemas = problemas_iniciais(conf, imagens, contexto_ok, args)
+        sessao["energia_inicio"] = en = energia()
+        problemas = list(en["motivos"]) + problemas_iniciais(conf, imagens, contexto_ok, args)
         if problemas:
             sessao["parada"] = {"motivo": "pré-condição", "detalhes": problemas}
             _fechar(pasta, sessao, coletar, args)
@@ -452,15 +486,23 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                       f"({2 * n} containers)", flush=True)
                 anterior = args.niveis[ordem - 2] if ordem > 1 else None
                 proximo = args.niveis[ordem] if ordem < len(args.niveis) else None
+                inicio_utc = datetime.now(timezone.utc)
                 r = executar_rodada_win(
                     pasta, args.backend, ordem, n, anterior, ler_ram_host=ler_ram_host,
                     ram_host_parada_mib=args.ram_host_parada_mib, total_host_kib=total,
                     fabrica_coletor=fabrica_coletor, recuperacao_s=args.recuperacao_s,
                     conferencia_backend=conf, fabrica_rodada=fabrica_rodada)
+                e = aplicar_espera(r, pasta, inicio_utc, datetime.now(timezone.utc), espera)
                 resumos.append(r)
                 sessao["rodadas"].append({k: r.get(k) for k in (
                     "rodada", "n", "containers", "status", "valida", "categorias_falha",
                     "erro_execucao", "erro_validacao", "freio_memoria", "duracao_rodada_s")})
+                sessao["rodadas"][-1]["motivo"] = motivo_detalhado(r) if not r["valida"] else ""
+                sessao["rodadas"][-1]["espera_windows"] = {
+                    k: e.get(k) for k in ("estado", "valida", "motivo", "eventos",
+                                          "intervalos_na_rodada")}
+                if e.get("estado") != "sem_espera":
+                    print(f"  ESPERA DO WINDOWS: {e.get('motivo')}", flush=True)
                 with (pasta / "rodadas.csv").open("w", newline="", encoding="utf-8") as f:
                     w = csv.DictWriter(f, fieldnames=rs.COLUNAS)
                     w.writeheader()
@@ -468,7 +510,12 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                         w.writerow(rs.linha_csv(item))
                 get_s = ((r.get("metricas") or {}).get("throughput") or {}).get("get_s_redis_agregado")
                 print(f"  N={n}: {r['status']} | GET/s agregado = {get_s}", flush=True)
-                decisao = decidir_escalada(resumos, n, anterior, proximo)
+                if not e.get("valida"):
+                    # Ambiente, não capacidade: o N fica "não avaliado" e a escalada para.
+                    decisao = {"codigo": None, "sobe": False, "contagem": None,
+                               "mensagens": [f"N={n}: não avaliado — {e.get('motivo')}"]}
+                else:
+                    decisao = decidir_escalada(resumos, n, anterior, proximo)
                 sessao["decisoes"].append({"n": n, **decisao})
                 for m in decisao["mensagens"]:
                     print(f"  {m}", flush=True)

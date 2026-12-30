@@ -40,8 +40,10 @@ docker context ls
 ```
 
 Esperado: o hash do commit da branch `windows`; `Docker Desktop 4.103.0 (…)`;
-uma linha `desktop-linux` em `docker context ls` [HIPÓTESE: mesmo nome do
-Linux; se for outro, usar `--contexto <nome>` em R2 e R4]; `Ran 18 tests … OK`.
+uma linha `desktop-linux` em `docker context ls` (nome confirmado no CP0);
+`Ran 21 tests … OK`. Antes de R2, conferir que tela e suspensão na tomada estão
+em **Nunca** e o notebook na tomada: o kit recusa começar (código 2, `FALHA:`)
+se não estiverem.
 Se algum teste falhar no Windows, **parar** e copiar `testes.txt`.
 
 ## R1. Imagens no W-WSL2

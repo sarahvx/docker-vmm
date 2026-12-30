@@ -99,6 +99,14 @@ def evidencias(kernel, dd_estado, versao="4.103.0", ubuntu="Stopped", ncpu=4):
     }
 
 
+ENERGIA_OK = {"ok": True, "motivos": []}
+
+
+def SEM_ESPERA(inicio, fim):
+    return {"estado": "sem_espera", "valida": True, "motivo": "", "eventos": [],
+            "intervalos_na_rodada": []}
+
+
 WSL2 = evidencias("6.6.87.2-microsoft-standard-WSL2", "Running")
 DVMM = evidencias("6.12.54-linuxkit", "Stopped")
 
@@ -303,7 +311,9 @@ class TestSessaoPiloto(unittest.TestCase):
                 patch.object(p, "manter_acordado", lambda ligar: None):
             return p.executar_piloto(args, coletar=kw.pop("coletar", lambda: WSL2),
                                      ler_ram_host=kw.pop("ram", lambda: 8000.0),
-                                     fabrica_coletor=ColetorFalso)
+                                     fabrica_coletor=ColetorFalso,
+                                     energia=kw.pop("energia", lambda: ENERGIA_OK),
+                                     espera=kw.pop("espera", SEM_ESPERA))
 
     def test_destino_dentro_de_resultados_e_recusado(self):
         with self.assertRaises(ValueError):
@@ -342,6 +352,69 @@ class TestSessaoPiloto(unittest.TestCase):
         with self.assertRaises(Exception):
             p._niveis("3")
         self.assertEqual(p.analisar_argumentos(["--backend", "W-DVMM"]).niveis, [1, 4, 16, 64])
+
+
+class TestEnergiaEEsperaSysbench(TestSessaoPiloto):
+    def sessao(self, tmp):
+        pasta = next(Path(tmp).glob("PILOTO_sysbench_*"))
+        return pasta, json.loads((pasta / "sessao_piloto.json").read_text(encoding="utf-8"))
+
+    def test_energia_recusada_nao_roda(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = DockerFalso()
+            energia = lambda: {"ok": False, "motivos": ["'desligar a tela' na tomada = 300 s"]}
+            self.assertEqual(self.executar(self.args(Path(tmp)), docker=docker, energia=energia), 2)
+            self.assertFalse(any(a[0] == "volume" for a in docker.chamadas))
+            _, s = self.sessao(tmp)
+            self.assertIn("'desligar a tela' na tomada = 300 s", s["parada"]["detalhes"])
+
+    def test_espera_invalida_rodada_valida(self):
+        eventos = [{"id": 506, "quando_utc": "2026-12-30T14:43:23+00:00"},
+                   {"id": 507, "quando_utc": "2026-12-30T15:05:24+00:00"}]
+
+        def espera(inicio, fim):
+            return {"estado": "espera_durante_rodada", "valida": False,
+                    "motivo": "Windows em espera durante a rodada", "eventos": eventos,
+                    "intervalos_na_rodada": [{"tipo": "espera_moderna"}]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.executar(self.args(Path(tmp)), espera=espera)
+            pasta, s = self.sessao(tmp)
+            self.assertEqual(len(s["rodadas"]), 1)
+            r = s["rodadas"][0]
+            self.assertFalse(r["valida"])
+            self.assertEqual(r["status"], "invalida_espera_windows")
+            self.assertEqual(r["espera_windows"]["eventos"], eventos)
+            salvo = json.loads((pasta / "piloto_pos01_N1" / "resultado_rodada.json").read_text())
+            self.assertFalse(salvo["valida"])
+            self.assertTrue((pasta / "piloto_pos01_N1" / "espera_windows.json").exists())
+
+    def test_erro_na_consulta_nao_valida(self):
+        def espera(inicio, fim):
+            raise OSError("wevtutil não encontrado")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.executar(self.args(Path(tmp)), espera=espera)
+            _, s = self.sessao(tmp)
+            self.assertEqual(s["rodadas"][0]["status"], "nao_validada_consulta_espera")
+            self.assertFalse(s["rodadas"][0]["valida"])
+
+    def test_motivo_falha_workload_detalhado(self):
+        class DockerSemJanela(DockerFalso):
+            def __call__(self, *args, **kw):
+                if args[0] == "logs":
+                    return CompletedProcess(args, 0, "\n".join(
+                        log_sysbench().splitlines()[:40]), "")
+                return super().__call__(*args, **kw)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.executar(self.args(Path(tmp)), docker=DockerSemJanela())
+            _, s = self.sessao(tmp)
+            m = s["rodadas"][0]["motivo_falha_workload"]
+            self.assertEqual(s["rodadas"][0]["status"], "falha_workload")
+            self.assertIn("1 de 1 container", m["resumo"])
+            self.assertEqual(m["containers"][0]["relatorios_janela"], 29)
+            self.assertTrue(m["containers"][0]["intervalos_ausentes"].startswith("40"))
 
 
 if __name__ == "__main__":
