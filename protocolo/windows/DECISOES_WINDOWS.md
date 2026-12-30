@@ -90,3 +90,8 @@ Git):
 - A autora decidiu rodar **pilotos de capacidade** do Sysbench em 30/12/2026,
   antes do resto da Etapa B. Pilotos não são oficiais e não exigem protocolo
   congelado nem gate. Ordem e kit: [ETAPA_B_PILOTOS.md](ETAPA_B_PILOTOS.md).
+- [RELATADO pela autora] `HypervisorPlatform` foi ligado por ela no início do
+  CP1, em 29/12/2026, seguido de reinício (pelas transcrições: `Disabled` às
+  11:46:48, ligado após 11:47:45, reinício às 11:50:59). O CP0 foi feito com
+  ele desligado. A partir do CP1 fica ligado nos dois backends e não será
+  desligado.
