@@ -278,7 +278,7 @@ os contadores do hipervisor) no mesmo instante. Consequência possível: a CPU
 que a VM usa pode não aparecer (ou aparecer distorcida) nos contadores comuns
 do Windows.
 
-### 8.3 Método de ocupação — [PROPOSTA]
+### 8.3 Método de ocupação — APROVADO, com hipervisor em paralelo (seção 11)
 
 **Proposto:** ocupação (CPUs lógicas) = Δ(user + system) / Δt monotônico,
 somado sobre as CPUs (em %: dividir por Δt × CPUs lógicas). O denominador é o
@@ -353,7 +353,7 @@ Pilotos já feitos: `scripts/windows/recalcular_latencia_win.py` recalcula em
 modo somente leitura, numa pasta nova ao lado da do piloto, com o SHA-256 de
 cada arquivo lido; os originais não mudam.
 
-### 9.2 p99 agregado como métrica secundária planejada — [PROPOSTA]
+### 9.2 p99 agregado como métrica secundária planejada — APROVADA (seção 11)
 
 No estudo Windows, o **p99 agregado da latência GET** (histogramas `.txt` dos
 pares somados; percentil da distribuição somada; método da seção 9.1) passa a
@@ -451,3 +451,28 @@ piloto W-DVMM como diagnóstico (seção 10.5) não muda essa decisão.
 - Todo `docker run` dos documentos Windows usa **`--pull never`**: se a imagem
   não estiver no backend, o comando falha em vez de baixar do Docker Hub uma
   imagem com a mesma tag e talvez outro ID.
+
+## 11. Aprovações da autora (30/12/2026)
+
+[RELATADO pela autora] Aprovadas:
+
+1. **p99 agregado da latência GET como métrica secundária planejada no
+   Windows** (seção 9.2): passa de [PROPOSTA] a **APROVADA**. Método da seção
+   9.1 (tabela `.txt`, histogramas somados, conferências contra o JSON do
+   memtier e o `ops_get`, folga 0,0055 ms). No Linux, a latência continua
+   exploratória.
+2. **Método de CPU do host proposto** (seção 8.3): ocupação = Δ(user + system)
+   / Δt monotônico, sem corte em zero, passa a **APROVADO**, **com os
+   contadores do hipervisor registrados em paralelo**
+   (`Hyper-V Hypervisor Logical Processor(*)\% Total Run Time`, seção 8.2).
+   A correção 967905c (corte em zero) continua valendo só para pilotos.
+   [PENDENTE] Implementar o método aprovado e a leitura paralela do hipervisor
+   no coletor dos kits antes da calibração K=8; o CP2b continua sendo a
+   conferência dos dois no equipamento.
+
+Continuam em [PROPOSTA]: critério de interferência pela CPU externa e valor de
+L (seção 10.3), lista de nomes do backend (10.2), Manutenção Automática (7.2),
+Sysbench invalidar por amostragem insuficiente (8.4), critérios do CP2c.
+
+Pilotos Redis: latência recalculada (26d6f38), confiável nas 8 rodadas dos dois
+backends, em [PILOTOS_REDIS_RESULTADOS.md](PILOTOS_REDIS_RESULTADOS.md).

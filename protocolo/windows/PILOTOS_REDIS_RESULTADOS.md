@@ -21,22 +21,20 @@ seguinte; para estes pilotos, ela pode ser lida dos `cpu_processos.json`
 - Kit: commit **28ff3c4**. Roteiro: [PILOTOS_REDIS.md](PILOTOS_REDIS.md).
 - Imagens Redis com os mesmos IDs do Linux (DECISOES_WINDOWS.md, 8.5).
 
-| N (pares) | Válida | GET/s agregado | RAM livre mínima do host (%) | Latência |
+| N (pares) | Válida | GET/s agregado | RAM livre mínima do host (%) | p50 / p99 agregados (ms, recálculo) |
 |---|---|---|---|---|
-| 1 | sim | 98.243 | 44,17 | `confiavel = False` |
-| 4 | sim | 169.601 | 42,91 | `confiavel = False` |
-| 16 | sim | 174.620 | 38,10 | `confiavel = False` |
-| 32 | sim | 110.985 | 27,74 | `confiavel = False` |
+| 1 | sim | 98.243 | 44,17 | 0,15 / 0,37 |
+| 4 | sim | 169.601 | 42,91 | 0,31 / 1,14 |
+| 16 | sim | 174.620 | 38,10 | 1,14 / 4,32 |
+| 32 | sim | 110.985 | 27,74 | 3,87 / 15,23 |
 
-- **Latência:** não confiável em todas as rodadas pelo defeito herdado do
-  Linux (leitura do `.hgrm` em vez da tabela `.txt`; DECISOES_WINDOWS.md,
-  seção 9). Corrigido no kit Windows depois de 28ff3c4. Para este piloto:
-  rodar o recálculo somente leitura e registrar aqui o p99 agregado
-  [PENDENTE]:
-  ```powershell
-  $p = Get-ChildItem (Join-Path $env:USERPROFILE "evidencias_windows\pilotos") -Directory -Filter "PILOTO_redis_W-DVMM_*" | Sort-Object Name | Select-Object -Last 1
-  .\.venv\Scripts\python -B -m scripts.windows.recalcular_latencia_win $p.FullName
-  ```
+- **Latência:** no piloto saiu `confiavel = False` em todas as rodadas pelo
+  defeito herdado do Linux (leitura do `.hgrm`; DECISOES_WINDOWS.md, seção 9).
+  Os valores da tabela vêm do **recálculo somente leitura**
+  (`recalcular_latencia_win.py`, commit 26d6f38), **confiável nas 4 rodadas**
+  (conferências contra o JSON do memtier e o `ops_get` aprovadas), executado
+  **duas vezes com o mesmo resultado** [RELATADO pela autora]. Os originais
+  não foram alterados. Vale a ressalva de CPU externa abaixo para N = 1, 4 e 32.
 - RAM livre mínima do host: porcentagem da RAM total do Windows disponível no
   pior momento da rodada, segundo o kit.
 - Com o kit de 28ff3c4, o código de saída não refletia rodada inválida; aqui
@@ -59,16 +57,18 @@ seguinte; para estes pilotos, ela pode ser lida dos `cpu_processos.json`
 - **Imagens:** IDs iguais aos do Linux, confirmados pela lógica do kit
   (DECISOES_WINDOWS.md, 10.5).
 
-| N (pares) | Válida | GET/s agregado | RAM livre mínima do host (%) | Sobreposição (ms) | Latência |
+| N (pares) | Válida | GET/s agregado | RAM livre mínima do host (%) | Sobreposição (ms) | p50 / p99 agregados (ms, recálculo) |
 |---|---|---|---|---|---|
-| 1 | sim | 116.015 | 45,14 | 60.001 | recálculo [PENDENTE] |
-| 4 | sim | 193.515 | 47,29 | 59.995 | recálculo [PENDENTE] |
-| 16 | sim | 169.915 | 45,06 | 59.939 | recálculo [PENDENTE] |
-| 32 | sim | 139.178 | 40,66 | 59.879 | recálculo [PENDENTE] |
+| 1 | sim | 116.015 | 45,14 | 60.001 | 0,14 / 0,24 |
+| 4 | sim | 193.515 | 47,29 | 59.995 | 0,29 / 0,94 |
+| 16 | sim | 169.915 | 45,06 | 59.939 | 1,12 / 4,74 |
+| 32 | sim | 139.178 | 40,66 | 59.879 | 2,94 / 12,54 |
 
 - **CPU externa:** o `msedgewebview2.exe` **não aparece** entre os 5 maiores
   consumos em nenhuma rodada [RELATADO].
-- **Latência:** `confiavel = False` pelo defeito do `.hgrm` (DECISOES, 9.1);
-  virá do recálculo somente leitura (`recalcular_latencia_win.py`).
-- Os valores de GET/s dos dois backends não são comparados aqui: são pilotos,
+- **Latência:** no piloto, `confiavel = False` pelo defeito do `.hgrm`
+  (DECISOES, 9.1). Os valores da tabela vêm do recálculo somente leitura
+  (commit 26d6f38), **confiável nas 4 rodadas**, executado duas vezes com o
+  mesmo resultado [RELATADO pela autora].
+- Os valores de GET/s e de latência dos dois backends não são comparados aqui: são pilotos,
   e o W-DVMM tem a ressalva de CPU externa.
