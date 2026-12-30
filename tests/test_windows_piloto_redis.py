@@ -110,13 +110,21 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.docker = DockerFalso()
+        self.chamadas_latencia_win = 0
         for alvo, valor in ((prototipo, ("docker", self.docker)),
                             (rs, ("metricas_rodada", metricas_falsas)),
+                            # Sem pares reais: a leitura do .txt tem testes próprios
+                            # (test_windows_latencia); aqui só confere que é chamada.
+                            (pr.latencia_win, ("metricas_rodada_win", self.metricas_win)),
                             (prototipo, ("DURACAO_BASELINE_RODADA_S", 0)),
                             (prototipo, ("PRE_RODADA_S", 0))):
             p = patch.object(alvo, *valor)
             p.start()
             self.addCleanup(p.stop)
+
+    def metricas_win(self, rodada, metricas_linux):
+        self.chamadas_latencia_win += 1
+        return {**metricas_linux, "latencia": {**metricas_linux["latencia"], "arquivo": "txt"}}
 
     def rodada(self, comportamento="ok", ram=lambda: 8000.0, n=4):
         classe = type("R", (RodadaStub,), {"comportamento": comportamento})
@@ -320,6 +328,7 @@ class TestSessao(Base):
         self.assertTrue(all(d["sobe"] for d in sessao["decisoes"]))
         self.assertIsNone(sessao["parada"])
         self.assertEqual(sessao["codigo_saida"], 0)
+        self.assertEqual(self.chamadas_latencia_win, 4)   # uma por rodada válida
         self.assertTrue(sessao["mesmo_backend_e_versao"])
         self.assertTrue((pasta / "PILOTO_NAO_OFICIAL.txt").exists())
         with (pasta / "rodadas.csv").open(encoding="utf-8") as f:

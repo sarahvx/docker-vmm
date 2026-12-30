@@ -30,8 +30,8 @@ git rev-parse HEAD
 .\.venv\Scripts\python -B -W error::ResourceWarning -m unittest tests.test_windows_piloto -v
 ```
 
-Esperado: o hash do commit da branch `windows` e `Ran 32 tests … OK` (19 até o
-commit 1426bcb; 32 a partir da correção do coletor de 30/12/2026). Esses
+Esperado: o hash do commit da branch `windows` e `Ran 42 tests … OK` (19 até o
+commit 1426bcb; 32 em 967905c e 28ff3c4; 42 com os códigos de saída). Esses
 testes usam Docker simulado e um coletor real com leitor simulado; se algum
 falhar no Windows, **parar** e copiar a saída.
 

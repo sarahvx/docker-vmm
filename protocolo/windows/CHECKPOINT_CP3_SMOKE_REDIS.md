@@ -47,13 +47,13 @@ git rev-parse HEAD
 git config --get core.autocrlf
 docker version --format "{{.Server.Platform.Name}} | engine {{.Server.Version}}"
 docker context ls
-.\.venv\Scripts\python -B -W error::ResourceWarning -m unittest tests.test_windows_piloto_redis tests.test_windows_processos tests.test_windows_energia -v 2>&1 |
+.\.venv\Scripts\python -B -W error::ResourceWarning -m unittest tests.test_windows_piloto_redis tests.test_windows_processos tests.test_windows_energia tests.test_windows_latencia -v 2>&1 |
   Tee-Object -FilePath (Join-Path $cp "testes.txt")
 ```
 
 Esperado: o hash do commit da branch `windows`; `Docker Desktop 4.103.0 (…)`;
 uma linha `desktop-linux` em `docker context ls` (nome confirmado no CP0);
-`Ran 42 tests … OK`. Antes de R2, conferir que tela e suspensão na tomada estão
+`Ran 53 tests … OK` (42 até 28ff3c4). Antes de R2, conferir que tela e suspensão na tomada estão
 em **Nunca** e o notebook na tomada: o kit recusa começar (código 2, `FALHA:`)
 se não estiverem.
 Se algum teste falhar no Windows, **parar** e copiar `testes.txt`.

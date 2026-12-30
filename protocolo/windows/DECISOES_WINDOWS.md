@@ -327,3 +327,47 @@ invalidaria rodadas por defeito do instrumento. Não implementado.
 
 [RELATADO pela autora, 30/12/2026] As imagens Redis foram carregadas no W-DVMM
 com os **mesmos IDs do Linux** (W15). Falta o registro do W-WSL2.
+
+## 9. Latência do Redis no Windows
+
+### 9.1 Defeito herdado e correção no kit Windows
+
+[RELATADO pela autora] No piloto Redis W-DVMM (N = 1, 4, 16, 32, todas
+válidas), a latência saiu `confiavel = False` em todas as rodadas. É o mesmo
+defeito da campanha Linux ([RELATORIO_REDIS.md](../../resultados/redis/RELATORIO_REDIS.md),
+seções 7.6 e 8.4): `redis_latencia.escolher_arquivo` lê
+`medicao-latencia_GET_command_run_1.hgrm`, que no memtier 2.5.1 é um log de
+intervalos com histogramas compactados, e não a tabela de percentis.
+
+Correção **só no kit Windows** (`scripts/windows/latencia_win.py`;
+`scripts/redis_latencia.py` e os demais arquivos do Linux não mudam): lê a
+tabela `medicao-latencia_GET_command_run_1.txt` com as funções existentes de
+`redis_latencia` (`ler_hgrm`, `contagens`, `somar`, `percentil`,
+`faixa_resolucao`), mantém as conferências por par contra o p50/p99 do JSON do
+memtier e contra o `ops_get`, e usa a folga de 0,0055 ms do recálculo
+exploratório do Linux (`scripts/analise_redis_exploratoria.py`, `latencia_txt`;
+o `.txt` tem 2 casas e o JSON 3). Se uma conferência falha, só a latência fica
+não confiável; a rodada e o throughput continuam válidos (como no Linux).
+
+Pilotos já feitos: `scripts/windows/recalcular_latencia_win.py` recalcula em
+modo somente leitura, numa pasta nova ao lado da do piloto, com o SHA-256 de
+cada arquivo lido; os originais não mudam.
+
+### 9.2 p99 agregado como métrica secundária planejada — [PROPOSTA]
+
+No estudo Windows, o **p99 agregado da latência GET** (histogramas `.txt` dos
+pares somados; percentil da distribuição somada; método da seção 9.1) passa a
+ser **métrica secundária planejada**, definida antes dos dados oficiais, com as
+conferências da seção 9.1 como condição para a latência da rodada entrar na
+análise. O p50 agregado, a mediana dos p99 por par e o pior p99 entre pares
+ficam como descritivos. A latência é de loop fechado (sem correção de omissão
+coordenada), como no Linux.
+
+**No Linux, a latência continua exploratória** (resultado pré-registrado "sem
+resultado", seção 7.6 do relatório; recálculo da seção 8.4 não substitui o
+pré-registro). Esta proposta não muda nada do Linux.
+
+Pendências antes de congelar: conferir num piloto Windows recalculado que todos
+os pares passam nas conferências; e checar que a grade de 0,01 ms do `.txt` é
+fina o bastante para o N=1 (no Linux, a diferença do p99 em N=1 ficou abaixo da
+grade e não foi interpretada).

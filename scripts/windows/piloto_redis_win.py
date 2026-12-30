@@ -50,7 +50,8 @@ from scripts import redis_capacidade as capacidade
 from scripts import redis_prototipo as prototipo
 from scripts import redis_sessao as rs
 from scripts.orchestrator import gerar_sha256sums
-from scripts.windows import backend_win, codigos_saida_win, energia_win, processos_win
+from scripts.windows import (backend_win, codigos_saida_win, energia_win, latencia_win,
+                             processos_win)
 from scripts.windows.coletor_win import ColetorWin, capturar_janela_win, resumir_janela_win
 from scripts.windows.piloto_sysbench_win import (
     DESTINO_PADRAO,
@@ -79,6 +80,7 @@ ARQUIVOS_CODIGO = (
     "scripts/windows/coletor_win.py", "scripts/windows/backend_win.py",
     "scripts/redis_prototipo.py", "scripts/redis_sessao.py", "scripts/redis_cliente.py",
     "scripts/redis_metricas.py", "scripts/redis_latencia.py", "scripts/redis_capacidade.py",
+    "scripts/windows/latencia_win.py",
     "scripts/baseline.py", "scripts/host_monitor.py", "scripts/orchestrator.py",
 )
 
@@ -363,7 +365,9 @@ def executar_rodada_win(pasta_sessao, backend, ordem, n, n_anterior, *, ler_ram_
         if codigo == 0 and not resumo["erros_limpeza"] and not rodada.falhas_instrumentacao:
             try:
                 resumo.update(rodada.auditar())
-                resumo["metricas"] = rs.metricas_rodada(rodada)
+                # Latência pela tabela .txt (o .hgrm do memtier é log compactado).
+                resumo["metricas"] = latencia_win.metricas_rodada_win(
+                    rodada, rs.metricas_rodada(rodada))
             except (RuntimeError, OSError, ValueError, KeyError) as erro:
                 resumo["erro_validacao"] = f"{type(erro).__name__}: {erro}"
                 resumo["janela_validada_funcionalmente"] = False
