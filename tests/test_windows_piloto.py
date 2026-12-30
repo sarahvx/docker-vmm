@@ -178,6 +178,10 @@ class TestBackend(unittest.TestCase):
         self.assertEqual(backend_win.inferir_backend(evid), "W-WSL2")
 
 
+LIMPO = lambda fotos: {"ok": True, "motivos": [], "duracao_s": 60, "limite_cpus_logicas": 0.5,
+                       "cpu_externa_cpus_logicas": 0.1, "top": []}
+
+
 class TestMetricasColetor(unittest.TestCase):
     def leitura(self, tempos, disp=2 * 2**30):
         return {"cpus": [dict(zip(coletor_win.CAMPOS_TEMPO, t)) for t in tempos],
@@ -185,45 +189,65 @@ class TestMetricasColetor(unittest.TestCase):
                 "pagefile_total_bytes": 2**30, "pagefile_usado_bytes": 2**28}
 
     def test_porcentagens(self):
+        # Método aprovado: Δ(user+system)/Δt, não depende do idle.
         a = self.leitura([(10, 5, 85, 0, 0), (0, 0, 100, 0, 0)])
         b = self.leitura([(12, 6, 87, 1, 0), (0, 0, 104, 0, 0)])
-        m = coletor_win.calcular_metricas_win(a, b)
-        self.assertAlmostEqual(m["cpu0_pct"], 60.0)
+        m = coletor_win.calcular_metricas_win(a, b, 4.0)
+        self.assertAlmostEqual(m["cpu0_pct"], 75.0)
         self.assertAlmostEqual(m["cpu1_pct"], 0.0)
-        self.assertAlmostEqual(m["cpu_total_pct"], 300 / 9)
+        self.assertAlmostEqual(m["cpu_total_pct"], 100 * 3 / (4 * 2))
+        self.assertAlmostEqual(m["cpu_logicas_equivalentes"], 0.75)
         self.assertEqual(m["pswpin_delta_paginas"], "")  # W4: vazio, não zero
         self.assertEqual(m["ram_disponivel_kib"], 2 * 2**20)
         self.assertEqual(m["swap_usada_kib"], 2**18)
         self.assertEqual(m["deltas_invalidos"], "")
+        self.assertIsNone(m["hv_cpu_logicas"])
 
-    def test_delta_negativo_de_uma_cpu_nao_invalida_a_amostra(self):
-        # psutil documenta tempos por CPU que diminuem no Windows (issues 392/645/1210).
+    def test_recuo_nao_e_cortado_em_zero(self):
+        # Corte em zero (967905c) inflava a CPU; agora o recuo entra com sinal.
         a = self.leitura([(10, 5, 85, 0, 0), (1, 1, 10, 0, 0)])
         b = self.leitura([(9.99, 5.5, 85.5, 0, 0), (2, 1, 11, 0, 0)])
-        m = coletor_win.calcular_metricas_win(a, b)
+        m = coletor_win.calcular_metricas_win(a, b, 1.0)
         self.assertEqual(m["deltas_invalidos"], "")
-        self.assertEqual(m["cpus_delta_negativo"], "cpu0")
+        self.assertEqual(m["cpus_delta_negativo"], "cpu0")      # só auditoria
         self.assertAlmostEqual(m["maior_regressao_cpu_s"], 0.01)
-        self.assertAlmostEqual(m["cpu0_pct"], 50.0)
-        self.assertAlmostEqual(m["cpu_total_pct"], 100 * 1.5 / 3)
+        self.assertAlmostEqual(m["cpu0_pct"], 49.0)
+        self.assertAlmostEqual(m["cpu_total_pct"], 100 * 1.49 / 2)
 
-    def test_cpu_sem_avanco_fica_vazia(self):
-        a = self.leitura([(10, 5, 85, 0, 0), (1, 1, 10, 0, 0)])
-        b = self.leitura([(10, 5, 85, 0, 0), (2, 1, 11, 0, 0)])
-        m = coletor_win.calcular_metricas_win(a, b)
-        self.assertIsNone(m["cpu0_pct"])
-        self.assertEqual(m["cpus_sem_avanco"], "cpu0")
+    def test_recuo_se_compensa_na_janela(self):
+        # O idle recua e o system sobe numa leitura; na seguinte se corrige.
+        l0 = self.leitura([(0, 0, 0, 0, 0)])
+        l1 = self.leitura([(0.2, 1.3, -0.5, 0, 0)])
+        l2 = self.leitura([(0.4, 0.6, 1.0, 0, 0)])
+        m1 = coletor_win.calcular_metricas_win(l0, l1, 1.0)
+        m2 = coletor_win.calcular_metricas_win(l1, l2, 1.0)
+        self.assertGreater(m1["cpu0_pct"], 100)
+        self.assertLess(m2["cpu0_pct"], 0)
+        self.assertAlmostEqual((m1["cpu0_pct"] + m2["cpu0_pct"]) / 2, 50.0)
+
+    def test_suficiencia_nao_depende_do_idle(self):
+        a = self.leitura([(10, 5, 85, 0, 0)])
+        b = self.leitura([(10, 5, 80, 0, 0)])          # nenhum avanço, idle recua
+        m = coletor_win.calcular_metricas_win(a, b, 1.0)
         self.assertEqual(m["deltas_invalidos"], "")
+        self.assertAlmostEqual(m["cpu_total_pct"], 0.0)
         diag = coletor_win.diagnosticar_amostra(
             {**m, "intervalo_s": 1.0, "prazos_periodicos_pulados": 0}, 1.0)
         self.assertFalse(diag["amostra_com_valores_invalidos"])
 
-    def test_nenhuma_cpu_avanca_invalida(self):
+    def test_intervalo_invalido(self):
         a = self.leitura([(10, 5, 85, 0, 0)])
-        b = self.leitura([(9, 5, 85, 0, 0)])
-        m = coletor_win.calcular_metricas_win(a, b)
-        self.assertIsNone(m["cpu_total_pct"])
-        self.assertEqual(m["deltas_invalidos"], "cpu")
+        b = self.leitura([(11, 5, 85, 0, 0)])
+        for dt in (None, 0.0):
+            m = coletor_win.calcular_metricas_win(a, b, dt)
+            self.assertIsNone(m["cpu_total_pct"])
+            self.assertEqual(m["deltas_invalidos"], "intervalo")
+
+    def test_hipervisor_em_paralelo(self):
+        a = {**self.leitura([(1, 1, 1, 0, 0)]), "hv_total_run_time_pct_soma": 30.0}
+        b = {**self.leitura([(2, 1, 1, 0, 0)]), "hv_total_run_time_pct_soma": 412.5}
+        m = coletor_win.calcular_metricas_win(a, b, 1.0)
+        self.assertAlmostEqual(m["hv_cpu_logicas"], 4.125)
 
     def test_primeira_amostra(self):
         m = coletor_win.calcular_metricas_win(None, self.leitura([(1, 1, 1, 0, 0)]))
@@ -386,7 +410,8 @@ class TestSessaoPiloto(unittest.TestCase):
                                      fabrica_coletor=ColetorFalso,
                                      energia=kw.pop("energia", lambda: ENERGIA_OK),
                                      espera=kw.pop("espera", SEM_ESPERA),
-                                     fotografar_processos=kw.pop("fotos", FOTOS_FALSAS()))
+                                     fotografar_processos=kw.pop("fotos", FOTOS_FALSAS()),
+                                     limpeza=kw.pop("limpeza", LIMPO))
 
     def test_destino_dentro_de_resultados_e_recusado(self):
         with self.assertRaises(ValueError):
@@ -431,6 +456,17 @@ class TestEnergiaEEsperaSysbench(TestSessaoPiloto):
     def sessao(self, tmp):
         pasta = next(Path(tmp).glob("PILOTO_sysbench_*"))
         return pasta, json.loads((pasta / "sessao_piloto.json").read_text(encoding="utf-8"))
+
+    def test_notebook_sujo_nao_roda(self):
+        sujo = lambda f: {"ok": False, "motivos": ["notebook não está limpo: CPU externa 2.1"],
+                          "duracao_s": 60, "limite_cpus_logicas": 0.5,
+                          "cpu_externa_cpus_logicas": 2.1, "top": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = DockerFalso()
+            self.assertEqual(self.executar(self.args(Path(tmp)), docker=docker, limpeza=sujo), 2)
+            self.assertFalse(any(a[0] == "volume" for a in docker.chamadas))
+            _, s = self.sessao(tmp)
+            self.assertIn("notebook não está limpo: CPU externa 2.1", s["parada"]["detalhes"])
 
     def test_energia_recusada_nao_roda(self):
         with tempfile.TemporaryDirectory() as tmp:

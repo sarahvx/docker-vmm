@@ -46,7 +46,7 @@ checkpoint CP0 ([CHECKPOINT_CP0_AMBIENTE.md](CHECKPOINT_CP0_AMBIENTE.md)).
 | W4 | No gate, a métrica de swap passa a ser a variação do uso do arquivo de paginação (KiB); `Pages Input/Output` só entram se a definição oficial for confirmada. As colunas `pswp*` não são preenchidas com zero. | **APROVADA** | |
 | W5 | Gate por backend Windows: K = 8 baselines de 60 s, regra v1 (máx × 1,25 + folga; mín × 0,90; 0 reprovações no leave-one-out), reboot limpo antes de cada baseline, mesma identidade de código; arquivos em `config/windows/limiares_W-DVMM.json` e `config/windows/limiares_W-WSL2.json`. | **APROVADA** | A aprovação de cada calibração é da autora. |
 | W6 | Validação retrospectiva do gate com um baseline "sujo" gravado de propósito (ex.: navegador aberto), que o gate deve reprovar. | **APROVADA** | |
-| W7 | Níveis de N do Sysbench e do Redis, escolhidos a partir de pilotos de capacidade no Windows. | **Redis: APROVADA** (N = 1, 4, 16, 32 pares; seção 10.4); Sysbench: EM ABERTO | Ponto de partida a testar: Sysbench 1, 4, 16, 64; Redis 1, 4, 16, 32. |
+| W7 | Níveis de N do Sysbench e do Redis, escolhidos a partir de pilotos de capacidade no Windows. | **APROVADA**: Redis N = 1, 4, 16, 32 pares (seção 10.4); Sysbench N = 1, 4, 16, 64 (seção 12.1) | Ponto de partida a testar: Sysbench 1, 4, 16, 64; Redis 1, 4, 16, 32. |
 | W8 | Sessões e ordem (ABBA/BAAB, 15 blocos, 30 rodadas válidas por backend × N). | EM ABERTO | O calendário noturno do desenho (seção 9) propõe uma única sequência de noites para os dois benchmarks; isso faz parte desta decisão. |
 | W9 | Coletor com psutil 7.2.2 fixado por hash (wheel `psutil-7.2.2-cp37-abi3-win_amd64.whl`, SHA-256 `eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988`), lendo tempos brutos; conferência cruzada com ctypes (`GetSystemTimes`, `GetPerformanceInfo`) nos checkpoints. | **APROVADA** | |
 | W10 | Novas sementes mestras, uma por benchmark, escolhidas e comitadas antes do sorteio; sessão k: S+k; continuações: S+10+k; blocos extras: S+20+k. | **APROVADA** (método) | [PENDENTE] Os valores das sementes ainda não foram escolhidos; os do desenho eram só ilustrativos. |
@@ -476,3 +476,99 @@ Sysbench invalidar por amostragem insuficiente (8.4), critérios do CP2c.
 
 Pilotos Redis: latência recalculada (26d6f38), confiável nas 8 rodadas dos dois
 backends, em [PILOTOS_REDIS_RESULTADOS.md](PILOTOS_REDIS_RESULTADOS.md).
+
+## 12. CP2b registrado, método de CPU no coletor, notebook limpo e caminho até a campanha
+
+### 12.1 Aprovações da autora
+
+[RELATADO pela autora] Aprovados:
+
+- **W7 do Sysbench: N = 1, 4, 16, 64**, a partir dos pilotos de capacidade
+  ([PILOTOS_SYSBENCH_RESULTADOS.md](PILOTOS_SYSBENCH_RESULTADOS.md)). Com o
+  Redis (10.4), W7 fica fechada.
+- **Limites do CP2c como escritos**
+  ([CHECKPOINT_CP2c_CONFERENCIA_INSTRUMENTO.md](CHECKPOINT_CP2c_CONFERENCIA_INSTRUMENTO.md)).
+  Correção de texto em A1: a RAM do host é 12.596.011.008 bytes (~11,73 GiB),
+  não 16 GiB; 16 MiB e 64 MiB são 0,13 % e 0,53 % dela.
+
+### 12.2 CP2b aceito
+
+[RELATADO] CP2b aceito em 30/12/2026 (`CP2b_20261230_154411`). A tabela e a
+leitura estão no registro do checkpoint
+([CHECKPOINT_CP2b_DIAGNOSTICO_CPU.md](CHECKPOINT_CP2b_DIAGNOSTICO_CPU.md)).
+
+- O PDH comum foi reprovado.
+- A execução `CP2b_20261230_151026` foi descartada: o repouso deu 2,93 CPUs
+  lógicas, por um programa em segundo plano.
+
+### 12.3 Método aprovado no coletor (8.3 e 11)
+
+Implementado em `scripts/windows/coletor_win.py` [VERIFICADO em testes
+simulados; PENDENTE conferência no Windows]:
+
+- **Ocupação:** `cpu_total_pct` = 100 · ΣΔ(user+system) / (Δt monotônico ·
+  CPUs), sem corte em zero.
+  - `cpu<i>_pct` = 100 · Δ(user+system) / Δt, por CPU lógica.
+  - `cpu_logicas_equivalentes` = ΣΔ(user+system) / Δt.
+  - Uma amostra isolada pode sair abaixo de 0 % ou acima de 100 %; o recuo se
+    compensa na janela, cuja média é a que se usa.
+- **Hipervisor em paralelo:** coluna `hv_cpu_logicas` = soma de
+  `\Hyper-V Hypervisor Logical Processor(*)\% Total Run Time` / 100.
+  - Fica vazia se o contador não existir, e isso não derruba o coletor.
+  - A média da janela vai no resumo (`hv_cpu_logicas`), ao lado de
+    `cpu_logicas_equivalentes`.
+- **Suficiência sem idle:**
+  - `deltas_invalidos` só marca Δt não positivo (`intervalo`).
+  - RAM e pagefile inconsistentes continuam invalidando a amostra.
+  - Cadência, tolerância e quantidade mínima de amostras são as mesmas
+    (`baseline.avaliar_suficiencia`, sem mudança).
+  - O corte em zero de 967905c **sai** do coletor.
+  - `cpus_delta_negativo`, `cpus_sem_avanco` e `maior_regressao_cpu_s` ficam
+    como auditoria.
+
+### 12.4 Checagem de notebook limpo — [PROPOSTA provisória]
+
+Antes de qualquer rodada, nos dois kits, depois das demais pré-condições:
+
+1. 60 s de repouso entre duas leituras de CPU por processo;
+2. a CPU externa (10.2) e os 10 maiores processos, com a categoria de cada um,
+   vão para `sessao_piloto.json` (`notebook_limpo`) e para a tela;
+3. o kit **recusa** começar (código 2, pré-condição) se a CPU externa passar de
+   **0,5 CPU lógica** (~4 % das 12), ou se a leitura falhar.
+
+O limite de 0,5 é provisório e igual ao valor provisório de L (10.3). Os dois
+são revistos com a CPU externa dos repousos limpos do roteiro combinado.
+Motivo: a execução descartada do CP2b (2,93 CPUs em repouso) teria sido
+recusada.
+
+### 12.5 Caminho até a campanha (ordem; nada disto implementado)
+
+1. **Roteiro combinado**
+   ([ROTEIRO_CP2c_REPOUSO_REDIS_DVMM.md](ROTEIRO_CP2c_REPOUSO_REDIS_DVMM.md)):
+   CP2c, repousos limpos com CPU externa e repetição diagnóstica do piloto
+   Redis no W-DVMM.
+2. **Decisões da autora** com esses dados:
+   - L e o limite do notebook limpo (10.3, 12.4);
+   - a lista de nomes do backend (10.2);
+   - a Manutenção Automática (7.2);
+   - se o Sysbench invalida por amostragem insuficiente (8.4);
+   - o resultado do CP2c.
+3. **Calibração K = 8 e gate de baseline Windows:**
+   - K = 8 rodadas por nível e backend, para o desvio entre rodadas;
+   - o gate de baseline do host (CPU externa, RAM, energia) que libera cada
+     sessão;
+   - os limiares fixados antes dos dados oficiais.
+4. **Sorteio:** ordem dos backends, dos níveis e dos blocos, com semente
+   registrada e plano gravado antes da primeira sessão.
+5. **Executor de sessão Windows:**
+   - roda um bloco do plano num backend;
+   - aplica as pré-condições (energia, notebook limpo, backend, imagens);
+   - grava a sessão no formato oficial, sem o rótulo de piloto.
+6. **Continuação:** retomar um plano interrompido a partir da última rodada
+   válida, sem repetir nem pular rodadas, registrando a interrupção.
+7. **Verificação:** um verificador somente leitura da campanha que confere
+   SHA256, completude do plano, validade de cada rodada, backend e versão por
+   sessão, e os códigos de saída.
+8. **Protocolo congelado:** documento final do protocolo Windows com as
+   decisões fechadas e o commit e a tag do código usado; só então os dados
+   oficiais.

@@ -160,3 +160,47 @@ def resumo_curto(comparacao):
             "top_por_nome": comparacao["top_por_nome"],
             "top_externos": [{k: x[k] for k in ("nome", "cpus_logicas")}
                              for x in comparacao["top_externos"][:5]]}
+
+
+# ---------------------------------------------------------------- notebook limpo
+
+LIMPEZA_DURACAO_S = 60
+LIMPEZA_LIMITE_CPUS = 0.5     # [PROPOSTA provisória], DECISOES_WINDOWS.md, 12.4
+LIMPEZA_TOP = 10
+
+
+def checar_notebook_limpo(fotografar_processos=None, *, duracao_s=LIMPEZA_DURACAO_S,
+                          limite=LIMPEZA_LIMITE_CPUS, dormir=time.sleep):
+    """Antes da sessão: 60 s de repouso, CPU externa e os 10 maiores processos.
+
+    Só leitura. Recusa (ok=False) se a CPU externa média passar de `limite` CPUs
+    lógicas, ou se a leitura falhar (sem leitura = não validado).
+    """
+    fotografar_processos = fotografar_processos or foto_processos
+    inicio = fotografar(fotografar_processos)
+    dormir(duracao_s)
+    fim = fotografar(fotografar_processos)
+    c = comparar(inicio, fim, top=LIMPEZA_TOP)
+    base = {"duracao_s": duracao_s, "limite_cpus_logicas": limite}
+    if c.get("estado") != "ok":
+        return {**base, "ok": False, "cpu_externa_cpus_logicas": None, "top": [],
+                "motivos": [f"checagem de notebook limpo sem leitura: {c.get('motivo', c.get('estado'))}"]}
+    externa = c["cpu_externa_cpus_logicas"]
+    top = [{k: x[k] for k in ("pid", "nome", "categoria", "cpus_logicas")} for x in c["top"]]
+    ok = externa <= limite
+    motivos = [] if ok else [
+        f"notebook não está limpo: CPU externa {externa:.3f} > {limite} CPU lógica em "
+        f"{duracao_s} s de repouso; maiores externos: " + ", ".join(
+            f"{x['nome']} {x['cpus_logicas']:.3f}" for x in c["top_externos"][:3])]
+    return {**base, "ok": ok, "cpu_externa_cpus_logicas": externa,
+            "cpu_por_categoria": {k: v["cpus_logicas"] for k, v in c["cpu_por_categoria"].items()},
+            "top": top, "motivos": motivos}
+
+
+def imprimir_limpeza(resultado):
+    print(f"Notebook limpo ({resultado['duracao_s']} s de repouso): CPU externa "
+          f"{resultado['cpu_externa_cpus_logicas']} (limite {resultado['limite_cpus_logicas']}) — "
+          f"{'ok' if resultado['ok'] else 'RECUSADO'}", flush=True)
+    for x in resultado["top"]:
+        print(f"  {x['cpus_logicas']:7.3f}  {x['categoria']:8s} {x['nome']} (pid {x['pid']})",
+              flush=True)

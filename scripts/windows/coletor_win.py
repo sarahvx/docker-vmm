@@ -19,7 +19,7 @@ Diferenças em relação ao Linux:
   uma CPU ociosa pode ficar um intervalo inteiro sem atualizar os contadores
   [HIPÓTESE]. A regra herdada do Linux marcava a amostra inteira como inválida,
   o que reprova a suficiência amostral e, no kit Redis, invalida a rodada.
-  Agora [PROPOSTA, só nos kits Windows]: delta negativo vira zero (como o
+  Em 967905c (SUBSTITUÍDO pelo método aprovado, abaixo): delta negativo virava zero (como o
   psutil), a CPU sem avanço fica com porcentagem vazia, e os dois casos são
   registrados nas colunas cpus_delta_negativo, cpus_sem_avanco e
   maior_regressao_cpu_s. A amostra só é inválida se o conjunto das CPUs não
@@ -29,6 +29,19 @@ Diferenças em relação ao Linux:
   inflar o uso de CPU (ou reduzir, se o contador volta na leitura seguinte).
   Viés quantificado em scripts/windows/ocupacao_cpu_win.py; diagnóstico no
   CP2b (scripts/windows/diagnostico_cpu_win.py). DECISOES_WINDOWS.md, seção 8.
+- MÉTODO APROVADO (DECISOES_WINDOWS.md, seções 8.3 e 11), a partir deste
+  commit: ocupação = Δ(user + system) / Δt monotônico, por CPU lógica e no
+  total, SEM corte em zero e sem usar o idle no denominador. cpu_total_pct =
+  100 · ΣΔ(user+system) / (Δt · CPUs); cpu_logicas_equivalentes = ΣΔ(user+system) / Δt.
+  Por amostra o valor pode sair < 0 ou > 100 % (o recuo do idle infla o system
+  numa leitura e o devolve na seguinte); na janela ele se compensa. Em
+  paralelo, o hipervisor: PDH "\Hyper-V Hypervisor Logical Processor(*)\%
+  Total Run Time" (soma das LPs / 100 = hv_cpu_logicas); vazio se o contador
+  não existir. A suficiência amostral não depende mais do idle: a amostra só é
+  inválida por Δt não positivo, RAM ou pagefile inconsistentes (como antes,
+  sem afrouxar cadência nem quantidade mínima). As colunas cpus_delta_negativo,
+  cpus_sem_avanco e maior_regressao_cpu_s continuam, só para auditoria; o
+  método do corte em zero (967905c) não é mais usado.
 - O pai fala com o filho por stdin, mas sem select (no Windows o select só
   aceita sockets): uma thread lê o pipe e acorda o laço por um Event.
 - No Windows o filho nasce num grupo de processos novo
@@ -46,6 +59,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from scripts.baseline import _amostras_janela, _media_desvio, avaliar_suficiencia
 from scripts.host_monitor import (
@@ -64,20 +78,57 @@ LIMITE_PRONTO_S = 10
 
 # ---------------------------------------------------------------- leitores
 
-def leitor_psutil():
-    """Uma leitura do sistema. psutil é importado só aqui (os testes não o exigem)."""
-    import psutil
+CONTADOR_HV = r"\Hyper-V Hypervisor Logical Processor(*)\% Total Run Time"
 
-    cpus = psutil.cpu_times(percpu=True)
-    memoria = psutil.virtual_memory()
-    pagefile = psutil.swap_memory()
-    return {
-        "cpus": [{campo: float(getattr(t, campo, 0.0)) for campo in CAMPOS_TEMPO} for t in cpus],
-        "ram_total_bytes": int(memoria.total),
-        "ram_disponivel_bytes": int(memoria.available),
-        "pagefile_total_bytes": int(pagefile.total),
-        "pagefile_usado_bytes": int(pagefile.used),
-    }
+
+class LeitorPsutil:
+    """Uma leitura do sistema, com o hipervisor em paralelo (PDH, se existir)."""
+
+    def __init__(self):
+        self.pdh, self.hv_erro = None, None
+        try:
+            from scripts.windows.diagnostico_cpu_win import Pdh
+            self.pdh = Pdh((CONTADOR_HV,))
+            if CONTADOR_HV in self.pdh.ausentes:
+                self.hv_erro = f"contador ausente: {self.pdh.ausentes[CONTADOR_HV]}"
+                self.pdh = None
+        except Exception as erro:  # o hipervisor é paralelo: não derruba o coletor
+            self.pdh, self.hv_erro = None, f"{type(erro).__name__}: {erro}"
+
+    def ler_hv(self):
+        if self.pdh is None:
+            return None
+        try:
+            valores = self.pdh()[CONTADOR_HV]
+        except Exception as erro:
+            self.hv_erro = f"{type(erro).__name__}: {erro}"
+            return None
+        if "erro" in valores:
+            return None
+        por_lp = [v for k, v in valores.items() if k != "_Total" and v is not None]
+        return sum(por_lp) if por_lp else None
+
+    def __call__(self):
+        import psutil
+
+        cpus = psutil.cpu_times(percpu=True)
+        memoria = psutil.virtual_memory()
+        pagefile = psutil.swap_memory()
+        return {
+            "cpus": [{campo: float(getattr(t, campo, 0.0)) for campo in CAMPOS_TEMPO}
+                     for t in cpus],
+            "ram_total_bytes": int(memoria.total),
+            "ram_disponivel_bytes": int(memoria.available),
+            "pagefile_total_bytes": int(pagefile.total),
+            "pagefile_usado_bytes": int(pagefile.used),
+            "hv_total_run_time_pct_soma": self.ler_hv(),
+        }
+
+
+def leitor_psutil():
+    """Compatibilidade: uma leitura sem hipervisor."""
+    leitura = LeitorPsutil.__call__(SimpleNamespace(ler_hv=lambda: None))
+    return leitura
 
 
 class LeitorSimulado:
@@ -104,7 +155,7 @@ class LeitorSimulado:
 
 def criar_leitor(nome):
     if nome == "psutil":
-        return leitor_psutil
+        return LeitorPsutil()
     if nome == "simulado":
         return LeitorSimulado()
     raise ValueError(f"leitor desconhecido: {nome}")
@@ -112,8 +163,11 @@ def criar_leitor(nome):
 
 # ---------------------------------------------------------------- métricas
 
-def calcular_metricas_win(antes, depois):
-    """Converte duas leituras em porcentagens e memória (KiB), como no Linux."""
+def calcular_metricas_win(antes, depois, dt_s=None):
+    """Converte duas leituras em ocupação de CPU (método aprovado) e memória (KiB).
+
+    dt_s: intervalo monotônico entre as leituras. Sem dt_s (ou ≤ 0) a CPU fica vazia.
+    """
     cpus = depois["cpus"]
     dados = {
         "cpus_logicas_online": len(cpus),
@@ -126,37 +180,35 @@ def calcular_metricas_win(antes, depois):
     }
     anomalias, negativas, sem_avanco = [], [], []
     maior_regressao = 0.0
-    ocupado_total = soma_total = 0.0
+    ocupado_total = 0.0
+    valido = antes is not None and dt_s is not None and dt_s > 0
     for indice, atual in enumerate(cpus):
         porcentagem = None
         if antes is not None:
             anterior = antes["cpus"][indice]
-            deltas = {}
-            for campo in ("user", "system", "idle"):
-                delta = atual[campo] - anterior[campo]
-                if delta < 0:
-                    maior_regressao = max(maior_regressao, -delta)
-                    delta = 0.0     # como psutil._cpu_times_deltas
-                deltas[campo] = delta
-            if any(atual[c] - anterior[c] < 0 for c in ("user", "system", "idle")):
+            deltas = {c: atual[c] - anterior[c] for c in ("user", "system", "idle")}
+            # Auditoria apenas (não decide nada): recuos e CPUs sem avanço.
+            if min(deltas.values()) < 0:
                 negativas.append(f"cpu{indice}")
-            total = sum(deltas.values())
-            if total <= 0:
+                maior_regressao = max(maior_regressao, -min(deltas.values()))
+            if sum(max(0.0, d) for d in deltas.values()) <= 0:
                 sem_avanco.append(f"cpu{indice}")
-            else:
-                ocupado = deltas["user"] + deltas["system"]
-                porcentagem = 100 * ocupado / total
-                ocupado_total += ocupado
-                soma_total += total
+            ocupado = deltas["user"] + deltas["system"]
+            ocupado_total += ocupado
+            if valido:
+                porcentagem = 100 * ocupado / dt_s
         dados[f"cpu{indice}_pct"] = porcentagem
-    total_pct = 100 * ocupado_total / soma_total if antes is not None and soma_total > 0 else None
-    if antes is not None and total_pct is None:
-        anomalias.append("cpu")
-    dados["cpu_total_pct"] = total_pct
-    dados["cpu_logicas_equivalentes"] = None if total_pct is None else total_pct * len(cpus) / 100
+    if antes is not None and not valido:
+        anomalias.append("intervalo")
+    dados["cpu_total_pct"] = 100 * ocupado_total / (dt_s * len(cpus)) if valido else None
+    dados["cpu_logicas_equivalentes"] = ocupado_total / dt_s if valido else None
     dados["cpus_delta_negativo"] = ",".join(negativas)
     dados["cpus_sem_avanco"] = ",".join(sem_avanco)
     dados["maior_regressao_cpu_s"] = round(maior_regressao, 6)
+    hv_a = None if antes is None else antes.get("hv_total_run_time_pct_soma")
+    hv = depois.get("hv_total_run_time_pct_soma")
+    dados["hv_cpu_logicas"] = (None if hv is None or antes is None or hv_a is None
+                               else hv / 100)
     # W4: sem equivalente no Windows; vazio, nunca zero.
     dados["pswpin_delta_paginas"] = ""
     dados["pswpout_delta_paginas"] = ""
@@ -191,6 +243,13 @@ def resumir_janela_win(pasta, evento_inicio, evento_fim):
             "ram_disponivel_kib": {"media": sum(ram) / len(ram) if ram else None,
                                    "minimo": min(ram, default=None),
                                    "maximo": max(ram, default=None)},
+            # Método aprovado (8.3) e hipervisor em paralelo, em CPUs lógicas.
+            "cpu_logicas_equivalentes": _media_desvio(
+                [float(a["cpu_logicas_equivalentes"]) for a in amostras
+                 if a.get("cpu_logicas_equivalentes") not in ("", None)]),
+            "hv_cpu_logicas": _media_desvio(
+                [float(a["hv_cpu_logicas"]) for a in amostras
+                 if a.get("hv_cpu_logicas") not in ("", None)]),
             "pagefile_usado_kib": {"inicio": pagefile[0] if pagefile else None,
                                    "fim": pagefile[-1] if pagefile else None,
                                    "maximo": max(pagefile, default=None),
@@ -261,7 +320,7 @@ def coletar(pasta, rodada, intervalo, leitor, acordar, estado, pronto=None):
                          "intervalo_s": delta, "leitura_ns": leitura_ns,
                          "cpu_coletor_ns": time.process_time_ns() - cpu_inicio,
                          "tipo_amostra": tipo, "prazos_periodicos_pulados": prazos_pulados}
-                linha.update(calcular_metricas_win(anterior, atual))
+                linha.update(calcular_metricas_win(anterior, atual, delta))
                 diagnostico = diagnosticar_amostra(linha, intervalo)
                 linha.update(diagnostico)
                 linha["contadores_cpu_s"] = json.dumps(atual["cpus"], separators=(",", ":"))

@@ -262,7 +262,10 @@ class TestSessao(Base):
         return SimpleNamespace(**base)
 
     def executar(self, args, coletar=lambda: WSL2, classe=RodadaStub,
-                 energia=lambda: {"ok": True, "motivos": []}, espera=None):
+                 energia=lambda: {"ok": True, "motivos": []}, espera=None, limpeza=None):
+        limpeza = limpeza or (lambda f: {"ok": True, "motivos": [], "duracao_s": 60,
+                                         "limite_cpus_logicas": 0.5,
+                                         "cpu_externa_cpus_logicas": 0.1, "top": []})
         espera = espera or (lambda i, f: {"estado": "sem_espera", "valida": True, "motivo": "",
                                           "eventos": [], "intervalos_na_rodada": []})
         with patch.object(pr.backend_win, "copiar_settings_store", lambda *a, **k: None), \
@@ -270,7 +273,7 @@ class TestSessao(Base):
             return pr.executar_piloto(args, coletar=coletar, ler_ram_host=lambda: 8000.0,
                                       total_host_kib=lambda: 16 * 2**20,
                                       fabrica_coletor=ColetorFalso, fabrica_rodada=classe,
-                                      energia=energia, espera=espera)
+                                      energia=energia, espera=espera, limpeza=limpeza)
 
     def sessao(self):
         pasta = next(self.tmp.glob("PILOTO_redis_*"))
@@ -282,6 +285,22 @@ class TestSessao(Base):
         _, s = self.sessao()
         self.assertIn("notebook na bateria — W19", s["parada"]["detalhes"])
         self.assertEqual(s["rodadas"], [])
+
+    def test_notebook_sujo_recusa(self):
+        sujo = lambda f: {"ok": False, "motivos": ["notebook não está limpo: CPU externa 0.9"],
+                          "duracao_s": 60, "limite_cpus_logicas": 0.5,
+                          "cpu_externa_cpus_logicas": 0.9, "top": []}
+        self.assertEqual(self.executar(self.args(), limpeza=sujo), 2)
+        _, s = self.sessao()
+        self.assertIn("notebook não está limpo: CPU externa 0.9", s["parada"]["detalhes"])
+        self.assertEqual(s["notebook_limpo"]["cpu_externa_cpus_logicas"], 0.9)
+        self.assertEqual(s["rodadas"], [])
+
+    def test_sem_checagem_de_limpeza_se_energia_ja_recusou(self):
+        chamadas = []
+        energia = lambda: {"ok": False, "motivos": ["bateria"]}
+        self.executar(self.args(), energia=energia, limpeza=lambda f: chamadas.append(1))
+        self.assertEqual(chamadas, [])
 
     def test_espera_invalida_e_para_sem_contar_capacidade(self):
         chamadas = []

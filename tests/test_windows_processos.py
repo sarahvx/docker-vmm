@@ -102,6 +102,38 @@ class TestCpuExterna(unittest.TestCase):
             self.assertEqual(pw.classificar({"pid": 9, "nome": nome}), cat, nome)
 
 
+class TestNotebookLimpo(unittest.TestCase):
+    def leituras(self, cpu_edge):
+        fotos = iter([
+            foto(0, [(0, "System Idle Process", 0.0, 0.0), (7, "msedgewebview2.exe", 1.0, 10.0),
+                     (8, "vmmemWSL", 1.0, 0.0)]),
+            foto(60, [(0, "System Idle Process", 0.0, 700.0),
+                      (7, "msedgewebview2.exe", 1.0, 10.0 + cpu_edge), (8, "vmmemWSL", 1.0, 30.0)])])
+        return lambda: next(fotos)
+
+    def test_limpo(self):
+        dormiu = []
+        r = pw.checar_notebook_limpo(self.leituras(6.0), dormir=dormiu.append)
+        self.assertEqual(dormiu, [60])
+        self.assertTrue(r["ok"])
+        self.assertAlmostEqual(r["cpu_externa_cpus_logicas"], 0.1)
+        self.assertEqual(r["top"][0]["nome"], "vmmemWSL")        # backend não conta
+        self.assertNotIn(0, [x["pid"] for x in r["top"]])
+        self.assertLessEqual(len(r["top"]), 10)
+
+    def test_recusa_acima_de_meia_cpu(self):
+        r = pw.checar_notebook_limpo(self.leituras(45.0), dormir=lambda s: None)
+        self.assertFalse(r["ok"])
+        self.assertIn("msedgewebview2.exe 0.750", r["motivos"][0])
+
+    def test_leitura_com_erro_recusa(self):
+        def falha():
+            raise OSError("negado")
+        r = pw.checar_notebook_limpo(falha, dormir=lambda s: None)
+        self.assertFalse(r["ok"])
+        self.assertIn("sem leitura", r["motivos"][0])
+
+
 class TestRedisDuasLeituras(unittest.TestCase):
     def test_so_nas_marcas_da_janela(self):
         chamadas = []

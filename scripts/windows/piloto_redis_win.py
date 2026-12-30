@@ -479,7 +479,8 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     fabrica_coletor=ColetorWin, fabrica_rodada=RodadaRedisWin, agora=datetime.now,
                     energia=energia_win.conferir_energia,
                     espera=energia_win.avaliar_espera_rodada,
-                    fotografar_processos=processos_win.foto_processos):
+                    fotografar_processos=processos_win.foto_processos,
+                    limpeza=processos_win.checar_notebook_limpo):
     destino = validar_destino(args.destino)
     pasta = destino / f"PILOTO_redis_{args.backend}_{agora():%Y%m%d_%H%M%S}"
     pasta.mkdir(parents=True)
@@ -504,6 +505,12 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
         sessao["imagens"] = imagens = conferir_imagens_win()
         sessao["energia_inicio"] = en = energia()
         problemas = list(en["motivos"]) + problemas_iniciais(conf, imagens, contexto_ok, args)
+        # Notebook limpo (DECISOES_WINDOWS.md, 12.4): só se o resto passou, para
+        # não gastar 60 s numa sessão que já seria recusada.
+        if not problemas:
+            sessao["notebook_limpo"] = limpo = limpeza(fotografar_processos)
+            processos_win.imprimir_limpeza(limpo)
+            problemas += list(limpo["motivos"])
         if problemas:
             sessao["parada"] = {"motivo": "pré-condição", "detalhes": problemas}
             _fechar(pasta, sessao, coletar, args, codigo=codigos_saida_win.PRE_CONDICAO)

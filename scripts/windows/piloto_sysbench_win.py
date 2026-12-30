@@ -412,7 +412,8 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     ler_ram_host=ram_host_disponivel_mib, fabrica_coletor=ColetorWin,
                     agora=datetime.now, energia=energia_win.conferir_energia,
                     espera=energia_win.avaliar_espera_rodada,
-                    fotografar_processos=processos_win.foto_processos):
+                    fotografar_processos=processos_win.foto_processos,
+                    limpeza=processos_win.checar_notebook_limpo):
     destino = validar_destino(args.destino)
     pasta = destino / f"PILOTO_sysbench_{args.backend}_{agora():%Y%m%d_%H%M%S}"
     pasta.mkdir(parents=True)
@@ -434,6 +435,12 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
     sessao["imagem"] = imagem
     sessao["energia_inicio"] = en = energia()
     problemas = list(conf["motivos"]) + list(en["motivos"])
+    # Notebook limpo (DECISOES_WINDOWS.md, 12.4): só se o resto passou, para
+    # não gastar 60 s numa sessão que já seria recusada.
+    if not problemas:
+        sessao["notebook_limpo"] = limpo = limpeza(fotografar_processos)
+        processos_win.imprimir_limpeza(limpo)
+        problemas += list(limpo["motivos"])
     if not imagem["imagem_id"]:
         problemas.append(f"imagem {o.IMAGEM} ausente neste backend (W15)")
     elif imagem["ferramentas_faltando"]:

@@ -18,6 +18,8 @@ Ferramenta: `scripts/windows/conferencia_instrumento_win.py`.
 - **Quem executa:** a autora, na tomada, tampa aberta, tela e suspensão em
   Nunca (W19), só o PowerShell e o Docker Desktop abertos, **sem usar o
   notebook** durante cada medição.
+- **Roteiro de execução:** [ROTEIRO_CP2c_REPOUSO_REDIS_DVMM.md](ROTEIRO_CP2c_REPOUSO_REDIS_DVMM.md)
+  (junto com o repouso do diagnóstico e a repetição do piloto Redis no W-DVMM).
 - **Pré-requisitos:** CP1, CP2 e CP2b aceitos; imagem `dockervmm-benchmark:1.0`
   nos dois backends com o ID do Linux; commit desta branch com o script.
 - **Saída:** `%USERPROFILE%\evidencias_windows\CP2c_<data>_<hora>\`; dentro dela,
@@ -127,11 +129,14 @@ Get-ChildItem $cp -Recurse -File | Where-Object Name -ne "SHA256SUMS.txt" |
   Set-Content (Join-Path $cp "SHA256SUMS.txt") -Encoding ascii
 ```
 
-## Critério de aceite — definido antes dos dados [PROPOSTA]
+## Critério de aceite — definido antes dos dados (APROVADO pela autora, DECISOES_WINDOWS.md, 12.1)
 
 Os limiares estão no código (`LIMITES` em `conferencia_instrumento_win.py`) e
-neste texto, com os mesmos valores. Não mudam depois de ver as medições. A
-autora aprova ou muda os valores **antes** de executar o CP2c.
+neste texto, com os mesmos valores. Não mudam depois de ver as medições.
+[RELATADO] A autora aprovou os limites **como escritos**, antes de executar o
+CP2c. A única correção posterior foi de texto: a justificativa de A1 citava
+16 GiB; o host tem 12.596.011.008 bytes, e os percentuais foram recalculados
+(os limites em MiB não mudaram).
 
 **Condições da execução**, todas obrigatórias:
 
@@ -162,7 +167,7 @@ vez e, se falhar de novo, registrar. Não conta como reprovação do relógio.
 
 | # | Critério | Limite | Por quê |
 |---|---|---|---|
-| A1 | psutil × GlobalMemoryStatusEx | mediana da diferença absoluta ≤ 16 MiB e p95 ≤ 64 MiB | Os freios usam 2048 e 1024 MiB. 64 MiB é ~3 % do freio menor e ~0,4 % de 16 GiB. |
+| A1 | psutil × GlobalMemoryStatusEx | mediana da diferença absoluta ≤ 16 MiB e p95 ≤ 64 MiB | Os freios usam 2048 e 1024 MiB: 64 MiB é 3,1 % do freio de 2048 MiB e 6,25 % do de 1024 MiB. RAM do host: 12.596.011.008 bytes (12.012,5 MiB, ~11,73 GiB); 16 MiB é 0,13 % e 64 MiB é 0,53 % dela. |
 | A2 | psutil × PDH `\Memory\Available Bytes` | os mesmos limites | Segunda fonte independente da API. |
 
 A segunda fonte é lida logo depois do psutil, no mesmo tique. Uma diferença

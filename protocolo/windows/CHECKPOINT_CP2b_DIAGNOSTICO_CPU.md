@@ -163,3 +163,35 @@ de ver os dados [PROPOSTA]:
 - Se a carga dos containers **não aparece** nas fontes do Windows (sobe ~0 de
   repouso para N4) mas aparece no hipervisor, a CPU da VM não é vista pela
   partição raiz, e a medida de CPU do host deve vir do hipervisor.
+
+## Registro da execução (30/12/2026)
+
+[RELATADO pela autora] **CP2b aceito**, pasta
+`%USERPROFILE%\evidencias_windows\CP2b_20261230_154411`, com a versão do
+script anterior à gravação da CPU externa (por isso o repouso da CPU externa
+é medido de novo no roteiro combinado,
+[ROTEIRO_CP2c_REPOUSO_REDIS_DVMM.md](ROTEIRO_CP2c_REPOUSO_REDIS_DVMM.md)).
+
+CPUs lógicas ocupadas, média da janela:
+
+| Backend | Método | Repouso | N1 | N4 |
+|---|---|---|---|---|
+| W-DVMM | hipervisor (`% Total Run Time`) | 0,1657 | 1,0985 | 4,0773 |
+| W-DVMM | proposto, Δ(user+system)/Δt | 0,1259 | 1,0978 | 4,0543 |
+| W-WSL2 | hipervisor | 0,3658 | 1,1019 | 4,0949 |
+| W-WSL2 | proposto | 0,2983 | 1,0759 | 4,0526 |
+
+- **PDH comum** (`\Processor` / `\Processor Information`): **reprovado**
+  [RELATADO].
+- **Leitura dos números** (aritmética sobre a tabela, sem nova medição):
+  - com carga, o método proposto fica entre 0,1 % e 2,4 % abaixo do hipervisor
+    (N4: −0,023 e −0,042 CPU; N1: −0,001 e −0,026 CPU);
+  - em repouso, fica 0,040 (W-DVMM) e 0,068 (W-WSL2) CPU abaixo;
+  - nos dois métodos, N1 e N4 ficam perto de 1 e 4 CPUs, como esperado de 1 e 4
+    containers com uma thread cada.
+  A diferença é compatível com o hipervisor contar trabalho da partição raiz
+  e da VM que não aparece como tempo de processo do Windows [HIPÓTESE].
+- **Descartado:** `CP2b_20261230_151026`. O repouso deu **2,93 CPUs lógicas**,
+  por um programa em segundo plano; não é medição de repouso. Fica guardado,
+  fora da análise. Esse caso motiva a checagem de notebook limpo
+  (DECISOES_WINDOWS.md, 12.4).
