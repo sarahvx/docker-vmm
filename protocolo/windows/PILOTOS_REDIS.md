@@ -81,6 +81,10 @@ simulados).
 
 ## 3. Imagens nos dois backends (W15)
 
+[RELATADO pela autora, 30/12/2026] As imagens Redis (`redis:8.2.11-bookworm` e
+memtier) foram carregadas no **W-DVMM** com **os mesmos IDs do Linux**.
+[PENDENTE] o mesmo registro para o W-WSL2.
+
 O Docker VMM e o WSL 2 têm armazenamentos separados: as duas imagens
 precisam ser carregadas **em cada backend**.
 

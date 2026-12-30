@@ -226,3 +226,104 @@ Proposta (a autora decide; o kit só lê, não altera nada):
    `Microsoft-Windows-TaskScheduler/Maintenance` e eventos de instalação do
    Windows Update na janela da sessão, gravados como os eventos de espera
    (seção 6).
+
+## 8. Medição de CPU do host: ressalva, causa provável e propostas
+
+### 8.1 Ressalva sobre a correção do coletor 967905c
+
+A correção do coletor do commit 967905c (delta negativo por CPU cortado em
+zero; amostra inválida só se o conjunto das CPUs não avança) vale **só para
+pilotos de capacidade**, **não para a campanha** (calibração K=8 e sessões
+oficiais).
+
+[RELATADO pela autora] Nos dados reais dos pilotos de 30/12/2026, o tempo
+ocioso por CPU lógica recuou de **0,016 a 3,375 s** entre leituras de 1 s (não
+milissegundos, como supunha o teste do commit 967905c); em N=1, **35 de 72** e
+**27 de 72** amostras tiveram recuo. Zerar o delta tira o recuo do denominador
+(user + system + idle) e pode **inflar** o uso de CPU; se o contador volta na
+leitura seguinte, o salto para cima pode também **reduzir** o uso. Os valores
+de CPU do host dos pilotos (6,1 e 4,1 CPUs lógicas) são **provisórios**.
+
+Além disso, o psutil calcula `system = KernelTime - IdleTime` (o tempo de kernel
+do Windows inclui o ocioso; `psutil/arch/windows/cpu.c`), então um recuo só do
+Idle também infla `system`.
+
+### 8.2 Causa provável [HIPÓTESE, com fontes]
+
+Com o WSL 2 e o Docker VMM, o Windows roda como **partição raiz** do Hyper-V
+(`HypervisorPlatform` ligado desde o CP1; seção 5). Na partição raiz, as CPUs
+lógicas que o Windows enxerga são processadores virtuais da raiz, agendados
+pelo hipervisor, e o Windows não controla os temporizadores do hardware:
+
+- T. Voellm (Microsoft), *Hyper-V: Clocks lie… which performance counters can
+  you trust?*: os contadores de porcentagem fora dos conjuntos "Hyper-V
+  Hypervisor" têm distorção de relógio na partição raiz —
+  <https://learn.microsoft.com/en-us/archive/blogs/tvoellm/hyper-v-clocks-lie-which-performance-counters-can-you-trust>;
+- C. Huffman (Microsoft), *Use the Hyper-V counters for CPU measurement* e *Do
+  not use Task Manager in Hyper-V for processor measurements*: com convidados
+  a 100 %, a raiz mostrava ~1 % por CPU; medir com `Hyper-V Hypervisor Logical
+  Processor(*)\% Total Run Time` —
+  <https://learn.microsoft.com/en-us/archive/blogs/clint_huffman/use-the-hyper-v-counters-for-cpu-measurement>;
+- T. Voellm, *Hyper-V performance counters, part three* (conjunto Hyper-V
+  Hypervisor Logical Processor) —
+  <https://learn.microsoft.com/en-us/archive/blogs/tvoellm/hyper-v-performance-counters-part-three-of-many-hyper-v-hypervisor-logical-processors-counter-set>;
+- o psutil documenta que os tempos de CPU podem diminuir no Windows e corta os
+  deltas negativos em zero (`psutil/__init__.py`, `_cpu_times_deltas`).
+
+São textos de blog arquivado da Microsoft, de versões antigas do Hyper-V; que
+valham para o Windows 11 desta máquina é [HIPÓTESE] a conferir no **CP2b**
+([CHECKPOINT_CP2b_DIAGNOSTICO_CPU.md](CHECKPOINT_CP2b_DIAGNOSTICO_CPU.md)),
+que compara NtQuerySystemInformation, GetSystemTimes, psutil e PDH (incluindo
+os contadores do hipervisor) no mesmo instante. Consequência possível: a CPU
+que a VM usa pode não aparecer (ou aparecer distorcida) nos contadores comuns
+do Windows.
+
+### 8.3 Método de ocupação — [PROPOSTA]
+
+**Proposto:** ocupação (CPUs lógicas) = Δ(user + system) / Δt monotônico,
+somado sobre as CPUs (em %: dividir por Δt × CPUs lógicas). O denominador é o
+relógio, não `user + system + idle`, e não há corte em zero.
+**Atual (967905c, só pilotos):** Σ(user + system) / Σ(user + system + idle) ×
+CPUs, com deltas negativos cortados em zero.
+
+Viés por simulação (`scripts/windows/ocupacao_cpu_win.py`, `tabela_vies()`,
+semente fixa, 600 leituras de 1 s, 12 CPUs lógicas, recuos de 0,016 a 3,4 s com
+probabilidade 0,05 por CPU e leitura → ~47 % das amostras com algum recuo,
+perto dos 35/72 = 49 % de N=1). Viés da média por amostra, em CPUs lógicas:
+
+| Caso (real) | Modelo do erro | Atual (corte em 0) | Proposto |
+|---|---|---|---|
+| repouso (0,36) | recuo volta, só idle | **+1,153** | +0,007 |
+| repouso (0,36) | recuo volta, idle e kernel | −0,018 | 0,000 |
+| repouso (0,36) | recuo fica, só idle | **+1,330** | **+1,666** |
+| repouso (0,36) | recuo fica, idle e kernel | +0,021 | 0,000 |
+| N=1 (4,24) | recuo volta, só idle | +0,383 | +0,007 |
+| N=1 (4,24) | recuo volta, idle e kernel | −0,250 | 0,000 |
+| N=1 (4,24) | recuo fica, só idle | +0,863 | **+1,433** |
+| N=1 (4,24) | recuo fica, idle e kernel | +0,148 | 0,000 |
+| carga (6,40) | recuo volta, só idle | +0,012 | +0,007 |
+| carga (6,40) | recuo volta, idle e kernel | **−0,399** | 0,000 |
+| carga (6,40) | recuo fica, só idle | +0,623 | **+1,329** |
+| carga (6,40) | recuo fica, idle e kernel | +0,156 | 0,000 |
+
+Leitura: o corte em zero tem viés de −0,40 a +1,33 CPU lógica, com sinal que
+depende do modelo do erro, inclusive em repouso. O proposto não tem viés em
+três dos quatro modelos; no modelo "recuo fica, só no idle" (o contador perde
+tempo ocioso de vez e o kernel não), nenhum método feito com esses contadores
+serve, e a referência teria de ser o hipervisor. Qual modelo vale nesta máquina
+é o que o CP2b mostra (recuo do kernel junto com o idle; janela inteira contra
+a média por amostra; comparação com `% Total Run Time`). O método da campanha
+é decidido pela autora com o CP2b, pelas regras escritas nele antes dos dados.
+
+### 8.4 Sysbench também invalidar por amostragem insuficiente — [PROPOSTA]
+
+Hoje o kit Redis invalida a rodada com amostragem do host insuficiente (baseline,
+janela de carga ou recuperação) e o kit Sysbench só registra. Proposta: o kit
+Sysbench passa a invalidar pelo mesmo critério (`avaliar_suficiencia`), **depois**
+de corrigida a medição de CPU (8.3 decidida após o CP2b). Antes disso, a regra
+invalidaria rodadas por defeito do instrumento. Não implementado.
+
+### 8.5 Imagens Redis no W-DVMM
+
+[RELATADO pela autora, 30/12/2026] As imagens Redis foram carregadas no W-DVMM
+com os **mesmos IDs do Linux** (W15). Falta o registro do W-WSL2.

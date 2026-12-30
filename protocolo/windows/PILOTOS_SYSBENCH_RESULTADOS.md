@@ -8,26 +8,25 @@ eps são o diagnóstico `eps_agregado_medio_diagnostico` do kit
 
 Fonte: [RELATADO pela autora]. As pastas `PILOTO_sysbench_*` ficam em
 `%USERPROFILE%\evidencias_windows\pilotos\` e não vão para o repositório
-(`resultados/` e `dados/` são só do Linux). Campos marcados [PENDENTE] devem ser
-copiados do `sessao_piloto.json` de cada sessão.
+(`resultados/` e `dados/` são só do Linux).
 
-Kit usado nos pilotos: commit 1426bcb (antes das correções de energia, espera,
-CPU por processo e coletor). Com esse kit:
+Kit usado: [PENDENTE: o commit de cada sessão, registrado no
+`sessao_piloto.json`]. Com o kit dos pilotos:
 
-- `valida=true` não considerava espera do Windows nem interferência externa;
-- a suficiência amostral do host era só registrada no Sysbench (não entra em
-  `valida`), e podia reprovar por um defeito do coletor (contador de uma CPU
-  lógica que volta), corrigido depois — ver DECISOES_WINDOWS.md, seção 7, e
-  `scripts/windows/coletor_win.py`.
+- `valida=true` não considerava espera do Windows nem interferência externa
+  (essas verificações entraram depois, em 8ae955e e 967905c);
+- a suficiência amostral do host é só registrada no Sysbench (não entra em
+  `valida`);
+- a CPU do host lida pelo coletor é provisória (seção 3).
 
-## 1. W-WSL2 — descartado por espera moderna
+## 1. W-WSL2
 
-| N | eps (diag.) | `valida` do kit | Situação |
-|---|---|---|---|
-| 1 | [PENDENTE] | [PENDENTE] | [PENDENTE: conferir se a rodada terminou antes de 11:43:23] |
-| 4 | [PENDENTE] | [PENDENTE] | [PENDENTE: idem] |
-| 16 | [PENDENTE] | **true** | **Descartada:** Windows em espera moderna durante a rodada |
-| 64 | [PENDENTE] | [PENDENTE] | **Descartada:** espera moderna durante a rodada |
+### 1.1 Primeira execução — descartada por espera moderna
+
+| N | Situação |
+|---|---|
+| 16 | **Descartada:** Windows em espera moderna durante a rodada; o kit marcou `valida=true` |
+| 64 | **Descartada:** espera moderna durante a rodada |
 
 - Log System: Kernel-Power **506** (entrada na espera moderna) às **11:43:23**
   e **507** (saída) às **12:05:24**, hora local.
@@ -35,39 +34,54 @@ CPU por processo e coletor). Com esse kit:
   (`SetThreadExecutionState` do kit não impede isso). Correção nos kits:
   recusa se tela/suspensão na tomada ≠ Nunca ou na bateria, e consulta
   Kernel-Power 42/107/506/507 por rodada (DECISOES_WINDOWS.md, seção 6).
-- CPU do host em N=16 no W-WSL2: **4,1** CPUs lógicas equivalentes
-  [PENDENTE: confirmar de qual execução veio; se da rodada com espera, o valor
-  não serve de referência].
+- Os valores dessa execução não são usados.
+
+### 1.2 Execução válida
+
+| N | eps (diag.) | `valida` do kit |
+|---|---|---|
+| 1 | 3.738,013 | true |
+| 4 | 10.968,685 | true |
+| 16 | 10.669,47 | true |
+| 64 | 10.282,086 | true |
+
+- CPU do host em N=16 (rodada das **12:10**): **4,1** CPUs lógicas
+  equivalentes — **provisório** (ver seção 3).
 
 ## 2. W-DVMM — N=16: rodada original e repetições
 
 | Execução | N | eps (diag.) | CPU do host (CPUs lógicas eq.) | `valida` do kit | Observação |
 |---|---|---|---|---|---|
-| Original | 16 | **9.375** | **6,1** | true | Atividade do Instalador de Módulos do Windows |
-| Repetição 1 | 16 | 10.508 | [PENDENTE] | [PENDENTE] | |
-| Repetição 2 | 16 | 10.612 | [PENDENTE] | [PENDENTE] | |
-| Repetição 3 | 16 | 10.501 | [PENDENTE] | [PENDENTE] | |
-
-Demais N do W-DVMM: [PENDENTE].
+| Original | 16 | **9.375** | **6,1** (provisório) | true | Atividade do Instalador de Módulos do Windows |
+| Repetição 1 | 16 | 10.508 | — | true | |
+| Repetição 2 | 16 | 10.612 | — | true | |
+| Repetição 3 | 16 | 10.501 | — | true | |
 
 Observações:
 
 - A rodada original fica **registrada como foi** (`valida=true` pelo kit). Não
-  há critério de interferência fixado antes dela, e ela **não é descartada pela
-  vazão**: a diferença para as repetições não é critério (DECISOES_WINDOWS.md,
-  7.1, princípio 1). O que existe a favor da interferência é só o uso do host
-  (6,1 CPUs lógicas e o Instalador de Módulos), sem medida por processo,
-  porque o kit 1426bcb não a gravava.
-- A diferença 6,1 × 4,1 CPUs lógicas não separa interferência externa de custo
-  próprio do backend; a partir do commit desta correção, cada rodada grava
-  `cpu_processos.json` (tempo de CPU por processo no início e no fim da
-  janela, 15 maiores) para essa separação.
+  havia critério de interferência fixado antes dela, e ela **não é descartada
+  pela vazão**: a diferença para as repetições não é critério
+  (DECISOES_WINDOWS.md, 7.1, princípio 1). O indício de interferência é só o
+  uso do host (6,1 CPUs lógicas, valor provisório, e o Instalador de Módulos),
+  sem medida por processo, porque o kit 1426bcb não a gravava.
 - Para W7, a escolha dos níveis de N é da autora; este registro não sugere
   usar nem descartar nenhuma das execuções.
 
-## 3. O que repetir
+## 3. CPU do host: valores provisórios
 
-- W-WSL2: o piloto inteiro, com o kit corrigido (energia, espera, coletor).
-- W-DVMM: [PENDENTE: decisão da autora] repetir também com o kit corrigido,
-  para ter `cpu_processos.json` e a suficiência amostral sem o defeito do
-  coletor nos dois backends.
+As 6,1 (W-DVMM) e 4,1 (W-WSL2) CPUs lógicas equivalentes vêm do coletor dos
+pilotos, que lê os tempos por CPU do Windows. Nesses dados o tempo ocioso por
+CPU recuou de 0,016 a 3,375 s entre leituras (N=1: 35/72 e 27/72 amostras com
+recuo), e a correção 967905c (corte em zero) pode inflar ou reduzir a
+ocupação (DECISOES_WINDOWS.md, seção 8). Por isso os dois valores são
+**provisórios** e não servem para comparar os backends nem para o critério de
+interferência, até o CP2b
+([CHECKPOINT_CP2b_DIAGNOSTICO_CPU.md](CHECKPOINT_CP2b_DIAGNOSTICO_CPU.md))
+definir o método de medida.
+
+## 4. Repetição
+
+Decisão da autora: **não é preciso repetir** estes pilotos. A primeira
+execução do W-WSL2 (com espera moderna) fica descartada e registrada; os
+valores de vazão acima são os pilotos de referência para W7.

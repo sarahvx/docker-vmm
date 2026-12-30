@@ -24,6 +24,11 @@ Diferenças em relação ao Linux:
   registrados nas colunas cpus_delta_negativo, cpus_sem_avanco e
   maior_regressao_cpu_s. A amostra só é inválida se o conjunto das CPUs não
   avançar (soma dos deltas ≤ 0).
+  VALE SÓ PARA PILOTOS, NÃO PARA A CAMPANHA: nos dados reais o idle recuou de
+  0,016 a 3,375 s (não milissegundos); zerar o delta reduz o denominador e pode
+  inflar o uso de CPU (ou reduzir, se o contador volta na leitura seguinte).
+  Viés quantificado em scripts/windows/ocupacao_cpu_win.py; diagnóstico no
+  CP2b (scripts/windows/diagnostico_cpu_win.py). DECISOES_WINDOWS.md, seção 8.
 - O pai fala com o filho por stdin, mas sem select (no Windows o select só
   aceita sockets): uma thread lê o pipe e acorda o laço por um Event.
 - No Windows o filho nasce num grupo de processos novo
