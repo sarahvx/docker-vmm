@@ -50,7 +50,7 @@ from scripts import redis_capacidade as capacidade
 from scripts import redis_prototipo as prototipo
 from scripts import redis_sessao as rs
 from scripts.orchestrator import gerar_sha256sums
-from scripts.windows import backend_win, energia_win
+from scripts.windows import backend_win, energia_win, processos_win
 from scripts.windows.coletor_win import ColetorWin, capturar_janela_win, resumir_janela_win
 from scripts.windows.piloto_sysbench_win import (
     DESTINO_PADRAO,
@@ -107,7 +107,8 @@ class RodadaRedisWin(prototipo.RodadaRedis):
     """RodadaRedis com coletor Windows e pré-voo sem /proc do host."""
 
     def __init__(self, pasta, tentativa, backend, n, *, fabrica_coletor=ColetorWin,
-                 recuperacao_s=prototipo.DURACAO_RECUPERACAO_S, conferencia_backend=None):
+                 recuperacao_s=prototipo.DURACAO_RECUPERACAO_S, conferencia_backend=None,
+                 fotografar_processos=processos_win.foto_processos):
         super().__init__(
             pasta, tentativa, backend, n, REFERENCIAS["redis"], REFERENCIAS["memtier"],
             categoria="piloto", estado_resource_saver="desconhecido",
@@ -116,12 +117,22 @@ class RodadaRedisWin(prototipo.RodadaRedis):
             duracao_recuperacao_s=recuperacao_s,
         )
         self.coletor = fabrica_coletor(pasta, tentativa)
+        self.fotografar_processos = fotografar_processos
+        self.fotos_processos = {}
         self.conferencia_backend = conferencia_backend or {}
         self.configuracao["contexto"] = prototipo.CONTEXTO
         self.configuracao["monitoramento_host"] = {
             "coletor": "scripts/windows/coletor_win.py", "fonte": "psutil",
             "intervalo_s": 1.0, "pswp": "vazio (W4)", "swap": "uso do pagefile"}
         self.salvar_configuracao()
+
+    def evento(self, nome, *args, **kwargs):
+        # Tempo de CPU por processo: só duas leituras, nas marcas da janela de carga.
+        if nome == "janela_carga_inicio":
+            self.fotos_processos["inicio"] = processos_win.fotografar(self.fotografar_processos)
+        super().evento(nome, *args, **kwargs)
+        if nome == "janela_carga_fim":
+            self.fotos_processos["fim"] = processos_win.fotografar(self.fotografar_processos)
 
     def pre_voo(self):
         info = json.loads(prototipo.docker("info", "--format", "{{json .}}").stdout)
@@ -225,14 +236,16 @@ def resumo_host_win(rodada):
 def executar_rodada_win(pasta_sessao, backend, ordem, n, n_anterior, *, ler_ram_host,
                         ram_host_parada_mib=RAM_HOST_PARADA_MIB, total_host_kib=None,
                         fabrica_coletor=ColetorWin, recuperacao_s=prototipo.DURACAO_RECUPERACAO_S,
-                        conferencia_backend=None, fabrica_rodada=RodadaRedisWin):
+                        conferencia_backend=None, fabrica_rodada=RodadaRedisWin,
+                        fotografar_processos=processos_win.foto_processos):
     """Uma rodada, como Sessao.executar_rodada do Linux, sem pthread_sigmask."""
     id_rodada = f"piloto_pos{ordem:02d}_N{n}"
     pasta = Path(pasta_sessao) / id_rodada
     pasta.mkdir()
     inicio = time.monotonic()
     rodada = fabrica_rodada(pasta, uuid4().hex, backend, n, fabrica_coletor=fabrica_coletor,
-                            recuperacao_s=recuperacao_s, conferencia_backend=conferencia_backend)
+                            recuperacao_s=recuperacao_s, conferencia_backend=conferencia_backend,
+                            fotografar_processos=fotografar_processos)
     resumo = {"rodada": id_rodada, "backend": backend, "bloco": 1, "posicao": ordem, "n": n,
               "containers": 2 * n, "tentativa": rodada.tentativa, "n_anterior": n_anterior,
               "recuperacao_s": recuperacao_s, "categoria": "piloto",
@@ -346,6 +359,12 @@ def executar_rodada_win(pasta_sessao, backend, ordem, n, n_anterior, *, ler_ram_
                 codigo = 1
         if "janela_vm" not in resumo:
             resumo["diagnostico_janela"] = rs.diagnostico_janela(pasta, n)
+        if rodada.fotos_processos:
+            comparacao = processos_win.comparar(rodada.fotos_processos.get("inicio"),
+                                                rodada.fotos_processos.get("fim"))
+            resumo["cpu_processos"] = processos_win.resumo_curto(comparacao)
+            rs.salvar_json(pasta / "cpu_processos.json",
+                           {"comparacao": comparacao, "leituras": rodada.fotos_processos})
         resumo["host"] = resumo_host_win(rodada)
         resumo["memoria_host_carga"] = rs.pico_memoria_host(resumo)
         resumo["ram_host"] = rs.ram_host_rodada(pasta, resumo["host"], n_anterior)
@@ -439,7 +458,8 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     ler_ram_host=ram_host_disponivel_mib, total_host_kib=ram_total_host_kib,
                     fabrica_coletor=ColetorWin, fabrica_rodada=RodadaRedisWin, agora=datetime.now,
                     energia=energia_win.conferir_energia,
-                    espera=energia_win.avaliar_espera_rodada):
+                    espera=energia_win.avaliar_espera_rodada,
+                    fotografar_processos=processos_win.foto_processos):
     destino = validar_destino(args.destino)
     pasta = destino / f"PILOTO_redis_{args.backend}_{agora():%Y%m%d_%H%M%S}"
     pasta.mkdir(parents=True)
@@ -491,12 +511,14 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     pasta, args.backend, ordem, n, anterior, ler_ram_host=ler_ram_host,
                     ram_host_parada_mib=args.ram_host_parada_mib, total_host_kib=total,
                     fabrica_coletor=fabrica_coletor, recuperacao_s=args.recuperacao_s,
-                    conferencia_backend=conf, fabrica_rodada=fabrica_rodada)
+                    conferencia_backend=conf, fabrica_rodada=fabrica_rodada,
+                    fotografar_processos=fotografar_processos)
                 e = aplicar_espera(r, pasta, inicio_utc, datetime.now(timezone.utc), espera)
                 resumos.append(r)
                 sessao["rodadas"].append({k: r.get(k) for k in (
                     "rodada", "n", "containers", "status", "valida", "categorias_falha",
-                    "erro_execucao", "erro_validacao", "freio_memoria", "duracao_rodada_s")})
+                    "erro_execucao", "erro_validacao", "freio_memoria", "duracao_rodada_s",
+                    "cpu_processos")})
                 sessao["rodadas"][-1]["motivo"] = motivo_detalhado(r) if not r["valida"] else ""
                 sessao["rodadas"][-1]["espera_windows"] = {
                     k: e.get(k) for k in ("estado", "valida", "motivo", "eventos",

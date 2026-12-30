@@ -46,7 +46,7 @@ from scripts.baseline import (
     avaliar_suficiencia,
 )
 from scripts.host_monitor import PRE_RODADA_S
-from scripts.windows import backend_win, energia_win
+from scripts.windows import backend_win, energia_win, processos_win
 from scripts.windows.coletor_win import ColetorWin, capturar_janela_win
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -159,8 +159,9 @@ class VigiaRamHost(threading.Thread):
 # ------------------------------------------------------------ uma rodada piloto
 
 def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_minima_pct,
-                  fabrica_coletor=ColetorWin):
+                  fabrica_coletor=ColetorWin, fotografar_processos=processos_win.foto_processos):
     id_rodada = f"piloto_pos{ordem:02d}_N{n}"
+    fotos = {}
     pasta_rodada = Path(pasta) / id_rodada
     pasta_rodada.mkdir()
     uid = uuid4().hex[:8]
@@ -227,6 +228,7 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
 
         vigia = VigiaRamHost(ler_ram_host, ram_host_parada_mib, matar_carga)
         carga_iniciada = True
+        fotos["inicio"] = processos_win.fotografar(fotografar_processos)
         coletor.registrar("janela_carga_inicio")
         antes = (time.time_ns(), time.monotonic_ns())
         liberacao = o.executar_docker("kill", nome_guarda, verificar=False)
@@ -246,6 +248,7 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
             except ValueError:
                 codigos[indice] = None
         coletor.registrar("janela_carga_fim")
+        fotos["fim"] = processos_win.fotografar(fotografar_processos)
         vigia.parar.set()
         vigia.join(5)
         if vigia.disparou is not None:
@@ -327,6 +330,11 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
         except Exception as erro:
             resultado["erro_limpeza"] = f"{type(erro).__name__}: {erro}"
         resultado["limpeza_confirmada"] = limpeza_ok
+        if fotos:
+            comparacao = processos_win.comparar(fotos.get("inicio"), fotos.get("fim"))
+            resultado["cpu_processos"] = processos_win.resumo_curto(comparacao)
+            o.salvar_json(pasta_rodada / "cpu_processos.json",
+                          {"comparacao": comparacao, "leituras": fotos})
         if coletor_iniciado:
             if carga_iniciada and limpeza_ok and not interrompida:
                 try:
@@ -401,7 +409,8 @@ def aplicar_espera(r, pasta, inicio_utc, fim_utc, espera):
 def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     ler_ram_host=ram_host_disponivel_mib, fabrica_coletor=ColetorWin,
                     agora=datetime.now, energia=energia_win.conferir_energia,
-                    espera=energia_win.avaliar_espera_rodada):
+                    espera=energia_win.avaliar_espera_rodada,
+                    fotografar_processos=processos_win.foto_processos):
     destino = validar_destino(args.destino)
     pasta = destino / f"PILOTO_sysbench_{args.backend}_{agora():%Y%m%d_%H%M%S}"
     pasta.mkdir(parents=True)
@@ -452,14 +461,15 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
             r = rodada_piloto(n, ordem, pasta, ler_ram_host=ler_ram_host,
                               ram_host_parada_mib=args.ram_host_parada_mib,
                               ram_vm_minima_pct=args.ram_vm_minima_pct,
-                              fabrica_coletor=fabrica_coletor)
+                              fabrica_coletor=fabrica_coletor,
+                              fotografar_processos=fotografar_processos)
             e = aplicar_espera(r, pasta, inicio_utc, datetime.now(timezone.utc), espera)
             sessao["rodadas"].append({k: r.get(k) for k in (
                 "rodada", "containers", "status", "valida", "freio", "erro",
                 "motivo_falha_workload",
                 "eps_agregado_medio_diagnostico", "diferenca_primeiro_ultimo_inicio_ms",
                 "memoria_vm_antes_soltura", "ram_host_minima_durante_carga_mib",
-                "limpeza_confirmada")})
+                "limpeza_confirmada", "cpu_processos")})
             sessao["rodadas"][-1]["espera_windows"] = {
                 k: e.get(k) for k in ("estado", "valida", "motivo", "eventos",
                                       "intervalos_na_rodada")}

@@ -102,6 +102,20 @@ def evidencias(kernel, dd_estado, versao="4.103.0", ubuntu="Stopped", ncpu=4):
 ENERGIA_OK = {"ok": True, "motivos": []}
 
 
+class FOTOS_FALSAS:
+    """Duas leituras de processos: vmmem com 4 CPUs lógicas na janela."""
+
+    def __init__(self):
+        self.chamadas = 0
+
+    def __call__(self):
+        self.chamadas += 1
+        k = self.chamadas
+        return {"monotonic_ns": k * 60 * 10**9, "epoch_ns": 0, "duracao_leitura_ms": 1.0,
+                "acesso_negado": 0,
+                "processos": [{"pid": 1, "nome": "vmmem", "criado": 1.0, "cpu_s": 240.0 * k}]}
+
+
 def SEM_ESPERA(inicio, fim):
     return {"estado": "sem_espera", "valida": True, "motivo": "", "eventos": [],
             "intervalos_na_rodada": []}
@@ -182,17 +196,75 @@ class TestMetricasColetor(unittest.TestCase):
         self.assertEqual(m["swap_usada_kib"], 2**18)
         self.assertEqual(m["deltas_invalidos"], "")
 
-    def test_delta_negativo(self):
+    def test_delta_negativo_de_uma_cpu_nao_invalida_a_amostra(self):
+        # psutil documenta tempos por CPU que diminuem no Windows (issues 392/645/1210).
+        a = self.leitura([(10, 5, 85, 0, 0), (1, 1, 10, 0, 0)])
+        b = self.leitura([(9.99, 5.5, 85.5, 0, 0), (2, 1, 11, 0, 0)])
+        m = coletor_win.calcular_metricas_win(a, b)
+        self.assertEqual(m["deltas_invalidos"], "")
+        self.assertEqual(m["cpus_delta_negativo"], "cpu0")
+        self.assertAlmostEqual(m["maior_regressao_cpu_s"], 0.01)
+        self.assertAlmostEqual(m["cpu0_pct"], 50.0)
+        self.assertAlmostEqual(m["cpu_total_pct"], 100 * 1.5 / 3)
+
+    def test_cpu_sem_avanco_fica_vazia(self):
+        a = self.leitura([(10, 5, 85, 0, 0), (1, 1, 10, 0, 0)])
+        b = self.leitura([(10, 5, 85, 0, 0), (2, 1, 11, 0, 0)])
+        m = coletor_win.calcular_metricas_win(a, b)
+        self.assertIsNone(m["cpu0_pct"])
+        self.assertEqual(m["cpus_sem_avanco"], "cpu0")
+        self.assertEqual(m["deltas_invalidos"], "")
+        diag = coletor_win.diagnosticar_amostra(
+            {**m, "intervalo_s": 1.0, "prazos_periodicos_pulados": 0}, 1.0)
+        self.assertFalse(diag["amostra_com_valores_invalidos"])
+
+    def test_nenhuma_cpu_avanca_invalida(self):
         a = self.leitura([(10, 5, 85, 0, 0)])
-        b = self.leitura([(9, 5, 86, 0, 0)])
+        b = self.leitura([(9, 5, 85, 0, 0)])
         m = coletor_win.calcular_metricas_win(a, b)
         self.assertIsNone(m["cpu_total_pct"])
-        self.assertIn("cpu0", m["deltas_invalidos"])
+        self.assertEqual(m["deltas_invalidos"], "cpu")
 
     def test_primeira_amostra(self):
         m = coletor_win.calcular_metricas_win(None, self.leitura([(1, 1, 1, 0, 0)]))
         self.assertIsNone(m["cpu0_pct"])
         self.assertEqual(m["deltas_invalidos"], "")
+
+
+class TestSuficienciaComContadoresWindows(unittest.TestCase):
+    """O defeito de 30/12: CPU que volta o contador reprovava a suficiência."""
+
+    def test_regressao_por_cpu_mantem_suficiencia(self):
+        import threading
+        from scripts.baseline import avaliar_suficiencia
+
+        class LeitorQueVolta(coletor_win.LeitorSimulado):
+            def __call__(self):
+                leitura = super().__call__()
+                if self.passo % 2 == 0:
+                    leitura["cpus"][0]["user"] -= 0.03   # volta 5 ms em relação à anterior
+                return leitura
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            with (pasta / "eventos_host.csv").open("w", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerow(coletor_win.CAMPOS_EVENTO)
+            acordar, estado = threading.Event(), {}
+            fio = threading.Thread(target=coletor_win.coletar, args=(
+                pasta, "r", 0.1, LeitorQueVolta(cpus=4), acordar, estado))
+            fio.start()
+            time.sleep(0.25)
+            coletor_win.registrar_evento(pasta, "r", "j_inicio")
+            time.sleep(1.0)
+            coletor_win.registrar_evento(pasta, "r", "j_fim")
+            estado["motivo"] = "fim"
+            acordar.set()
+            fio.join(5)
+            suf = avaliar_suficiencia(pasta, "j_inicio", "j_fim", duracao_s=1)
+            self.assertIs(suf["estado"], True, suf)
+            with (pasta / "host.csv").open(encoding="utf-8") as f:
+                linhas = list(csv.DictReader(f))
+            self.assertTrue(any(l["cpus_delta_negativo"] == "cpu0" for l in linhas))
 
 
 class TestColetorProcessoReal(unittest.TestCase):
@@ -313,7 +385,8 @@ class TestSessaoPiloto(unittest.TestCase):
                                      ler_ram_host=kw.pop("ram", lambda: 8000.0),
                                      fabrica_coletor=ColetorFalso,
                                      energia=kw.pop("energia", lambda: ENERGIA_OK),
-                                     espera=kw.pop("espera", SEM_ESPERA))
+                                     espera=kw.pop("espera", SEM_ESPERA),
+                                     fotografar_processos=kw.pop("fotos", FOTOS_FALSAS()))
 
     def test_destino_dentro_de_resultados_e_recusado(self):
         with self.assertRaises(ValueError):
@@ -398,6 +471,17 @@ class TestEnergiaEEsperaSysbench(TestSessaoPiloto):
             _, s = self.sessao(tmp)
             self.assertEqual(s["rodadas"][0]["status"], "nao_validada_consulta_espera")
             self.assertFalse(s["rodadas"][0]["valida"])
+
+    def test_cpu_por_processo_duas_leituras(self):
+        fotos = FOTOS_FALSAS()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.executar(self.args(Path(tmp)), fotos=fotos)
+            pasta, s = self.sessao(tmp)
+            self.assertEqual(fotos.chamadas, 2 * len(s["rodadas"]))  # só duas por rodada
+            cpu = s["rodadas"][0]["cpu_processos"]
+            self.assertEqual(cpu["top_por_nome"][0], {"nome": "vmmem", "cpu_s": 240.0,
+                                                      "cpus_logicas": 4.0})
+            self.assertTrue((pasta / "piloto_pos01_N1" / "cpu_processos.json").exists())
 
     def test_motivo_falha_workload_detalhado(self):
         class DockerSemJanela(DockerFalso):

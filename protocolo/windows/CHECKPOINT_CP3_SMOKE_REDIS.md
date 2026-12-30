@@ -22,6 +22,18 @@ dado oficial.** O kit está descrito em [PILOTOS_REDIS.md](PILOTOS_REDIS.md).
 **Saída esperada** marcada [HIPÓTESE] é o que se espera ver, não um fato
 conferido.
 
+## Pré-requisito: correção do coletor (30/12/2026)
+
+O CP3 só deve ser feito com o commit que traz a correção do coletor
+(`scripts/windows/coletor_win.py`, contadores por CPU que voltam ou não
+avançam). Antes dela, uma única CPU lógica com contador menor que na leitura
+anterior marcava a amostra inteira como inválida; a suficiência amostral
+reprova, e o kit Redis invalida a rodada por falha de instrumentação, sem
+relação com o Redis. Conferir em R0 que `git rev-parse HEAD` é desse commit ou
+posterior. Em cada rodada, `host.csv` passa a ter as colunas
+`cpus_delta_negativo`, `cpus_sem_avanco` e `maior_regressao_cpu_s`, e a pasta
+da rodada tem `cpu_processos.json` (CPU por processo, duas leituras).
+
 ## R0. Pasta, versão e testes no Windows
 
 Na raiz do clone:
@@ -35,13 +47,13 @@ git rev-parse HEAD
 git config --get core.autocrlf
 docker version --format "{{.Server.Platform.Name}} | engine {{.Server.Version}}"
 docker context ls
-.\.venv\Scripts\python -B -W error::ResourceWarning -m unittest tests.test_windows_piloto_redis -v 2>&1 |
+.\.venv\Scripts\python -B -W error::ResourceWarning -m unittest tests.test_windows_piloto_redis tests.test_windows_processos tests.test_windows_energia -v 2>&1 |
   Tee-Object -FilePath (Join-Path $cp "testes.txt")
 ```
 
 Esperado: o hash do commit da branch `windows`; `Docker Desktop 4.103.0 (…)`;
 uma linha `desktop-linux` em `docker context ls` (nome confirmado no CP0);
-`Ran 21 tests … OK`. Antes de R2, conferir que tela e suspensão na tomada estão
+`Ran 42 tests … OK`. Antes de R2, conferir que tela e suspensão na tomada estão
 em **Nunca** e o notebook na tomada: o kit recusa começar (código 2, `FALHA:`)
 se não estiverem.
 Se algum teste falhar no Windows, **parar** e copiar `testes.txt`.

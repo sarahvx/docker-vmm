@@ -13,6 +13,17 @@ Diferenças em relação ao Linux:
 - As colunas pswpin/pswpout existem (os resumos do baseline.py exigem o
   cabeçalho), mas ficam VAZIAS: o Windows não tem equivalente direto e a
   decisão W4 proíbe preenchê-las com zero.
+- Contadores por CPU lógica que voltam ou não avançam (30/12/2026): no Windows
+  os tempos por CPU podem diminuir entre duas leituras (o próprio psutil
+  documenta isso e corta deltas negativos em zero; issues 392, 645 e 1210) e
+  uma CPU ociosa pode ficar um intervalo inteiro sem atualizar os contadores
+  [HIPÓTESE]. A regra herdada do Linux marcava a amostra inteira como inválida,
+  o que reprova a suficiência amostral e, no kit Redis, invalida a rodada.
+  Agora [PROPOSTA, só nos kits Windows]: delta negativo vira zero (como o
+  psutil), a CPU sem avanço fica com porcentagem vazia, e os dois casos são
+  registrados nas colunas cpus_delta_negativo, cpus_sem_avanco e
+  maior_regressao_cpu_s. A amostra só é inválida se o conjunto das CPUs não
+  avançar (soma dos deltas ≤ 0).
 - O pai fala com o filho por stdin, mas sem select (no Windows o select só
   aceita sockets): uma thread lê o pipe e acorda o laço por um Event.
 - No Windows o filho nasce num grupo de processos novo
@@ -108,29 +119,39 @@ def calcular_metricas_win(antes, depois):
         "swap_livre_kib": (depois["pagefile_total_bytes"] - depois["pagefile_usado_bytes"]) // 1024,
         "swap_usada_kib": depois["pagefile_usado_bytes"] // 1024,
     }
-    anomalias = []
+    anomalias, negativas, sem_avanco = [], [], []
+    maior_regressao = 0.0
     ocupado_total = soma_total = 0.0
-    total_valido = antes is not None
     for indice, atual in enumerate(cpus):
         porcentagem = None
         if antes is not None:
             anterior = antes["cpus"][indice]
-            deltas = {campo: atual[campo] - anterior[campo] for campo in ("user", "system", "idle")}
+            deltas = {}
+            for campo in ("user", "system", "idle"):
+                delta = atual[campo] - anterior[campo]
+                if delta < 0:
+                    maior_regressao = max(maior_regressao, -delta)
+                    delta = 0.0     # como psutil._cpu_times_deltas
+                deltas[campo] = delta
+            if any(atual[c] - anterior[c] < 0 for c in ("user", "system", "idle")):
+                negativas.append(f"cpu{indice}")
             total = sum(deltas.values())
-            if min(deltas.values()) < 0 or total <= 0:
-                anomalias.append(f"cpu{indice}")
-                total_valido = False
+            if total <= 0:
+                sem_avanco.append(f"cpu{indice}")
             else:
                 ocupado = deltas["user"] + deltas["system"]
                 porcentagem = 100 * ocupado / total
                 ocupado_total += ocupado
                 soma_total += total
         dados[f"cpu{indice}_pct"] = porcentagem
-    total_pct = 100 * ocupado_total / soma_total if total_valido and soma_total > 0 else None
+    total_pct = 100 * ocupado_total / soma_total if antes is not None and soma_total > 0 else None
     if antes is not None and total_pct is None:
         anomalias.append("cpu")
     dados["cpu_total_pct"] = total_pct
     dados["cpu_logicas_equivalentes"] = None if total_pct is None else total_pct * len(cpus) / 100
+    dados["cpus_delta_negativo"] = ",".join(negativas)
+    dados["cpus_sem_avanco"] = ",".join(sem_avanco)
+    dados["maior_regressao_cpu_s"] = round(maior_regressao, 6)
     # W4: sem equivalente no Windows; vazio, nunca zero.
     dados["pswpin_delta_paginas"] = ""
     dados["pswpout_delta_paginas"] = ""

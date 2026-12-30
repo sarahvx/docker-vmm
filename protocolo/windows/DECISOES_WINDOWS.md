@@ -121,3 +121,108 @@ Observações:
   recusa começar ou deixa a rodada não validada.
 - Implementado nos kits Sysbench e Redis (`scripts/windows/energia_win.py`),
   aguardando a decisão da autora sobre estas propostas.
+
+## 7. Interferência externa no host e Manutenção Automática — propostas
+
+[RELATADO pela autora] Piloto Sysbench W-DVMM de 30/12/2026, N=16: 9.375 eps
+com o host em 6,1 CPUs lógicas equivalentes (W-WSL2: 4,1) e atividade do
+Instalador de Módulos do Windows; três repetições deram 10.508, 10.612 e
+10.501 eps. A rodada saiu `valida=true`. Registro completo:
+[PILOTOS_SYSBENCH_RESULTADOS.md](PILOTOS_SYSBENCH_RESULTADOS.md).
+
+### 7.1 Critério objetivo de interferência externa — [PROPOSTA]
+
+Princípios:
+
+1. **Só uso do host, nunca a vazão.** O critério não olha eps, GET/s, latência
+   nem a diferença entre repetições. Uma rodada não é descartada por ter
+   vazão baixa, e não é mantida por ter vazão "normal".
+2. **Fixado antes dos dados oficiais.** Os limiares são escritos neste arquivo
+   e aprovados pela autora depois dos pilotos e da calibração K=8 e **antes**
+   da primeira sessão oficial; não mudam depois de ver dados oficiais.
+3. **Igual nos dois backends.** O mesmo critério, os mesmos limiares e a mesma
+   lista de processos, em W-DVMM e em W-WSL2.
+
+Medidas (já gravadas pelos kits a partir deste commit, duas leituras por
+rodada, no início e no fim da janela de carga, em `cpu_processos.json`):
+
+- **CPU do backend:** soma, em CPUs lógicas, dos processos da VM do backend em
+  uso [HIPÓTESE sobre os nomes, a confirmar no Windows com o próprio
+  `cpu_processos.json`: `vmmem`/`vmmemWSL` no W-WSL2; o processo da VM do
+  Docker VMM no W-DVMM] e dos processos do kit e do Docker Desktop
+  (`python.exe` do kit, `docker.exe`, `com.docker.*`, `Docker Desktop.exe`).
+  A lista fechada de nomes é parte da decisão.
+- **CPU externa:** soma, em CPUs lógicas, de todos os outros processos na
+  janela.
+- **Processos de manutenção conhecidos:** `TiWorker.exe` e
+  `TrustedInstaller.exe` (Instalador de Módulos do Windows), `MoUsoCoreWorker.exe`
+  e `usocoreworker.exe` (Windows Update), `MsMpEng.exe` e `MpCmdRun.exe`
+  (Defender), `SearchIndexer.exe`, `CompatTelRunner.exe`, `defrag.exe`.
+
+Regra (limiares em aberto, a fixar pela autora com base nos pilotos e na
+calibração K=8, nunca na vazão):
+
+- a rodada tem **interferência externa** se, na janela de carga,
+  (a) a CPU externa média for maior que **X** CPU lógica, **ou**
+  (b) qualquer processo de manutenção conhecido usar mais que **Y** CPU
+  lógica, **ou**
+  (c) a leitura de processos falhar (rodada **não validada**, como na consulta
+  de espera do Windows).
+- sugestão de partida para a discussão [PROPOSTA, não decidida]: X = 0,5 e
+  Y = 0,1 CPU lógica; ou X = maior CPU externa vista na calibração K=8 + 0,25.
+- rodada com interferência = **inválida por ambiente**, com o mesmo destino das
+  outras falhas de ambiente (não conta como capacidade; repetida no fim do
+  bloco, conforme a regra de repetição que a autora decidir).
+- [RELATADO] A diferença entre 6,1 e 4,1 CPUs lógicas não separa, sozinha,
+  interferência externa e custo próprio do backend (o W-DVMM pode gastar mais
+  CPU no host para a mesma carga). Por isso o critério usa CPU **por
+  processo**, e não o total do host.
+
+Ainda não aplicado pelos kits: hoje eles só gravam as leituras; a decisão de
+invalidar entra quando a autora fixar X, Y e a lista de nomes.
+
+### 7.2 Manutenção Automática do Windows na janela 00h–08h — [PROPOSTA]
+
+O que diz a documentação oficial (Microsoft Learn, *Automatic maintenance
+(Task Scheduler)*,
+<https://learn.microsoft.com/windows/win32/taskschd/task-maintenence>):
+
+- as tarefas de manutenção são oportunistas e rodam "quando a máquina está
+  ociosa e na tomada"; se o usuário está usando o computador, o sistema adia a
+  manutenção, e suspende a que estiver rodando quando o usuário volta;
+- tarefas marcadas como críticas não são suspensas;
+- tarefa que perdeu o prazo (*deadline*) roda na janela de manutenção e o
+  agendador **estende a janela além de 1 hora** até concluí-la;
+- existe ainda o horário diário de manutenção (*maintenance hour*), em que a
+  máquina pode até sair da espera para manutenção; ele é configurado em
+  Painel de Controle > Sistema e Segurança > Segurança e Manutenção >
+  Manutenção Automática.
+
+Consequência para a coleta [HIPÓTESE]: uma sessão longa sem uso de teclado e
+mouse, na tomada, é justamente o caso "ociosa e na tomada"; nas pausas de
+baseline e recuperação a manutenção pode começar e continuar durante a rodada
+seguinte (ela é suspensa pela volta do usuário, não pela carga). A atividade
+do Instalador de Módulos (`TiWorker.exe`) vista em 30/12 é compatível com isso
+ou com o Windows Update. O horário padrão da manutenção diária no Windows 11
+desta máquina não foi conferido [PENDENTE: ler na tela da Manutenção
+Automática e registrar no pré-voo].
+
+Proposta (a autora decide; o kit só lê, não altera nada):
+
+1. **Antes de cada sessão** (não na janela 00h–08h): instalar as atualizações
+   pendentes, reiniciar se pedido, e rodar "Iniciar manutenção" na tela da
+   Manutenção Automática até ela terminar; registrar o horário de término.
+2. **Horário diário fora da coleta:** mudar "Executar tarefas de manutenção
+   diariamente às" para um horário fora de 00h–08h e desmarcar "Permitir que a
+   manutenção agendada desperte o computador", igual nos dois backends e
+   registrado no CP de ambiente. Não desligar a Manutenção Automática por
+   registro ou política (mudança grande no sistema; fora do escopo do estudo).
+3. **Windows Update:** "Pausar atualizações" durante o período das sessões,
+   com a data registrada.
+4. **Detecção, não só prevenção:** como a manutenção pode rodar mesmo assim
+   (tarefas críticas, prazos perdidos), vale o critério 7.1: processo de
+   manutenção acima de Y na janela = rodada inválida por ambiente.
+5. **Registro por sessão** (a fazer nos kits, só leitura) [PROPOSTA]: o log
+   `Microsoft-Windows-TaskScheduler/Maintenance` e eventos de instalação do
+   Windows Update na janela da sessão, gravados como os eventos de espera
+   (seção 6).
