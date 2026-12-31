@@ -97,9 +97,25 @@ class TestCpuExterna(unittest.TestCase):
 
     def test_classificacao_por_nome(self):
         for nome, cat in (("com.docker.build.exe", "backend"), ("vmmemWSL", "backend"),
-                          ("COM.DOCKER.SAILOR.EXE", "backend"), ("Docker Desktop.exe", "externo"),
+                          ("COM.DOCKER.SAILOR.EXE", "backend"), ("Docker Desktop.exe", "backend"),
                           ("vmmem", "externo"), ("TiWorker.exe", "externo")):
             self.assertEqual(pw.classificar({"pid": 9, "nome": nome}), cat, nome)
+
+
+class TestInterferenciaExterna(unittest.TestCase):
+    def test_limite_l(self):
+        self.assertEqual(pw.LIMITE_CPU_EXTERNA, 0.5)
+        self.assertTrue(pw.avaliar_cpu_externa({"cpu_externa_cpus_logicas": 0.5})["valida"])
+        a = pw.avaliar_cpu_externa({"cpu_externa_cpus_logicas": 0.51,
+                                    "top_externos": [{"nome": "x.exe", "cpus_logicas": 0.4}]})
+        self.assertFalse(a["valida"])
+        self.assertIn("x.exe 0.400", a["motivo"])
+
+    def test_sem_leitura_nao_validada(self):
+        for entrada in (None, {"estado": "nao_avaliavel"}):
+            a = pw.avaliar_cpu_externa(entrada)
+            self.assertEqual(a["estado"], "nao_verificada")
+            self.assertFalse(a["valida"])
 
 
 class TestNotebookLimpo(unittest.TestCase):

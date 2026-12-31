@@ -53,7 +53,7 @@ docker context ls
 
 Esperado: o hash do commit da branch `windows`; `Docker Desktop 4.103.0 (…)`;
 uma linha `desktop-linux` em `docker context ls` (nome confirmado no CP0);
-`Ran 61 tests … OK` (42 até 28ff3c4; 53 em 26d6f38). Antes de R2, conferir que tela e suspensão na tomada estão
+`Ran 65 tests … OK` (42 até 28ff3c4; 53 em 26d6f38; 61 em ea08e4a). Antes de R2, conferir que tela e suspensão na tomada estão
 em **Nunca** e o notebook na tomada: o kit recusa começar (código 2, `FALHA:`)
 se não estiverem.
 Se algum teste falhar no Windows, **parar** e copiar `testes.txt`.

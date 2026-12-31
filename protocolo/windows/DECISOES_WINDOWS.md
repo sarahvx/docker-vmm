@@ -181,7 +181,7 @@ calibração K=8, nunca na vazão):
 Ainda não aplicado pelos kits: hoje eles só gravam as leituras; a decisão de
 invalidar entra quando a autora fixar X, Y e a lista de nomes.
 
-### 7.2 Manutenção Automática do Windows na janela 00h–08h — [PROPOSTA]
+### 7.2 Manutenção Automática do Windows na janela 00h–08h — decidido na seção 13.1
 
 O que diz a documentação oficial (Microsoft Learn, *Automatic maintenance
 (Task Scheduler)*,
@@ -315,7 +315,7 @@ serve, e a referência teria de ser o hipervisor. Qual modelo vale nesta máquin
 a média por amostra; comparação com `% Total Run Time`). O método da campanha
 é decidido pela autora com o CP2b, pelas regras escritas nele antes dos dados.
 
-### 8.4 Sysbench também invalidar por amostragem insuficiente — [PROPOSTA]
+### 8.4 Sysbench também invalidar por amostragem insuficiente — APROVADO e implementado (seção 13.1)
 
 Hoje o kit Redis invalida a rodada com amostragem do host insuficiente (baseline,
 janela de carga ou recuperação) e o kit Sysbench só registra. Proposta: o kit
@@ -405,7 +405,7 @@ Limites: um processo que começa e termina dentro da janela não aparece em
 nenhuma das duas leituras; o tempo por processo do Windows na partição raiz do
 Hyper-V pode ter a mesma distorção da seção 8.2 [HIPÓTESE, CP2b].
 
-### 10.3 Critério de interferência pela CPU externa — [PROPOSTA]
+### 10.3 Critério de interferência pela CPU externa — APROVADO com L = 0,5 (seção 13.2)
 
 Complementa a seção 7.1 (que fica com X = este limite e com a lista de
 processos de manutenção como informação):
@@ -526,7 +526,7 @@ simulados; PENDENTE conferência no Windows]:
   - `cpus_delta_negativo`, `cpus_sem_avanco` e `maior_regressao_cpu_s` ficam
     como auditoria.
 
-### 12.4 Checagem de notebook limpo — [PROPOSTA provisória]
+### 12.4 Checagem de notebook limpo — limite APROVADO, L = 0,5 (seção 13.2)
 
 Antes de qualquer rodada, nos dois kits, depois das demais pré-condições:
 
@@ -572,3 +572,110 @@ recusada.
 8. **Protocolo congelado:** documento final do protocolo Windows com as
    decisões fechadas e o commit e a tag do código usado; só então os dados
    oficiais.
+
+## 13. Aprovações de 31/12/2026, CP2c aceito, L e calibração K=8
+
+### 13.1 Aprovações da autora
+
+[RELATADO pela autora] Aprovados:
+
+1. **Sysbench também invalida por amostragem insuficiente** (8.4), agora que
+   a medição foi corrigida (12.3).
+   - Implementado em `piloto_sysbench_win.py`: suficiência do host ≠ `True`
+     na janela de carga deixa a rodada inválida, com status
+     `invalida_amostragem_host` e `motivo_invalidade`.
+   - A regra de suficiência é a mesma do Linux: cadência e quantidade mínima,
+     sem afrouxar.
+2. **Manutenção Automática e atualizações fora da janela 00h–08h, sem
+   desligar nada** (7.2).
+   - Atualizações e "Iniciar manutenção" são feitos **antes** de cada sessão,
+     fora da janela de coleta, e o horário de término é registrado.
+   - Nenhum serviço, tarefa ou proteção do Windows é desativado.
+   - O critério de interferência (13.2) cobre o que ainda rodar durante a
+     coleta.
+3. **`Docker Desktop.exe` conta como backend**, não como externo (10.2).
+   - Implementado em `processos_win.NOMES_BACKEND`.
+   - `vmmem`, `wslservice.exe` e `wslhost.exe` continuam externos.
+
+### 13.2 CP2c aceito e L aprovado
+
+- **CP2c aceito** nos dois backends (`ROTEIRO_20261230_214018`). Os números
+  estão no registro do checkpoint
+  ([CHECKPOINT_CP2c_CONFERENCIA_INSTRUMENTO.md](CHECKPOINT_CP2c_CONFERENCIA_INSTRUMENTO.md)).
+- **CPU externa dos repousos limpos** (A/B): W-WSL2 0,113 / 0,091; W-DVMM
+  0,123 / 0,078 CPU lógica.
+- **L = 0,5 CPU lógica, APROVADO, igual nos dois backends**, pela regra da
+  seção 10.3: o maior entre 0,5 e 2 × 0,123 = 0,246. Vale para:
+  - **notebook limpo** (12.4): recusa a sessão acima de L;
+  - **invalidar a rodada** (10.3): CPU externa média na janela de carga
+    acima de L deixa a rodada inválida.
+    - Leitura de processos ausente ou com erro deixa a rodada **não
+      validada**.
+    - Nunca se olha a vazão.
+- **Implementado nos dois kits** (`processos_win.avaliar_cpu_externa`):
+  - o campo `interferencia_externa` (estado, CPU externa, limite e motivo com
+    os 3 maiores externos) vai para `resultado_rodada.json` e
+    `sessao_piloto.json`;
+  - **Sysbench:** status `invalida_interferencia_externa` ou
+    `nao_validada_cpu_externa`, com `motivo_invalidade`; a escalada para;
+  - **Redis:** categoria de falha `interferencia_externa` ou
+    `cpu_externa_nao_verificada`, com o motivo em `motivo`. Como a espera do
+    Windows, é ambiente e não capacidade: o N fica "não avaliado" e a escalada
+    para.
+  - O código de saída fica 3 (rodada inválida).
+
+### 13.3 Calibração K=8 e gate (W5, W6)
+
+Implementados em `scripts/windows/calibracao_win.py` [VERIFICADO em testes
+simulados; PENDENTE no Windows], pela regra v1 da seção 2 do
+PROTOCOLO_SYSBENCH.md, com o método de CPU aprovado. Roteiro:
+[ROTEIRO_CALIBRACAO_K8_WINDOWS.md](ROTEIRO_CALIBRACAO_K8_WINDOWS.md).
+
+- **`baseline`:** um comando por baseline, depois de cada reboot.
+  - Ele **retoma** de onde parou e mostra "baseline k de 8".
+  - Recusa (código 2, sem medir) se:
+    - faltam menos de 300 s desde o boot (W13);
+    - o boot já tem um baseline (W5);
+    - a identidade de código mudou;
+    - energia ou backend estão errados;
+    - há algum container;
+    - o notebook não está limpo (L).
+  - Um baseline inválido (coletor ≠ 0, amostragem insuficiente, espera do
+    Windows, host.csv ausente) vai para `falhas/` e não conta (código 3).
+- **Métricas:**
+  - média e desvio da CPU total e média da CPU lógica mais ocupada, pelo
+    método aprovado;
+  - RAM disponível mínima;
+  - crescimento do uso do pagefile na janela (W4).
+  - O hipervisor e as CPUs lógicas equivalentes ficam registrados por
+    baseline, **sem limite**.
+- **Regra v1:**
+  - limite superior = máximo × 1,25 + folga: CPU +1,0 p.p.; pagefile
+    +400 KiB, conversão das 100 páginas de 4 KiB do Linux;
+  - RAM: mínimo × 0,90;
+  - aprovação só com 0 reprovações no leave-one-out;
+  - 8 boots distintos e a mesma identidade de código, que cobre os SHA-256 de
+    calibracao_win, coletor_win, diagnostico_cpu_win, processos_win,
+    baseline e host_monitor, mais o Python.
+- **`propor`:** só escreve em `config/windows/propostas/` (`.json` e
+  `.sha256`) e mostra a tabela de revisão.
+- **`retrospectiva` (W6):** o gate aplicado ao baseline sujo (`baseline
+  --sujo`, que não conta) tem de **reprovar**. Funciona com a proposta, antes
+  da aprovação, ou com os limiares aprovados.
+- **`aprovar`:** separado e só pela autora (`--aprovador`).
+  - Exige SHA-256 da proposta conferido, K = 8 e LOO 0, e worktree limpa.
+  - Grava `config/windows/limiares_<backend>.json` e não sobrescreve sem
+    `--substituir`.
+- **Gate:**
+  - `carregar_calibracao_win` devolve `nao_calibrado` se faltar a aprovação,
+    o SHA-256 divergir ou o conteúdo ativo tiver sido editado;
+  - `avaliar_gate_win` reprova por métrica ou por amostragem insuficiente;
+  - `conferir_codigo_da_calibracao` exige o mesmo coletor e o mesmo resumo
+    da calibração.
+- **Nenhum limiar foi gerado em `config/`:** os testes usam pasta temporária.
+
+### 13.4 Correções
+
+O docstring de `coletor_win.py` (linha 38) tinha `\H` e `\%` sem escape e
+gerava `SyntaxWarning` ao carregar o coletor como `-m`. Corrigido com barras
+duplas.

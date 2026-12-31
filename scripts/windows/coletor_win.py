@@ -35,7 +35,7 @@ Diferenças em relação ao Linux:
   100 · ΣΔ(user+system) / (Δt · CPUs); cpu_logicas_equivalentes = ΣΔ(user+system) / Δt.
   Por amostra o valor pode sair < 0 ou > 100 % (o recuo do idle infla o system
   numa leitura e o devolve na seguinte); na janela ele se compensa. Em
-  paralelo, o hipervisor: PDH "\Hyper-V Hypervisor Logical Processor(*)\%
+  paralelo, o hipervisor: PDH "\\Hyper-V Hypervisor Logical Processor(*)\\%
   Total Run Time" (soma das LPs / 100 = hv_cpu_logicas); vazio se o contador
   não existir. A suficiência amostral não depende mais do idle: a amostra só é
   inválida por Δt não positivo, RAM ou pagefile inconsistentes (como antes,
@@ -132,16 +132,23 @@ def leitor_psutil():
 
 
 class LeitorSimulado:
-    """Contadores determinísticos para testes: CPU k com (5 + k) % de ocupação."""
+    """Contadores para testes: CPU k com (5 + k) % de ocupação.
+
+    Os tempos avançam com o relógio monotônico, como os contadores reais; assim
+    o método aprovado (Δ(user+system)/Δt) dá exatamente (5 + k) %.
+    """
 
     def __init__(self, cpus=12, ram_total_kib=11 * 1024 * 1024):
         self.cpus = cpus
         self.ram_total = ram_total_kib * 1024
         self.passo = 0
+        self.t0 = None
 
     def __call__(self):
         self.passo += 1
-        t = float(self.passo)
+        agora = time.monotonic()
+        self.t0 = agora - 1.0 if self.t0 is None else self.t0
+        t = agora - self.t0
         return {
             "cpus": [{"user": t * (5 + k) / 200, "system": t * (5 + k) / 200,
                       "idle": t * (95 - k) / 100, "interrupt": 0.0, "dpc": 0.0}

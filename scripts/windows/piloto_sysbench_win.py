@@ -352,6 +352,13 @@ def rodada_piloto(n, ordem, pasta, *, ler_ram_host, ram_host_parada_mib, ram_vm_
                 duracao_s=o.DURACAO) if carga_iniciada else None
         resultado["valida"] = (resultado["status"] == "ok_tecnico" and limpeza_ok
                                and resultado.get("codigo_coletor") == 0)
+        # Amostragem do host insuficiente invalida (APROVADO, DECISOES 13.1).
+        suficiencia = resultado.get("suficiencia_amostral_host") or {}
+        if resultado["valida"] and suficiencia.get("estado") is not True:
+            resultado["valida"] = False
+            resultado["status"] = "invalida_amostragem_host"
+            resultado["motivo_invalidade"] = "amostragem do host insuficiente: " + "; ".join(
+                map(str, suficiencia.get("motivos") or ["não avaliada"]))
         o.salvar_json(pasta_rodada / "resultado_rodada.json", resultado)
     if interrompida:
         raise KeyboardInterrupt("parada segura")
@@ -383,6 +390,27 @@ def conferir_imagem():
     return {"imagem": o.IMAGEM, "imagem_id": imagem_id,
             "igual_ao_linux": imagem_id == IMAGEM_ID_LINUX, "id_linux": IMAGEM_ID_LINUX,
             "ferramentas_faltando": faltando}
+
+
+def aplicar_cpu_externa(r, pasta):
+    """Interferência externa (DECISOES_WINDOWS.md, 13.2): CPU externa > L invalida.
+
+    Só avalia rodadas que chegaram à janela de carga (têm leitura de processos ou
+    estavam válidas até aqui). Grava o motivo e regrava resultado_rodada.json.
+    """
+    if not r.get("valida") and "cpu_processos" not in r:
+        return None
+    a = processos_win.avaliar_cpu_externa(r.get("cpu_processos"))
+    r["interferencia_externa"] = a
+    if not a["valida"] and r.get("valida"):
+        r["valida"] = False
+        r["status"] = ("invalida_interferencia_externa" if a["estado"] == "interferencia_externa"
+                       else "nao_validada_cpu_externa")
+        r["motivo_invalidade"] = a["motivo"]
+    o.salvar_json(Path(pasta) / r["rodada"] / "resultado_rodada.json", r)
+    if not a["valida"]:
+        print(f"  {a['motivo']}", flush=True)
+    return a
 
 
 def aplicar_espera(r, pasta, inicio_utc, fim_utc, espera):
@@ -473,9 +501,10 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                               fabrica_coletor=fabrica_coletor,
                               fotografar_processos=fotografar_processos)
             e = aplicar_espera(r, pasta, inicio_utc, datetime.now(timezone.utc), espera)
+            aplicar_cpu_externa(r, pasta)
             sessao["rodadas"].append({k: r.get(k) for k in (
                 "rodada", "containers", "status", "valida", "freio", "erro",
-                "motivo_falha_workload",
+                "motivo_falha_workload", "motivo_invalidade", "interferencia_externa",
                 "eps_agregado_medio_diagnostico", "diferenca_primeiro_ultimo_inicio_ms",
                 "memoria_vm_antes_soltura", "ram_host_minima_durante_carga_mib",
                 "limpeza_confirmada", "cpu_processos")})

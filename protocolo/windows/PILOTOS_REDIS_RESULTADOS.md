@@ -45,9 +45,32 @@ seguinte; para estes pilotos, ela pode ser lida dos `cpu_processos.json`
   (0,5 CPU lógica), as rodadas N = 1, 4 e 32 seriam inválidas por ambiente; o
   critério **não estava em vigor** e não foi aplicado. A rodada não é
   descartada pela vazão.
-- **Repetição:** o piloto W-DVMM **será repetido como diagnóstico**, com o
-  kit atual (CPU externa gravada). O original **fica registrado como está**,
-  sem substituição.
+- **Repetição:** o piloto W-DVMM foi repetido como diagnóstico (abaixo). O
+  original **fica registrado como está**, sem substituição.
+
+### W-DVMM — repetição diagnóstica (kit ea08e4a)
+
+[RELATADO pela autora] Kit do commit **ea08e4a** (CPU externa gravada por
+rodada e checagem de notebook limpo antes da sessão; a invalidação por CPU
+externa ainda não existia nesse commit). Código de saída **0**.
+
+| N (pares) | GET/s original (28ff3c4) | GET/s repetição (ea08e4a) | CPU externa do original (msedgewebview2) |
+|---|---|---|---|
+| 1 | 98.243 | 127.895 | 1,896 |
+| 4 | 169.601 | 168.484 | 1,692 |
+| 16 | 174.620 | 181.624 | 0,089 |
+| 32 | 110.985 | 148.023 | 2,811 |
+
+- **N = 1 e N = 32 subiram** na repetição. Nessas rodadas do original havia
+  CPU externa alta.
+- **N = 4 ficou igual** (169.601 → 168.484), embora o original tivesse 1,692
+  CPU externa nessa rodada. Portanto **a interferência não explica a
+  diferença do W-DVMM para o W-WSL2 em N = 4** (193.515 GET/s no W-WSL2).
+  [HIPÓTESE] É uma diferença do backend nesse nível, a confirmar nos dados
+  oficiais; os pilotos não são comparados como resultado.
+- Os níveis da W7 (1, 4, 16, 32) não mudam.
+- [PENDENTE] Registrar a RAM livre mínima, a sobreposição, a CPU externa por
+  rodada e o p50/p99 desta repetição, a partir da pasta do piloto.
 
 ## W-WSL2
 

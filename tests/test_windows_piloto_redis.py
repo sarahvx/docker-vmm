@@ -69,6 +69,7 @@ class RodadaStub(pr.RodadaRedisWin):
     """Troca só as etapas que falariam com containers reais."""
 
     comportamento = "ok"
+    cpu_externa_s = 3.0          # 0,05 CPU lógica: abaixo de L = 0,5
 
     def preparar(self):
         for par in self.pares:
@@ -85,6 +86,10 @@ class RodadaStub(pr.RodadaRedisWin):
         self.ao_entre_fases()
         self.carga_iniciada = True
         self.saidas = {p.numero: 0 for p in self.pares}
+        # Duas leituras de processos: um externo com cpu_externa_s na janela de 60 s.
+        self.fotos_processos = {k: {"monotonic_ns": m * 10**9, "processos": [
+            {"pid": 50, "ppid": 1, "nome": "msedgewebview2.exe", "criado": 1.0, "cpu_s": c}]}
+            for k, m, c in (("inicio", 0, 0.0), ("fim", 60, self.cpu_externa_s))}
 
     def finalizar(self):
         self.finalizada = True
@@ -301,6 +306,28 @@ class TestSessao(Base):
         energia = lambda: {"ok": False, "motivos": ["bateria"]}
         self.executar(self.args(), energia=energia, limpeza=lambda f: chamadas.append(1))
         self.assertEqual(chamadas, [])
+
+    def test_cpu_externa_acima_de_L_invalida_e_para(self):
+        class Suja(RodadaStub):
+            cpu_externa_s = 60.0 * 1.896          # msedgewebview2 a 1,896 CPU
+        self.assertEqual(self.executar(self.args(), classe=Suja), 3)
+        pasta, s = self.sessao()
+        self.assertEqual([r["n"] for r in s["rodadas"]], [1])
+        r = s["rodadas"][0]
+        self.assertFalse(r["valida"])
+        self.assertIn("interferencia_externa", r["categorias_falha"])
+        self.assertIn("interferência externa: CPU externa 1.896 > 0.5", r["motivo"])
+        self.assertIn("msedgewebview2.exe 1.896", r["motivo"])
+        self.assertEqual(r["interferencia_externa"]["estado"], "interferencia_externa")
+        self.assertIn("não avaliado", s["decisoes"][0]["mensagens"][0])
+        gravado = json.loads((pasta / s["rodadas"][0]["rodada"] / "resultado_rodada.json")
+                             .read_text(encoding="utf-8"))
+        self.assertFalse(gravado["valida"])
+
+    def test_cpu_externa_abaixo_de_L_nao_invalida(self):
+        self.assertEqual(self.executar(self.args()), 0)
+        _, s = self.sessao()
+        self.assertTrue(all(r["interferencia_externa"]["valida"] for r in s["rodadas"]))
 
     def test_espera_invalida_e_para_sem_contar_capacidade(self):
         chamadas = []

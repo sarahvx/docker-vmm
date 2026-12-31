@@ -191,3 +191,28 @@ Limites conhecidos:
   < 5 ppm].
 - **Sem relógio externo:** o CP2c não usa NTP nem nenhum relógio de referência;
   confere a VM contra o host, não contra o tempo real.
+
+## Registro da execução (30/12/2026)
+
+[RELATADO pela autora] **CP2c ACEITO nos dois backends**, pasta
+`%USERPROFILE%\evidencias_windows\ROTEIRO_20261230_214018` (roteiro
+combinado).
+
+| Backend | Desvio do relógio de parede da VM, repouso (ppm) | Com 4 containers (ppm) | Diferença N4 − repouso (R3) |
+|---|---|---|---|
+| W-WSL2 | 2,907 | 0,533 | −2,374 |
+| W-DVMM | 4,107 | −16,723 | −20,830 |
+
+- **Saltos:** nenhum.
+- **RAM:** psutil × GlobalMemoryStatusEx e × PDH com p95 da diferença de até
+  0,16 MiB; o limite de A1/A2 é 64 MiB.
+- **R1 e R3:** todos os desvios estão bem abaixo de 100 ppm, e as diferenças
+  com carga abaixo de 50 ppm.
+  - O W-DVMM com carga mostrou a maior variação (−20,8 ppm), equivalente a
+    ~1,25 ms numa janela de 60 s.
+  - [HIPÓTESE] O relógio da VM do Docker VMM é mais sensível à carga do que o
+    da VM do WSL 2; o efeito é muito menor que a resolução de 1 s dos
+    relatórios do Sysbench.
+- **CPU externa dos repousos do roteiro** (A e B): W-WSL2 0,113 e 0,091;
+  W-DVMM 0,123 e 0,078 CPU lógica. Com eles a autora fixou L
+  (DECISOES_WINDOWS.md, 13.2).

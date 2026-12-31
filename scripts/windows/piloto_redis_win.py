@@ -450,7 +450,26 @@ def motivo_detalhado(r):
             or ("falha de instrumentação: " + json.dumps(r.get("falhas_instrumentacao"),
                                                         ensure_ascii=False)
                 if r.get("falhas_instrumentacao") else "")
-            or ((r.get("espera_windows") or {}).get("motivo") or ""))
+            or ((r.get("espera_windows") or {}).get("motivo") or "")
+            or ((r.get("interferencia_externa") or {}).get("motivo") or ""))
+
+
+def aplicar_cpu_externa(r, pasta):
+    """Interferência externa (DECISOES_WINDOWS.md, 13.2): CPU externa > L invalida.
+    Ambiente, não capacidade: como a espera, o N fica "não avaliado"."""
+    if not r.get("valida") and "cpu_processos" not in r:
+        return None
+    a = processos_win.avaliar_cpu_externa(r.get("cpu_processos"))
+    r["interferencia_externa"] = a
+    if not a["valida"]:
+        if r.get("valida"):
+            r["valida"] = False
+            r["status"] = "invalida"
+        categoria = ("interferencia_externa" if a["estado"] == "interferencia_externa"
+                     else "cpu_externa_nao_verificada")
+        r["categorias_falha"] = list(dict.fromkeys([*(r.get("categorias_falha") or []), categoria]))
+    rs.salvar_json(Path(pasta) / r["rodada"] / "resultado_rodada.json", r)
+    return a
 
 
 def aplicar_espera(r, pasta, inicio_utc, fim_utc, espera):
@@ -541,12 +560,13 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                     conferencia_backend=conf, fabrica_rodada=fabrica_rodada,
                     fotografar_processos=fotografar_processos)
                 e = aplicar_espera(r, pasta, inicio_utc, datetime.now(timezone.utc), espera)
+                ext = aplicar_cpu_externa(r, pasta)
                 resumos.append(r)
                 sessao["rodadas"].append({k: r.get(k) for k in (
                     "rodada", "n", "containers", "status", "valida", "categorias_falha",
                     "erro_execucao", "erro_validacao", "freio_memoria", "origem_freio",
                     "duracao_rodada_s",
-                    "cpu_processos")})
+                    "cpu_processos", "interferencia_externa")})
                 sessao["rodadas"][-1]["motivo"] = motivo_detalhado(r) if not r["valida"] else ""
                 sessao["rodadas"][-1]["espera_windows"] = {
                     k: e.get(k) for k in ("estado", "valida", "motivo", "eventos",
@@ -560,10 +580,15 @@ def executar_piloto(args, *, coletar=backend_win.coletar_evidencias,
                         w.writerow(rs.linha_csv(item))
                 get_s = ((r.get("metricas") or {}).get("throughput") or {}).get("get_s_redis_agregado")
                 print(f"  N={n}: {r['status']} | GET/s agregado = {get_s}", flush=True)
+                if ext is not None and not ext["valida"]:
+                    print(f"  {ext['motivo']}", flush=True)
                 if not e.get("valida"):
                     # Ambiente, não capacidade: o N fica "não avaliado" e a escalada para.
                     decisao = {"codigo": None, "sobe": False, "contagem": None,
                                "mensagens": [f"N={n}: não avaliado — {e.get('motivo')}"]}
+                elif ext is not None and not ext["valida"]:
+                    decisao = {"codigo": None, "sobe": False, "contagem": None,
+                               "mensagens": [f"N={n}: não avaliado — {ext['motivo']}"]}
                 else:
                     decisao = decidir_escalada(resumos, n, anterior, proximo)
                 sessao["decisoes"].append({"n": n, **decisao})

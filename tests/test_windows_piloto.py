@@ -103,7 +103,7 @@ ENERGIA_OK = {"ok": True, "motivos": []}
 
 
 class FOTOS_FALSAS:
-    """Duas leituras de processos: vmmem com 4 CPUs lógicas na janela."""
+    """Duas leituras de processos: vmmemWSL (backend) com 4 CPUs lógicas na janela."""
 
     def __init__(self):
         self.chamadas = 0
@@ -113,7 +113,7 @@ class FOTOS_FALSAS:
         k = self.chamadas
         return {"monotonic_ns": k * 60 * 10**9, "epoch_ns": 0, "duracao_leitura_ms": 1.0,
                 "acesso_negado": 0,
-                "processos": [{"pid": 1, "nome": "vmmem", "criado": 1.0, "cpu_s": 240.0 * k}]}
+                "processos": [{"pid": 1, "nome": "vmmemWSL", "criado": 1.0, "cpu_s": 240.0 * k}]}
 
 
 def SEM_ESPERA(inicio, fim):
@@ -180,6 +180,20 @@ class TestBackend(unittest.TestCase):
 
 LIMPO = lambda fotos: {"ok": True, "motivos": [], "duracao_s": 60, "limite_cpus_logicas": 0.5,
                        "cpu_externa_cpus_logicas": 0.1, "top": []}
+
+
+SUFICIENTE = {"estado": True, "motivos": []}
+
+
+def setUpModule():
+    # ColetorFalso não grava host.csv: a suficiência real tem testes próprios.
+    global _patch_suficiencia
+    _patch_suficiencia = patch.object(p, "avaliar_suficiencia", lambda *a, **k: SUFICIENTE)
+    _patch_suficiencia.start()
+
+
+def tearDownModule():
+    _patch_suficiencia.stop()
 
 
 class TestMetricasColetor(unittest.TestCase):
@@ -515,7 +529,7 @@ class TestEnergiaEEsperaSysbench(TestSessaoPiloto):
             pasta, s = self.sessao(tmp)
             self.assertEqual(fotos.chamadas, 2 * len(s["rodadas"]))  # só duas por rodada
             cpu = s["rodadas"][0]["cpu_processos"]
-            self.assertEqual(cpu["top_por_nome"][0], {"nome": "vmmem", "cpu_s": 240.0,
+            self.assertEqual(cpu["top_por_nome"][0], {"nome": "vmmemWSL", "cpu_s": 240.0,
                                                       "cpus_logicas": 4.0})
             self.assertTrue((pasta / "piloto_pos01_N1" / "cpu_processos.json").exists())
 
@@ -535,6 +549,32 @@ class TestEnergiaEEsperaSysbench(TestSessaoPiloto):
             self.assertIn("1 de 1 container", m["resumo"])
             self.assertEqual(m["containers"][0]["relatorios_janela"], 29)
             self.assertTrue(m["containers"][0]["intervalos_ausentes"].startswith("40"))
+
+
+    def test_cpu_externa_acima_de_L_invalida(self):
+        class FotosSujas(FOTOS_FALSAS):
+            def __call__(self):
+                f = super().__call__()
+                f["processos"].append({"pid": 9, "nome": "msedgewebview2.exe", "criado": 1.0,
+                                       "cpu_s": 60.0 * self.chamadas})   # 1 CPU lógica
+                return f
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.executar(self.args(Path(tmp)), fotos=FotosSujas()), 3)
+            _, s = self.sessao(tmp)
+            r = s["rodadas"][0]
+            self.assertEqual(r["status"], "invalida_interferencia_externa")
+            self.assertIn("CPU externa 1.000 > 0.5", r["motivo_invalidade"])
+            self.assertEqual(len(s["rodadas"]), 1)
+
+    def test_amostragem_insuficiente_invalida(self):
+        insuf = {"estado": False, "motivos": ["menos de 58 amostras periódicas"]}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(p, "avaliar_suficiencia", lambda *a, **k: insuf):
+            self.assertEqual(self.executar(self.args(Path(tmp))), 3)
+            _, s = self.sessao(tmp)
+            r = s["rodadas"][0]
+            self.assertEqual(r["status"], "invalida_amostragem_host")
+            self.assertIn("menos de 58", r["motivo_invalidade"])
 
 
 class TestCodigosSaidaSysbench(TestSessaoPiloto):

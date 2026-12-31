@@ -18,9 +18,13 @@ lógicas, o número de CPUs da máquina). Cada processo é classificado:
 - "coletor": o processo do coletor do host;
 - "externo": todo o resto. cpu_externa_cpus_logicas é a soma dos externos na
   janela, dividida pela duração da janela.
-A lista de nomes do backend é decisão da autora [PROPOSTA]; `Docker Desktop.exe`
-(interface), `vmmem`, `wslservice.exe` e `wslhost.exe` NÃO estão nela e contam
-como externos até decisão em contrário.
+`Docker Desktop.exe` (interface) conta como backend (aprovado pela autora,
+DECISOES_WINDOWS.md, 13.1). `vmmem`, `wslservice.exe` e `wslhost.exe` não estão
+na lista e contam como externos.
+
+Interferência externa (APROVADO, DECISOES_WINDOWS.md, 13.2): rodada inválida se
+a CPU externa média na janela de carga passar de L = 0,5 CPU lógica, igual nos
+dois backends; leitura de processos com erro = rodada não validada.
 
 Limites [HIPÓTESE, conferir na primeira execução]:
 - psutil pode negar `cpu_times()` de processos protegidos para usuário comum;
@@ -35,7 +39,7 @@ import time
 TOP = 15
 PID_OCIOSO = 0
 # Nomes sem ".exe", em minúsculas. Prefixos terminam em ".".
-NOMES_BACKEND = ("com.docker.", "com.docker.sailor", "vmmemwsl")
+NOMES_BACKEND = ("com.docker.", "com.docker.sailor", "vmmemwsl", "docker desktop")
 CATEGORIAS = ("backend", "kit", "coletor", "externo")
 
 
@@ -165,7 +169,8 @@ def resumo_curto(comparacao):
 # ---------------------------------------------------------------- notebook limpo
 
 LIMPEZA_DURACAO_S = 60
-LIMPEZA_LIMITE_CPUS = 0.5     # [PROPOSTA provisória], DECISOES_WINDOWS.md, 12.4
+LIMITE_CPU_EXTERNA = 0.5      # L, APROVADO (DECISOES_WINDOWS.md, 13.2)
+LIMPEZA_LIMITE_CPUS = LIMITE_CPU_EXTERNA   # notebook limpo usa o mesmo L (13.2)
 LIMPEZA_TOP = 10
 
 
@@ -204,3 +209,21 @@ def imprimir_limpeza(resultado):
     for x in resultado["top"]:
         print(f"  {x['cpus_logicas']:7.3f}  {x['categoria']:8s} {x['nome']} (pid {x['pid']})",
               flush=True)
+
+
+def avaliar_cpu_externa(cpu_processos, limite=LIMITE_CPU_EXTERNA):
+    """Critério de interferência da rodada (13.2). Nunca olha a vazão."""
+    externa = (cpu_processos or {}).get("cpu_externa_cpus_logicas")
+    if externa is None:
+        return {"estado": "nao_verificada", "valida": False, "limite_cpus_logicas": limite,
+                "cpu_externa_cpus_logicas": None,
+                "motivo": "CPU externa não verificada (leitura de processos ausente ou com erro)"}
+    if externa > limite:
+        top = ", ".join(f"{x['nome']} {x['cpus_logicas']:.3f}"
+                        for x in (cpu_processos.get("top_externos") or [])[:3])
+        return {"estado": "interferencia_externa", "valida": False,
+                "limite_cpus_logicas": limite, "cpu_externa_cpus_logicas": externa,
+                "motivo": f"interferência externa: CPU externa {externa:.3f} > {limite} CPU "
+                          f"lógica na janela de carga ({top})"}
+    return {"estado": "ok", "valida": True, "limite_cpus_logicas": limite,
+            "cpu_externa_cpus_logicas": externa, "motivo": ""}
